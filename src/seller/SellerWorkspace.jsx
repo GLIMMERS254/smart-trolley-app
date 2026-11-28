@@ -46,9 +46,8 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Real Product Creation State (Free-text description of product, sizes, prices & delivery rules)
-  const [prodName, setProdName] = useState('');
-  const [prodDescriptionText, setProdDescriptionText] = useState('');
+  // Single Free-Text Product Description State (e.g. "rice 1kg@400,20kg @2000 ,70bag 300000")
+  const [prodRawDescription, setProdRawDescription] = useState('');
   const [prodDeliveryText, setProdDeliveryText] = useState(
     'Free delivery within town, Buyer caters outside'
   );
@@ -89,37 +88,54 @@ export default function SellerWorkspace({
 
   const shopMessages = chats[shop?.id] || [];
 
-  // Natural Language Analyzer: Extracts Size @ Price tiers (e.g. "1kg @ 220, 25kg @ 5000") & Delivery Rules
-  const analyzeProductAndDelivery = (nameStr, descStr, deliveryStr) => {
-    const combined = `${nameStr} ${descStr}`;
+  // Orderly Analyzer: Turns "rice 1kg@400,20kg @2000 ,70bag 300000" into Title + Sorted Size/Price List
+  const analyzeSingleDescription = (rawStr, deliveryStr) => {
+    const cleanInput = String(rawStr || '').trim();
     const tiers = [];
+
+    // Matches patterns like: 1kg@400 | 20kg @2000 | 70bag 300000 | 50kg sack @ 6500 | 500ml = 70
     const pairRegex =
-      /(\d+(?:\.\d+)?\s*(?:kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)s?|\b(?:small|medium|large|single|whole|half|quarter)\b)\s*(?:@|at|for|=|-|:|is)?\s*(?:kes|ksh)?\s*(\d[\d,]*)/gi;
+      /(\d+(?:\.\d+)?\s*(?:kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)s?|\b(?:small|medium|large|single|whole|half|quarter)\b)\s*(?:@|at|for|=|-|:|is|\s)\s*(?:kes|ksh)?\s*(\d[\d,]*)/gi;
+
+    let firstMatchIndex = cleanInput.length;
     let match;
-    while ((match = pairRegex.exec(combined)) !== null) {
-      const sizeLabel = match[1].trim();
+    while ((match = pairRegex.exec(cleanInput)) !== null) {
+      if (match.index < firstMatchIndex) firstMatchIndex = match.index;
+      const rawSize = match[1].replace(/\s+/g, '').trim();
       const numericPrice = Number(match[2].replace(/,/g, ''));
+      const weightNumMatch = rawSize.match(/^(\d+(?:\.\d+)?)/);
+      const sortWeight = weightNumMatch ? Number(weightNumMatch[1]) : numericPrice;
+      const isBagOrSack = /bag|sack|bale|crate/i.test(rawSize);
+      const normalizedSortKey = isBagOrSack ? sortWeight * 100 : sortWeight;
+
       if (
         numericPrice > 0 &&
-        !tiers.some((t) => t.size.toLowerCase() === sizeLabel.toLowerCase())
+        !tiers.some((t) => t.size.toLowerCase() === rawSize.toLowerCase())
       ) {
-        tiers.push({ size: sizeLabel, price: numericPrice });
+        tiers.push({
+          size: rawSize,
+          price: numericPrice,
+          sortKey: normalizedSortKey
+        });
       }
     }
+
+    // Sort tiers in ascending order (e.g. 1kg -> 20kg -> 70bag)
+    tiers.sort((a, b) => a.sortKey - b.sortKey);
+
+    // Extract clean Product Title from the leading words before the first size/price pair
+    let extractedTitle = cleanInput.slice(0, firstMatchIndex).replace(/[,:\-@]+$/, '').trim();
+    if (!extractedTitle) {
+      extractedTitle = cleanInput.split(/[,@\d]/)[0].trim() || 'Product Item';
+    }
+    extractedTitle = extractedTitle.charAt(0).toUpperCase() + extractedTitle.slice(1);
 
     if (tiers.length === 0) {
-      const fallbackNum = combined.match(/(?:@|kes|ksh|price)?\s*(\d[\d,]{1,6})/i);
+      const fallbackNum = cleanInput.match(/(?:@|kes|ksh|price|\s)\s*(\d[\d,]{1,7})/i);
       const basePrice = fallbackNum ? Number(fallbackNum[1].replace(/,/g, '')) : 0;
       if (basePrice > 0) {
-        tiers.push({ size: 'Standard Unit', price: basePrice });
+        tiers.push({ size: 'Standard', price: basePrice, sortKey: 1 });
       }
-    }
-
-    // Auto-derive 5kg & 25kg conversions if only 1kg was given
-    if (tiers.length === 1 && /^1\s*kg/i.test(tiers[0].size)) {
-      const p1 = tiers[0].price;
-      tiers.push({ size: '5kg', price: p1 * 5 });
-      tiers.push({ size: '25kg', price: p1 * 25 });
     }
 
     const delLower = String(deliveryStr || '').toLowerCase();
@@ -128,16 +144,17 @@ export default function SellerWorkspace({
     const parsedFee = feeMatch ? Number(feeMatch[1].replace(/,/g, '')) : 0;
 
     return {
+      productTitle: extractedTitle,
       basePrice: tiers[0]?.price || 0,
       sizeTiers: tiers,
-      sizeSummary: tiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • '),
-      deliverySummary: deliveryStr.trim() || (isFree ? 'Free Delivery' : 'Buyer Caters Delivery'),
-      isFreeDelivery: isFree && parsedFee === 0,
+      sizeSummary: tiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join('  |  '),
+      deliverySummary:
+        String(deliveryStr || '').trim() || (isFree ? 'Free Delivery' : 'Buyer Caters Delivery'),
       deliveryFee: parsedFee
     };
   };
 
-  const liveAnalysis = analyzeProductAndDelivery(prodName, prodDescriptionText, prodDeliveryText);
+  const liveAnalysis = analyzeSingleDescription(prodRawDescription, prodDeliveryText);
 
   const getStockLabel = (product) => {
     const tier = product.stockTier;
@@ -306,7 +323,7 @@ export default function SellerWorkspace({
                 />
               </div>
 
-              {/* Flexible Shop Schedule: Open Forever (24/7) OR Set Days & Times + Anytime Commitment Closure Override */}
+              {/* Flexible Shop Schedule */}
               <div className="p-3.5 rounded-xl bg-slate-50 border space-y-3">
                 <label className="block text-xs font-extrabold text-slate-900">
                   1. Regular Operating Hours
@@ -451,11 +468,11 @@ export default function SellerWorkspace({
               </button>
             </form>
 
-            {/* 2. Add Your Real Product (Describe Product, Sizes, Prices & Delivery in Plain Words) */}
+            {/* 2. Single-Box Natural Product Description (e.g. "rice 1kg@400,20kg @2000 ,70bag 300000") */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!prodName.trim() || liveAnalysis.basePrice <= 0) return;
+                if (!prodRawDescription.trim() || liveAnalysis.basePrice <= 0) return;
                 const units =
                   prodStockTier === 'out'
                     ? 0
@@ -471,7 +488,7 @@ export default function SellerWorkspace({
                         )
                       );
                 onAddProduct({
-                  name: prodName.trim(),
+                  name: liveAnalysis.productTitle,
                   price: liveAnalysis.basePrice,
                   sizeTiers: liveAnalysis.sizeTiers,
                   conversionNote: liveAnalysis.sizeSummary,
@@ -480,8 +497,7 @@ export default function SellerWorkspace({
                   stock: units,
                   image: prodImage
                 });
-                setProdName('');
-                setProdDescriptionText('');
+                setProdRawDescription('');
                 setProdDeliveryText('Free delivery within town, Buyer caters outside');
                 setProdStockTier('large');
                 setProdStock('40');
@@ -495,22 +511,15 @@ export default function SellerWorkspace({
               className="bg-white rounded-2xl border p-5 space-y-3"
             >
               <h3 className="text-sm font-extrabold">
-                2. Describe Product, Sizes, Prices &amp; Delivery
+                2. Describe Your Product, Sizes &amp; Prices
               </h3>
-              <input
-                required
-                value={prodName}
-                onChange={(e) => setProdName(e.target.value)}
-                placeholder="Product Name (e.g. Mwea Pishori Rice Grade 1) *"
-                className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
-              />
               <textarea
-                rows={2}
+                rows={3}
                 required
-                value={prodDescriptionText}
-                onChange={(e) => setProdDescriptionText(e.target.value)}
-                placeholder="Describe sizes & prices e.g. 1kg @ 220, 5kg @ 1050, 25kg @ 5000 *"
-                className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
+                value={prodRawDescription}
+                onChange={(e) => setProdRawDescription(e.target.value)}
+                placeholder="Type naturally e.g. rice 1kg@400, 20kg @2000, 70bag 300000 *"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold"
               />
               <input
                 required
@@ -520,12 +529,25 @@ export default function SellerWorkspace({
                 className="w-full px-3 py-2 text-xs border rounded-xl"
               />
 
+              {/* Live Orderly Breakdown Preview */}
               {liveAnalysis.basePrice > 0 && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
-                  <div className="font-extrabold">System Analyzed Buyer View:</div>
-                  <div className="font-bold text-emerald-800">{liveAnalysis.sizeSummary}</div>
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1.5 text-emerald-950">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
+                    Orderly Buyer View Preview:
+                  </div>
+                  <div className="font-extrabold text-sm text-slate-950">
+                    {liveAnalysis.productTitle}
+                  </div>
+                  <div className="divide-y divide-emerald-200/70 bg-white rounded-lg border border-emerald-200 px-2.5 py-1">
+                    {liveAnalysis.sizeTiers.map((t, idx) => (
+                      <div key={idx} className="py-1 flex justify-between text-[11px] font-bold">
+                        <span>{t.size}</span>
+                        <span className="text-emerald-800">@ {formatKES(t.price)}</span>
+                      </div>
+                    ))}
+                  </div>
                   <div className="text-[10px] text-slate-700">
-                    Delivery: <strong>{liveAnalysis.deliverySummary}</strong>
+                    🚚 Delivery: <strong>{liveAnalysis.deliverySummary}</strong>
                   </div>
                 </div>
               )}
@@ -610,19 +632,20 @@ export default function SellerWorkspace({
                 type="submit"
                 className="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
               >
-                + Analyze &amp; Publish Product
+                + Organize &amp; Publish Product
               </button>
             </form>
           </div>
 
-          {/* Right Column: Live Inventory, 4 Stock Levels & Delete Product */}
+          {/* Right Column: Live Inventory, Orderly Size/Price Rows, 4 Stock Levels & Remove Product */}
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
             <h3 className="text-sm font-extrabold">
               Your Real Products &amp; Stock Levels ({shop?.products?.length || 0})
             </h3>
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Describe your product, sizes &amp; prices on the left!
+                No products added yet. Type your product description (e.g.{' '}
+                <em>rice 1kg@400, 20kg @2000, 70bag 300000</em>) on the left!
               </div>
             ) : (
               shop.products.map((p) => {
@@ -630,39 +653,52 @@ export default function SellerWorkspace({
                 const st = getStockLabel(p);
                 return (
                   <div key={p.id} className="p-3.5 rounded-xl border space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
                         {p.image && (
                           <img
                             src={p.image}
                             alt={p.name}
-                            className="w-12 h-12 rounded-lg object-cover border"
+                            className="w-12 h-12 rounded-lg object-cover border shrink-0"
                           />
                         )}
-                        <div>
-                          <div className="text-xs font-extrabold">{p.name}</div>
-                          <div className="text-[11px] text-emerald-800 font-bold">
-                            {p.conversionNote || `${formatKES(p.price)}`} •{' '}
-                            <span className={st.cls}>{st.label}</span>
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-extrabold">{p.name}</span>
+                            <span className={`text-[10px] ${st.cls}`}>({st.label})</span>
                           </div>
+                          {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {p.sizeTiers.map((t, idx) => (
+                                <span
+                                  key={idx}
+                                  className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-800"
+                                >
+                                  {t.size} @ {formatKES(t.price)}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-emerald-800 font-bold">
+                              {p.conversionNote || formatKES(p.price)}
+                            </div>
+                          )}
                           {p.deliveryPolicyText && (
                             <div className="text-[10px] text-slate-600 font-semibold">
-                              Delivery: {p.deliveryPolicyText}
+                              🚚 Delivery: {p.deliveryPolicyText}
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
-                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
-                          title="Remove Product Completely"
-                        >
-                          <Trash2 className="w-3 h-3" /> Remove
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
+                        title="Remove Product Completely"
+                      >
+                        <Trash2 className="w-3 h-3" /> Remove
+                      </button>
                     </div>
 
                     <div className="flex flex-wrap gap-1">

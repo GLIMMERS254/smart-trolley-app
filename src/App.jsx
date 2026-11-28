@@ -90,7 +90,6 @@ export default function App() {
     setTimeout(() => setToast((p) => (p === msg ? '' : p)), 4500);
   };
 
-  // Shows a prominent checkmark banner at the base of the application bar and routes to dashboard home
   const triggerSuccessRedirect = (label, returnHomeFn) => {
     setCompletionBanner(label || 'Application Completed Successfully');
     setTimeout(() => {
@@ -185,15 +184,26 @@ export default function App() {
     notify('Logged out cleanly. Sign in to your Buyer or Seller account below.');
   };
 
+  const appFooter = (
+    <footer className="mt-auto py-3 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white">
+      @right reserved Raymond Mutua
+    </footer>
+  );
+
   if (!currentAccount) {
     return (
-      <AuthPortal
-        accounts={accounts}
-        activeEmail={activeEmail}
-        onRegisterAccount={handleRegisterAccount}
-        onResetPinForEmail={handleResetPinForEmail}
-        onLoginSuccess={handleLoginSuccess}
-      />
+      <div className="min-h-screen flex flex-col">
+        <div className="flex-1 flex flex-col">
+          <AuthPortal
+            accounts={accounts}
+            activeEmail={activeEmail}
+            onRegisterAccount={handleRegisterAccount}
+            onResetPinForEmail={handleResetPinForEmail}
+            onLoginSuccess={handleLoginSuccess}
+          />
+        </div>
+        {appFooter}
+      </div>
     );
   }
 
@@ -203,51 +213,54 @@ export default function App() {
 
   if (isSellerSessionExpired) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
-          <h2 className="text-lg font-extrabold text-slate-950">Seller 24-Hour PIN Check</h2>
-          <p className="text-xs text-slate-600">
-            Enter your 4-digit Seller Login PIN for <strong>{currentAccount.displayName}</strong>{' '}
-            (required after logout or every 24 hours).
-          </p>
-          <input
-            type="password"
-            maxLength={4}
-            value={sellerSessionPinInput}
-            onChange={(e) => setSellerSessionPinInput(e.target.value.replace(/\D/g, ''))}
-            placeholder="••••"
-            className="w-full px-4 py-3 text-center text-lg border border-slate-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
-          />
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={handleLogOut}
-              className="flex-1 py-2.5 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer"
-            >
-              Log Out
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (sellerSessionPinInput !== currentAccount.pin) {
-                  notify('Incorrect Seller 4-Digit Login PIN.');
+      <div className="min-h-screen bg-slate-100 flex flex-col">
+        <div className="flex-1 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
+            <h2 className="text-lg font-extrabold text-slate-950">Seller 24-Hour PIN Check</h2>
+            <p className="text-xs text-slate-600">
+              Enter your 4-digit Seller Login PIN for <strong>{currentAccount.displayName}</strong>{' '}
+              (required after logout or every 24 hours).
+            </p>
+            <input
+              type="password"
+              maxLength={4}
+              value={sellerSessionPinInput}
+              onChange={(e) => setSellerSessionPinInput(e.target.value.replace(/\D/g, ''))}
+              placeholder="••••"
+              className="w-full px-4 py-3 text-center text-lg border border-slate-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleLogOut}
+                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer"
+              >
+                Log Out
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (sellerSessionPinInput !== currentAccount.pin) {
+                    notify('Incorrect Seller 4-Digit Login PIN.');
+                    setSellerSessionPinInput('');
+                    return;
+                  }
+                  setAccounts((prev) =>
+                    prev.map((a) =>
+                      a.id === currentAccount.id ? { ...a, lastAuthenticatedAt: Date.now() } : a
+                    )
+                  );
                   setSellerSessionPinInput('');
-                  return;
-                }
-                setAccounts((prev) =>
-                  prev.map((a) =>
-                    a.id === currentAccount.id ? { ...a, lastAuthenticatedAt: Date.now() } : a
-                  )
-                );
-                setSellerSessionPinInput('');
-                notify('Seller session unlocked for 24 hours!');
-              }}
-              className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
-            >
-              Unlock Shop
-            </button>
+                  notify('Seller session unlocked for 24 hours!');
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Unlock Shop
+              </button>
+            </div>
           </div>
         </div>
+        {appFooter}
       </div>
     );
   }
@@ -652,9 +665,7 @@ export default function App() {
         notify={notify}
       />
 
-      <footer className="mt-auto py-3 px-4 text-center text-[11px] font-semibold text-slate-500 border-t border-slate-200 bg-white">
-        @right reserved Raymond Mutua
-      </footer>
+      {appFooter}
     </div>
   );
 }

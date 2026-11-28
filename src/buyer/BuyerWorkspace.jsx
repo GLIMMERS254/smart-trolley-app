@@ -155,7 +155,6 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
-      {/* TAB 1: MARKETPLACE */}
       {tab === 'market' && (
         <>
           <div className="bg-white p-4 rounded-2xl border border-slate-200">
@@ -254,24 +253,30 @@ export default function BuyerWorkspace({
                                 }`}
                               />
                             )}
-                            <div className="p-3.5 space-y-1">
+                            <div className="p-3.5 space-y-1.5">
                               <div className="flex justify-between text-[10px]">
                                 <span className={st.cls}>{st.text}</span>
                               </div>
-                              <h4 className="text-xs font-extrabold">{p.name}</h4>
-                              <div className="text-sm font-extrabold">
-                                {formatKES(p.price)}{' '}
-                                {p.unitLabel && (
-                                  <span className="text-[11px] font-semibold text-slate-600">
-                                    {p.unitLabel}
-                                  </span>
-                                )}
-                              </div>
-                              {p.conversionNote && (
-                                <div className="text-[10px] text-emerald-700 font-semibold">
-                                  {p.conversionNote}
+                              <h4 className="text-xs font-extrabold text-slate-950">{p.name}</h4>
+
+                              {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 0 ? (
+                                <div className="divide-y divide-slate-100 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1">
+                                  {p.sizeTiers.map((t, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="py-1 flex justify-between text-[11px] font-bold"
+                                    >
+                                      <span className="text-slate-700">{t.size}</span>
+                                      <span className="text-slate-950 font-extrabold">
+                                        @ {formatKES(t.price)}
+                                      </span>
+                                    </div>
+                                  ))}
                                 </div>
+                              ) : (
+                                <div className="text-sm font-extrabold">{formatKES(p.price)}</div>
                               )}
+
                               {p.deliveryPolicyText && (
                                 <div className="text-[10px] text-slate-600 font-semibold">
                                   🚚 {p.deliveryPolicyText}
@@ -318,7 +323,6 @@ export default function BuyerWorkspace({
         </>
       )}
 
-      {/* TAB 2: CART & SEND CATALOGUE TO SELLER INBOX */}
       {tab === 'cart' && (
         <div className="bg-white rounded-2xl border p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -404,7 +408,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: NATURAL HUMAN CHAT INBOX */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border flex flex-col h-[540px]">
           <div className="p-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
@@ -512,7 +515,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 4: ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
@@ -597,7 +599,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-white rounded-2xl border p-5 space-y-2">
