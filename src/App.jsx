@@ -129,6 +129,7 @@ export default function App() {
           openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
           opensAt: '08:00 AM',
           closesAt: '08:00 PM',
+          tempClosedActive: false,
           closedNote: 'Closed temporarily until further notice',
           isOpen: true,
           deliveryCostBearer: 'buyer',
@@ -259,6 +260,7 @@ export default function App() {
           openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
           opensAt: '08:00 AM',
           closesAt: '08:00 PM',
+          tempClosedActive: false,
           closedNote: 'Closed temporarily until further notice',
           products: [],
           ...patch
@@ -290,12 +292,16 @@ export default function App() {
     if (!prod) return;
     const nextStock = Math.max(0, Number(prod.stock || 0) + delta);
     const actual = nextStock - Number(prod.stock || 0);
+    const nextTier =
+      nextStock <= 0 ? 'out' : nextStock <= 5 ? 'low' : nextStock < 25 ? 'medium' : 'large';
     setShops((prev) =>
       prev.map((s) =>
         s.id === ownedSellerShop.id
           ? {
               ...s,
-              products: s.products.map((p) => (p.id === prodId ? { ...p, stock: nextStock } : p))
+              products: s.products.map((p) =>
+                p.id === prodId ? { ...p, stock: nextStock, stockTier: nextTier } : p
+              )
             }
           : s
       )
@@ -313,14 +319,40 @@ export default function App() {
     notify('Stock updated!');
   };
 
-  const handleSetExactStock = (prodId, exactQty) => {
+  const handleSetExactStock = (prodId, exactQty, stockTier) => {
     if (!ownedSellerShop) return;
     const prod = ownedSellerShop.products.find((p) => p.id === prodId);
     if (!prod) return;
     const target = Math.max(0, Math.floor(Number(exactQty)));
     if (Number.isNaN(target)) return;
     const diff = target - Number(prod.stock || 0);
-    if (diff !== 0) handleAdjustStock(prodId, diff);
+    setShops((prev) =>
+      prev.map((s) =>
+        s.id === ownedSellerShop.id
+          ? {
+              ...s,
+              products: s.products.map((p) =>
+                p.id === prodId
+                  ? { ...p, stock: target, stockTier: stockTier || p.stockTier }
+                  : p
+              )
+            }
+          : s
+      )
+    );
+    if (diff !== 0) {
+      setAuditLogs((prev) => [
+        {
+          id: `AUD-${Date.now()}`,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          productName: prod.name,
+          qtyDelta: diff,
+          note: `Stock availability updated to ${(stockTier || 'updated').toUpperCase()}`
+        },
+        ...prev
+      ]);
+    }
+    notify(`Stock level updated to ${stockTier ? stockTier.toUpperCase() : `${target} units`}!`);
   };
 
   const handleSendChat = (shopId, senderRole, payload) => {

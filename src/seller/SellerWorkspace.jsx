@@ -25,6 +25,7 @@ export default function SellerWorkspace({
 }) {
   const [tab, setTab] = useState('studio');
 
+  // Shop Profile, Photo, Description & Flexible Operating Schedule State
   const [name, setName] = useState(shop?.name || sellerAccount?.displayName || '');
   const [area, setArea] = useState(shop?.area || sellerAccount?.location || '');
   const [address, setAddress] = useState(shop?.pinnedAddress || sellerAccount?.location || '');
@@ -36,15 +37,19 @@ export default function SellerWorkspace({
   const [openDays, setOpenDays] = useState(shop?.openDays || ALL_DAYS);
   const [opensAt, setOpensAt] = useState(shop?.opensAt || '08:00 AM');
   const [closesAt, setClosesAt] = useState(shop?.closesAt || '08:00 PM');
+  const [tempClosedActive, setTempClosedActive] = useState(!!shop?.tempClosedActive);
   const [closedNote, setClosedNote] = useState(
     shop?.closedNote || 'Closed now until 4:00 PM'
   );
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
+  // Real Product Creation State (Free-text price per unit + automatic conversion preview)
   const [prodName, setProdName] = useState('');
   const [prodPrice, setProdPrice] = useState('');
-  const [prodStock, setProdStock] = useState('20');
+  const [prodUnit, setProdUnit] = useState('per kg');
+  const [prodStockTier, setProdStockTier] = useState('large'); // 'large' | 'medium' | 'low' | 'out'
+  const [prodStock, setProdStock] = useState('40');
   const [prodImage, setProdImage] = useState('');
   const [stockDeltas, setStockDeltas] = useState({});
 
@@ -53,6 +58,7 @@ export default function SellerWorkspace({
   const prodCamRef = useRef(null);
   const prodGalRef = useRef(null);
 
+  // Chat & 3-Dot Menu Payment Link Modal State
   const [replyText, setReplyText] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -60,6 +66,7 @@ export default function SellerWorkspace({
   const [agreedTotalInput, setAgreedTotalInput] = useState('');
   const [reqPinInput, setReqPinInput] = useState('');
 
+  // Wallet Withdrawal State
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
@@ -78,11 +85,61 @@ export default function SellerWorkspace({
 
   const shopMessages = chats[shop?.id] || [];
 
-  const getStockLabel = (qty) => {
-    const n = Number(qty || 0);
-    if (n <= 0) return { label: 'Out of Stock', cls: 'text-rose-600 font-extrabold' };
-    if (n >= 20) return { label: 'Large Stock Available', cls: 'text-emerald-700 font-extrabold' };
-    return { label: 'Medium Stock Available', cls: 'text-amber-700 font-extrabold' };
+  // Smart Unit Conversion Helper ("price per what" -> relevant smaller/larger equivalents)
+  const computeUnitConversion = (priceVal, unitStr) => {
+    const p = Number(priceVal || 0);
+    const u = String(unitStr || '').trim().toLowerCase();
+    if (!p || p <= 0 || !u) return '';
+
+    const packMatch =
+      u.match(/(?:crate|box|pack|bale|carton|tray|dozen|bundle|sack|bag)\s*(?:of\s*)?(\d+(?:\.\d+)?)/i) ||
+      u.match(/(\d+(?:\.\d+)?)\s*(?:pcs|pieces|pkts|packets|bottles|eggs|kg|kgs|litres|l)/i);
+    if (packMatch) {
+      const count = Number(packMatch[1]);
+      if (count > 1) {
+        const perUnit = Math.round((p / count) * 100) / 100;
+        if (u.includes('kg') || u.includes('sack') || u.includes('bag')) {
+          return `≈ ${formatKES(perUnit)} per 1 kg • ${formatKES(perUnit * 2)} per 2 kg`;
+        }
+        return `≈ ${formatKES(perUnit)} per single piece/unit`;
+      }
+    }
+    if (u.includes('dozen')) {
+      return `≈ ${formatKES(Math.round(p / 12))} per single piece`;
+    }
+    if (u.includes('tray')) {
+      return `≈ ${formatKES(Math.round(p / 30))} per egg (tray of 30)`;
+    }
+    if (u.includes('kg') || u.includes('kilo')) {
+      return `≈ ${formatKES(Math.round(p / 2))} per 500g (½ kg) • ${formatKES(Math.round(p / 4))} per 250g • ${formatKES(p * 50)} per 50kg bag`;
+    }
+    if (u.includes('litre') || u === 'per l' || u === 'l') {
+      return `≈ ${formatKES(Math.round(p / 2))} per 500ml • ${formatKES(Math.round(p / 4))} per 250ml • ${formatKES(p * 20)} per 20L jerrycan`;
+    }
+    if (u.includes('500ml') || u.includes('500 ml')) {
+      return `≈ ${formatKES(p * 2)} per 1 Litre • ${formatKES(p * 12)} per box of 12`;
+    }
+    return `Sold ${unitStr.trim()} (Buyers can order fractional or multiple units)`;
+  };
+
+  const getStockLabel = (product) => {
+    const tier = product.stockTier;
+    const n = Number(product.stock ?? 0);
+    if (tier === 'out' || n <= 0) {
+      return { tier: 'out', label: 'Out of Stock', cls: 'text-rose-600 font-extrabold' };
+    }
+    if (tier === 'low' || (n > 0 && n <= 5)) {
+      return { tier: 'low', label: 'Low Stock', cls: 'text-orange-700 font-extrabold' };
+    }
+    if (tier === 'medium' || (n > 5 && n < 25)) {
+      return { tier: 'medium', label: 'Medium Stock', cls: 'text-amber-700 font-extrabold' };
+    }
+    return { tier: 'large', label: 'Large Stock', cls: 'text-emerald-700 font-extrabold' };
+  };
+
+  const handleSetTier = (prodId, tier) => {
+    const defaultUnits = tier === 'large' ? 40 : tier === 'medium' ? 15 : tier === 'low' ? 4 : 0;
+    onSetExactStock(prodId, defaultUnits, tier);
   };
 
   return (
@@ -129,8 +186,9 @@ export default function SellerWorkspace({
                   openDays,
                   opensAt,
                   closesAt,
+                  tempClosedActive,
                   closedNote,
-                  isOpen: scheduleMode !== 'closed_temp',
+                  isOpen: !tempClosedActive,
                   deliveryCostBearer: bearer,
                   deliveryFeeKes: Number(fee)
                 });
@@ -229,15 +287,15 @@ export default function SellerWorkspace({
                 />
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 border space-y-2.5">
+              <div className="p-3.5 rounded-xl bg-slate-50 border space-y-3">
                 <label className="block text-xs font-extrabold text-slate-900">
-                  Shop Open / Closed Schedule
+                  1. Regular Operating Hours
                 </label>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setScheduleMode('open_forever')}
-                    className={`py-1.5 px-2 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                    className={`py-2 px-2.5 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
                       scheduleMode === 'open_forever'
                         ? 'bg-emerald-700 text-white border-emerald-700'
                         : 'bg-white text-slate-700'
@@ -248,24 +306,13 @@ export default function SellerWorkspace({
                   <button
                     type="button"
                     onClick={() => setScheduleMode('scheduled_hours')}
-                    className={`py-1.5 px-2 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                    className={`py-2 px-2.5 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
                       scheduleMode === 'scheduled_hours'
                         ? 'bg-sky-700 text-white border-sky-700'
                         : 'bg-white text-slate-700'
                     }`}
                   >
-                    Set Days &amp; Times
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScheduleMode('closed_temp')}
-                    className={`py-1.5 px-2 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
-                      scheduleMode === 'closed_temp'
-                        ? 'bg-rose-700 text-white border-rose-700'
-                        : 'bg-white text-slate-700'
-                    }`}
-                  >
-                    Closed Now
+                    Set Specific Days &amp; Times
                   </button>
                 </div>
 
@@ -310,35 +357,52 @@ export default function SellerWorkspace({
                   </div>
                 )}
 
-                {scheduleMode === 'closed_temp' && (
-                  <div className="space-y-1.5 pt-1">
-                    <label className="block text-[10px] font-bold text-rose-900">
-                      Closure Notice Shown to Customers:
-                    </label>
-                    <input
-                      value={closedNote}
-                      onChange={(e) => setClosedNote(e.target.value)}
-                      placeholder="e.g. Closed now until 4:00 PM or Closed until further notice"
-                      className="w-full px-2.5 py-1.5 text-xs border border-rose-300 rounded-lg bg-white font-semibold"
-                    />
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setClosedNote('Closed now until 4:00 PM')}
-                        className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 text-[10px] font-bold cursor-pointer"
-                      >
-                        Closed now until 4:00 PM
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setClosedNote('Closed until further notice')}
-                        className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 text-[10px] font-bold cursor-pointer"
-                      >
-                        Closed until further notice
-                      </button>
-                    </div>
+                <div className="pt-2.5 border-t border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold text-slate-900">
+                      2. Temporary Closure / Commitment Override
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTempClosedActive((v) => !v)}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer ${
+                        tempClosedActive
+                          ? 'bg-rose-700 text-white'
+                          : 'bg-slate-200 text-slate-800 hover:bg-rose-100'
+                      }`}
+                    >
+                      {tempClosedActive ? 'CLOSED OVERRIDE ON' : 'Shop Open (Click to Close)'}
+                    </button>
                   </div>
-                )}
+
+                  {tempClosedActive && (
+                    <div className="space-y-1.5">
+                      <input
+                        value={closedNote}
+                        onChange={(e) => setClosedNote(e.target.value)}
+                        placeholder="Type closure time e.g. Closed tomorrow from 9:00 AM to 2:00 PM..."
+                        className="w-full px-2.5 py-1.5 text-xs border border-rose-300 rounded-lg bg-white font-semibold"
+                      />
+                      <div className="flex flex-wrap gap-1">
+                        {[
+                          'Closed now until 4:00 PM',
+                          'Closed tomorrow from 9:00 AM to 2:00 PM',
+                          'Closed the whole day tomorrow',
+                          'Closed until further notice'
+                        ].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setClosedNote(preset)}
+                            className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 text-[10px] font-bold cursor-pointer"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -370,16 +434,36 @@ export default function SellerWorkspace({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!prodName.trim() || Number(prodPrice) <= 0) return;
+                if (!prodName.trim() || Number(prodPrice) <= 0 || !prodUnit.trim()) return;
+                const conversionNote = computeUnitConversion(prodPrice, prodUnit);
+                const units =
+                  prodStockTier === 'out'
+                    ? 0
+                    : Math.max(
+                        1,
+                        Number(
+                          prodStock ||
+                            (prodStockTier === 'large'
+                              ? 40
+                              : prodStockTier === 'medium'
+                              ? 15
+                              : 4)
+                        )
+                      );
                 onAddProduct({
                   name: prodName.trim(),
                   price: Number(prodPrice),
-                  stock: Math.max(0, Number(prodStock || 0)),
+                  unitLabel: prodUnit.trim(),
+                  conversionNote,
+                  stockTier: prodStockTier,
+                  stock: units,
                   image: prodImage
                 });
                 setProdName('');
                 setProdPrice('');
-                setProdStock('20');
+                setProdUnit('per kg');
+                setProdStockTier('large');
+                setProdStock('40');
                 setProdImage('');
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
@@ -389,8 +473,8 @@ export default function SellerWorkspace({
                 required
                 value={prodName}
                 onChange={(e) => setProdName(e.target.value)}
-                placeholder="Product Name & Size *"
-                className="w-full px-3 py-2 text-xs border rounded-xl"
+                placeholder="Type Product Name & Details (e.g. Mwea Pishori Rice Grade 1) *"
+                className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -398,18 +482,62 @@ export default function SellerWorkspace({
                   required
                   value={prodPrice}
                   onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Price (KES) *"
+                  placeholder="Price in KES (e.g. 220) *"
                   className="px-3 py-2 text-xs border rounded-xl font-bold"
                 />
                 <input
-                  type="number"
                   required
-                  value={prodStock}
-                  onChange={(e) => setProdStock(e.target.value)}
-                  placeholder="Stock Qty *"
-                  className="px-3 py-2 text-xs border rounded-xl font-bold"
+                  value={prodUnit}
+                  onChange={(e) => setProdUnit(e.target.value)}
+                  placeholder="Price per what? (e.g. per kg, per crate of 24, per litre) *"
+                  className="px-3 py-2 text-xs border rounded-xl font-semibold"
                 />
               </div>
+
+              {Number(prodPrice) > 0 && prodUnit.trim() && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900">
+                  Auto Unit Conversion: {computeUnitConversion(prodPrice, prodUnit)}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="block text-[10px] font-bold text-slate-600">
+                  Initial Stock Availability Level:
+                </label>
+                <div className="grid grid-cols-4 gap-1">
+                  {[
+                    ['large', 'Large Stock'],
+                    ['medium', 'Medium Stock'],
+                    ['low', 'Low Stock'],
+                    ['out', 'Out of Stock']
+                  ].map(([tId, tLabel]) => (
+                    <button
+                      key={tId}
+                      type="button"
+                      onClick={() => {
+                        setProdStockTier(tId);
+                        setProdStock(
+                          tId === 'large'
+                            ? '40'
+                            : tId === 'medium'
+                            ? '15'
+                            : tId === 'low'
+                            ? '4'
+                            : '0'
+                        );
+                      }}
+                      className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                        prodStockTier === tId
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      {tLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex items-center gap-2">
                 <input
                   ref={prodCamRef}
@@ -459,7 +587,7 @@ export default function SellerWorkspace({
 
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
             <h3 className="text-sm font-extrabold">
-              Your Real Products &amp; Stock Tiers ({shop?.products?.length || 0})
+              Your Real Products &amp; Stock Levels ({shop?.products?.length || 0})
             </h3>
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
@@ -468,7 +596,7 @@ export default function SellerWorkspace({
             ) : (
               shop.products.map((p) => {
                 const delta = Number(stockDeltas[p.id] || 1);
-                const st = getStockLabel(p.stock);
+                const st = getStockLabel(p);
                 return (
                   <div key={p.id} className="p-3.5 rounded-xl border space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -482,34 +610,60 @@ export default function SellerWorkspace({
                         )}
                         <div>
                           <div className="text-xs font-extrabold">{p.name}</div>
-                          <div className="text-[11px] text-slate-600">
-                            {formatKES(p.price)} •{' '}
-                            <span className={st.cls}>
-                              {p.stock} units ({st.label})
-                            </span>
+                          <div className="text-[11px] text-slate-700 font-semibold">
+                            {formatKES(p.price)} {p.unitLabel || ''} •{' '}
+                            <span className={st.cls}>{st.label}</span>
                           </div>
+                          {p.conversionNote && (
+                            <div className="text-[10px] text-emerald-700 font-semibold">
+                              {p.conversionNote}
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1">
                         <button
                           type="button"
-                          onClick={() => onSetExactStock(p.id, 30)}
-                          className="px-2 py-1 rounded text-[10px] font-extrabold border border-emerald-300 bg-emerald-50 text-emerald-900 cursor-pointer"
+                          onClick={() => handleSetTier(p.id, 'large')}
+                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                            st.tier === 'large'
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                          }`}
                         >
                           Large Stock
                         </button>
                         <button
                           type="button"
-                          onClick={() => onSetExactStock(p.id, 10)}
-                          className="px-2 py-1 rounded text-[10px] font-extrabold border border-amber-300 bg-amber-50 text-amber-900 cursor-pointer"
+                          onClick={() => handleSetTier(p.id, 'medium')}
+                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                            st.tier === 'medium'
+                              ? 'bg-amber-500 text-slate-950 border-amber-500'
+                              : 'border-amber-300 bg-amber-50 text-amber-900'
+                          }`}
                         >
                           Medium Stock
                         </button>
                         <button
                           type="button"
-                          onClick={() => onSetExactStock(p.id, 0)}
-                          className="px-2 py-1 rounded text-[10px] font-extrabold border border-rose-300 bg-rose-50 text-rose-900 cursor-pointer"
+                          onClick={() => handleSetTier(p.id, 'low')}
+                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                            st.tier === 'low'
+                              ? 'bg-orange-600 text-white border-orange-600'
+                              : 'border-orange-300 bg-orange-50 text-orange-900'
+                          }`}
+                        >
+                          Low Stock
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSetTier(p.id, 'out')}
+                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                            st.tier === 'out'
+                              ? 'bg-rose-700 text-white border-rose-700'
+                              : 'border-rose-300 bg-rose-50 text-rose-900'
+                          }`}
                         >
                           Out of Stock
                         </button>

@@ -46,18 +46,25 @@ export default function BuyerWorkspace({
   const cartSubtotal = cartItems.reduce((s, i) => s + i.lineTotal, 0);
   const totalCartCount = cartItems.reduce((s, i) => s + i.qty, 0);
 
-  const getCustomerStockLabel = (stock) => {
-    const qty = Number(stock || 0);
-    if (qty <= 0) return { text: 'Out of Stock', cls: 'text-rose-600 font-extrabold', out: true };
-    if (qty >= 20)
-      return { text: 'Large Stock Available', cls: 'text-emerald-700 font-extrabold', out: false };
-    return { text: 'Medium Stock Available', cls: 'text-amber-700 font-extrabold', out: false };
+  const getCustomerStockLabel = (product) => {
+    const tier = product.stockTier;
+    const qty = Number(product.stock ?? 0);
+    if (tier === 'out' || qty <= 0) {
+      return { text: 'Out of Stock', cls: 'text-rose-600 font-extrabold', out: true };
+    }
+    if (tier === 'low' || (qty > 0 && qty <= 5)) {
+      return { text: 'Low Stock', cls: 'text-orange-700 font-extrabold', out: false };
+    }
+    if (tier === 'medium' || (qty > 5 && qty < 25)) {
+      return { text: 'Medium Stock', cls: 'text-amber-700 font-extrabold', out: false };
+    }
+    return { text: 'Large Stock', cls: 'text-emerald-700 font-extrabold', out: false };
   };
 
   const getShopScheduleBadge = (shop) => {
-    if (shop.scheduleMode === 'closed_temp' || shop.isOpen === false) {
+    if (shop.tempClosedActive || shop.isOpen === false) {
       return {
-        label: shop.closedNote || `Closed until ${shop.opensAt || 'further notice'}`,
+        label: shop.closedNote || 'Closed temporarily until further notice',
         cls: 'bg-rose-100 text-rose-800 border border-rose-200'
       };
     }
@@ -230,7 +237,7 @@ export default function BuyerWorkspace({
 
                   <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {shop.products.map((p) => {
-                      const st = getCustomerStockLabel(p.stock);
+                      const st = getCustomerStockLabel(p);
                       return (
                         <div
                           key={p.id}
@@ -251,7 +258,19 @@ export default function BuyerWorkspace({
                                 <span className={st.cls}>{st.text}</span>
                               </div>
                               <h4 className="text-xs font-extrabold">{p.name}</h4>
-                              <div className="text-sm font-extrabold">{formatKES(p.price)}</div>
+                              <div className="text-sm font-extrabold">
+                                {formatKES(p.price)}{' '}
+                                {p.unitLabel && (
+                                  <span className="text-[11px] font-semibold text-slate-600">
+                                    {p.unitLabel}
+                                  </span>
+                                )}
+                              </div>
+                              {p.conversionNote && (
+                                <div className="text-[10px] text-emerald-700 font-semibold">
+                                  {p.conversionNote}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <div className="p-3 pt-0 grid grid-cols-2 gap-2">
