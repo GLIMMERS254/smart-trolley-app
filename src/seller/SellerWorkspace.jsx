@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { MoreVertical, Camera, Image as ImageIcon, FileCheck2, ShieldAlert } from 'lucide-react';
+import { MoreVertical, Camera, Image as ImageIcon, FileCheck2, ShieldAlert, Trash2 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -9,6 +9,7 @@ export default function SellerWorkspace({
   sellerAccount,
   onSaveShop,
   onAddProduct,
+  onDeleteProduct,
   onAdjustStock,
   onSetExactStock,
   chats,
@@ -21,7 +22,8 @@ export default function SellerWorkspace({
   clearedBalance,
   sellerLoginPin,
   walletPin,
-  onWithdrawCleared
+  onWithdrawCleared,
+  onTriggerSuccessRedirect
 }) {
   const [tab, setTab] = useState('studio');
 
@@ -44,11 +46,13 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Real Product Creation State (Free-text price per unit + automatic conversion preview)
+  // Real Product Creation State (Free-text description of product, sizes, prices & delivery rules)
   const [prodName, setProdName] = useState('');
-  const [prodPrice, setProdPrice] = useState('');
-  const [prodUnit, setProdUnit] = useState('per kg');
-  const [prodStockTier, setProdStockTier] = useState('large'); // 'large' | 'medium' | 'low' | 'out'
+  const [prodDescriptionText, setProdDescriptionText] = useState('');
+  const [prodDeliveryText, setProdDeliveryText] = useState(
+    'Free delivery within town, Buyer caters outside'
+  );
+  const [prodStockTier, setProdStockTier] = useState('large');
   const [prodStock, setProdStock] = useState('40');
   const [prodImage, setProdImage] = useState('');
   const [stockDeltas, setStockDeltas] = useState({});
@@ -85,42 +89,55 @@ export default function SellerWorkspace({
 
   const shopMessages = chats[shop?.id] || [];
 
-  // Smart Unit Conversion Helper ("price per what" -> relevant smaller/larger equivalents)
-  const computeUnitConversion = (priceVal, unitStr) => {
-    const p = Number(priceVal || 0);
-    const u = String(unitStr || '').trim().toLowerCase();
-    if (!p || p <= 0 || !u) return '';
-
-    const packMatch =
-      u.match(/(?:crate|box|pack|bale|carton|tray|dozen|bundle|sack|bag)\s*(?:of\s*)?(\d+(?:\.\d+)?)/i) ||
-      u.match(/(\d+(?:\.\d+)?)\s*(?:pcs|pieces|pkts|packets|bottles|eggs|kg|kgs|litres|l)/i);
-    if (packMatch) {
-      const count = Number(packMatch[1]);
-      if (count > 1) {
-        const perUnit = Math.round((p / count) * 100) / 100;
-        if (u.includes('kg') || u.includes('sack') || u.includes('bag')) {
-          return `≈ ${formatKES(perUnit)} per 1 kg • ${formatKES(perUnit * 2)} per 2 kg`;
-        }
-        return `≈ ${formatKES(perUnit)} per single piece/unit`;
+  // Natural Language Analyzer: Extracts Size @ Price tiers (e.g. "1kg @ 220, 25kg @ 5000") & Delivery Rules
+  const analyzeProductAndDelivery = (nameStr, descStr, deliveryStr) => {
+    const combined = `${nameStr} ${descStr}`;
+    const tiers = [];
+    const pairRegex =
+      /(\d+(?:\.\d+)?\s*(?:kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)s?|\b(?:small|medium|large|single|whole|half|quarter)\b)\s*(?:@|at|for|=|-|:|is)?\s*(?:kes|ksh)?\s*(\d[\d,]*)/gi;
+    let match;
+    while ((match = pairRegex.exec(combined)) !== null) {
+      const sizeLabel = match[1].trim();
+      const numericPrice = Number(match[2].replace(/,/g, ''));
+      if (
+        numericPrice > 0 &&
+        !tiers.some((t) => t.size.toLowerCase() === sizeLabel.toLowerCase())
+      ) {
+        tiers.push({ size: sizeLabel, price: numericPrice });
       }
     }
-    if (u.includes('dozen')) {
-      return `≈ ${formatKES(Math.round(p / 12))} per single piece`;
+
+    if (tiers.length === 0) {
+      const fallbackNum = combined.match(/(?:@|kes|ksh|price)?\s*(\d[\d,]{1,6})/i);
+      const basePrice = fallbackNum ? Number(fallbackNum[1].replace(/,/g, '')) : 0;
+      if (basePrice > 0) {
+        tiers.push({ size: 'Standard Unit', price: basePrice });
+      }
     }
-    if (u.includes('tray')) {
-      return `≈ ${formatKES(Math.round(p / 30))} per egg (tray of 30)`;
+
+    // Auto-derive 5kg & 25kg conversions if only 1kg was given
+    if (tiers.length === 1 && /^1\s*kg/i.test(tiers[0].size)) {
+      const p1 = tiers[0].price;
+      tiers.push({ size: '5kg', price: p1 * 5 });
+      tiers.push({ size: '25kg', price: p1 * 25 });
     }
-    if (u.includes('kg') || u.includes('kilo')) {
-      return `≈ ${formatKES(Math.round(p / 2))} per 500g (½ kg) • ${formatKES(Math.round(p / 4))} per 250g • ${formatKES(p * 50)} per 50kg bag`;
-    }
-    if (u.includes('litre') || u === 'per l' || u === 'l') {
-      return `≈ ${formatKES(Math.round(p / 2))} per 500ml • ${formatKES(Math.round(p / 4))} per 250ml • ${formatKES(p * 20)} per 20L jerrycan`;
-    }
-    if (u.includes('500ml') || u.includes('500 ml')) {
-      return `≈ ${formatKES(p * 2)} per 1 Litre • ${formatKES(p * 12)} per box of 12`;
-    }
-    return `Sold ${unitStr.trim()} (Buyers can order fractional or multiple units)`;
+
+    const delLower = String(deliveryStr || '').toLowerCase();
+    const isFree = delLower.includes('free') && !delLower.includes('not free');
+    const feeMatch = delLower.match(/(?:kes|ksh)?\s*(\d[\d,]*)/i);
+    const parsedFee = feeMatch ? Number(feeMatch[1].replace(/,/g, '')) : 0;
+
+    return {
+      basePrice: tiers[0]?.price || 0,
+      sizeTiers: tiers,
+      sizeSummary: tiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • '),
+      deliverySummary: deliveryStr.trim() || (isFree ? 'Free Delivery' : 'Buyer Caters Delivery'),
+      isFreeDelivery: isFree && parsedFee === 0,
+      deliveryFee: parsedFee
+    };
   };
+
+  const liveAnalysis = analyzeProductAndDelivery(prodName, prodDescriptionText, prodDeliveryText);
 
   const getStockLabel = (product) => {
     const tier = product.stockTier;
@@ -170,9 +187,11 @@ export default function SellerWorkspace({
         </span>
       </div>
 
+      {/* TAB 1: SHOP STUDIO, PROFILE PHOTO/DESCRIPTION, FLEXIBLE SCHEDULE & REAL PRODUCTS */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5 space-y-5">
+            {/* 1. Shop Profile, Photo, Description, KYC Status & Operating Schedule */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -287,6 +306,7 @@ export default function SellerWorkspace({
                 />
               </div>
 
+              {/* Flexible Shop Schedule: Open Forever (24/7) OR Set Days & Times + Anytime Commitment Closure Override */}
               <div className="p-3.5 rounded-xl bg-slate-50 border space-y-3">
                 <label className="block text-xs font-extrabold text-slate-900">
                   1. Regular Operating Hours
@@ -431,11 +451,11 @@ export default function SellerWorkspace({
               </button>
             </form>
 
+            {/* 2. Add Your Real Product (Describe Product, Sizes, Prices & Delivery in Plain Words) */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!prodName.trim() || Number(prodPrice) <= 0 || !prodUnit.trim()) return;
-                const conversionNote = computeUnitConversion(prodPrice, prodUnit);
+                if (!prodName.trim() || liveAnalysis.basePrice <= 0) return;
                 const units =
                   prodStockTier === 'out'
                     ? 0
@@ -452,51 +472,61 @@ export default function SellerWorkspace({
                       );
                 onAddProduct({
                   name: prodName.trim(),
-                  price: Number(prodPrice),
-                  unitLabel: prodUnit.trim(),
-                  conversionNote,
+                  price: liveAnalysis.basePrice,
+                  sizeTiers: liveAnalysis.sizeTiers,
+                  conversionNote: liveAnalysis.sizeSummary,
+                  deliveryPolicyText: liveAnalysis.deliverySummary,
                   stockTier: prodStockTier,
                   stock: units,
                   image: prodImage
                 });
                 setProdName('');
-                setProdPrice('');
-                setProdUnit('per kg');
+                setProdDescriptionText('');
+                setProdDeliveryText('Free delivery within town, Buyer caters outside');
                 setProdStockTier('large');
                 setProdStock('40');
                 setProdImage('');
+                if (onTriggerSuccessRedirect) {
+                  onTriggerSuccessRedirect('Product Analyzed & Published Successfully!', () =>
+                    setTab('studio')
+                  );
+                }
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
             >
-              <h3 className="text-sm font-extrabold">2. Add Your Real Product</h3>
+              <h3 className="text-sm font-extrabold">
+                2. Describe Product, Sizes, Prices &amp; Delivery
+              </h3>
               <input
                 required
                 value={prodName}
                 onChange={(e) => setProdName(e.target.value)}
-                placeholder="Type Product Name & Details (e.g. Mwea Pishori Rice Grade 1) *"
+                placeholder="Product Name (e.g. Mwea Pishori Rice Grade 1) *"
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  required
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Price in KES (e.g. 220) *"
-                  className="px-3 py-2 text-xs border rounded-xl font-bold"
-                />
-                <input
-                  required
-                  value={prodUnit}
-                  onChange={(e) => setProdUnit(e.target.value)}
-                  placeholder="Price per what? (e.g. per kg, per crate of 24, per litre) *"
-                  className="px-3 py-2 text-xs border rounded-xl font-semibold"
-                />
-              </div>
+              <textarea
+                rows={2}
+                required
+                value={prodDescriptionText}
+                onChange={(e) => setProdDescriptionText(e.target.value)}
+                placeholder="Describe sizes & prices e.g. 1kg @ 220, 5kg @ 1050, 25kg @ 5000 *"
+                className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
+              />
+              <input
+                required
+                value={prodDeliveryText}
+                onChange={(e) => setProdDeliveryText(e.target.value)}
+                placeholder="Delivery rule e.g. Free within Kisumu CBD, Buyer pays KES 150 outside *"
+                className="w-full px-3 py-2 text-xs border rounded-xl"
+              />
 
-              {Number(prodPrice) > 0 && prodUnit.trim() && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900">
-                  Auto Unit Conversion: {computeUnitConversion(prodPrice, prodUnit)}
+              {liveAnalysis.basePrice > 0 && (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
+                  <div className="font-extrabold">System Analyzed Buyer View:</div>
+                  <div className="font-bold text-emerald-800">{liveAnalysis.sizeSummary}</div>
+                  <div className="text-[10px] text-slate-700">
+                    Delivery: <strong>{liveAnalysis.deliverySummary}</strong>
+                  </div>
                 </div>
               )}
 
@@ -580,18 +610,19 @@ export default function SellerWorkspace({
                 type="submit"
                 className="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
               >
-                + Publish Real Product
+                + Analyze &amp; Publish Product
               </button>
             </form>
           </div>
 
+          {/* Right Column: Live Inventory, 4 Stock Levels & Delete Product */}
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
             <h3 className="text-sm font-extrabold">
               Your Real Products &amp; Stock Levels ({shop?.products?.length || 0})
             </h3>
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Add your first real product on the left!
+                No products added yet. Describe your product, sizes &amp; prices on the left!
               </div>
             ) : (
               shop.products.map((p) => {
@@ -610,64 +641,75 @@ export default function SellerWorkspace({
                         )}
                         <div>
                           <div className="text-xs font-extrabold">{p.name}</div>
-                          <div className="text-[11px] text-slate-700 font-semibold">
-                            {formatKES(p.price)} {p.unitLabel || ''} •{' '}
+                          <div className="text-[11px] text-emerald-800 font-bold">
+                            {p.conversionNote || `${formatKES(p.price)}`} •{' '}
                             <span className={st.cls}>{st.label}</span>
                           </div>
-                          {p.conversionNote && (
-                            <div className="text-[10px] text-emerald-700 font-semibold">
-                              {p.conversionNote}
+                          {p.deliveryPolicyText && (
+                            <div className="text-[10px] text-slate-600 font-semibold">
+                              Delivery: {p.deliveryPolicyText}
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => handleSetTier(p.id, 'large')}
-                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
-                            st.tier === 'large'
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                          }`}
+                          onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
+                          title="Remove Product Completely"
                         >
-                          Large Stock
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSetTier(p.id, 'medium')}
-                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
-                            st.tier === 'medium'
-                              ? 'bg-amber-500 text-slate-950 border-amber-500'
-                              : 'border-amber-300 bg-amber-50 text-amber-900'
-                          }`}
-                        >
-                          Medium Stock
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSetTier(p.id, 'low')}
-                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
-                            st.tier === 'low'
-                              ? 'bg-orange-600 text-white border-orange-600'
-                              : 'border-orange-300 bg-orange-50 text-orange-900'
-                          }`}
-                        >
-                          Low Stock
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSetTier(p.id, 'out')}
-                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
-                            st.tier === 'out'
-                              ? 'bg-rose-700 text-white border-rose-700'
-                              : 'border-rose-300 bg-rose-50 text-rose-900'
-                          }`}
-                        >
-                          Out of Stock
+                          <Trash2 className="w-3 h-3" /> Remove
                         </button>
                       </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSetTier(p.id, 'large')}
+                        className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                          st.tier === 'large'
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                        }`}
+                      >
+                        Large Stock
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetTier(p.id, 'medium')}
+                        className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                          st.tier === 'medium'
+                            ? 'bg-amber-500 text-slate-950 border-amber-500'
+                            : 'border-amber-300 bg-amber-50 text-amber-900'
+                        }`}
+                      >
+                        Medium Stock
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetTier(p.id, 'low')}
+                        className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                          st.tier === 'low'
+                            ? 'bg-orange-600 text-white border-orange-600'
+                            : 'border-orange-300 bg-orange-50 text-orange-900'
+                        }`}
+                      >
+                        Low Stock
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSetTier(p.id, 'out')}
+                        className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                          st.tier === 'out'
+                            ? 'bg-rose-700 text-white border-rose-700'
+                            : 'border-rose-300 bg-rose-50 text-rose-900'
+                        }`}
+                      >
+                        Out of Stock
+                      </button>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs">
@@ -708,6 +750,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
+      {/* TAB 2: CUSTOMER CHAT WITH TOP-RIGHT 3-DOT MENU TO PROCESS PAYMENT LINK */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border flex flex-col h-[540px] relative">
           <div className="p-3.5 bg-sky-950 text-white flex items-center justify-between">
@@ -929,6 +972,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
+      {/* TAB 3: PAID ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
@@ -981,6 +1025,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
+      {/* TAB 4: AUDIT */}
       {tab === 'audit' && (
         <div className="bg-white rounded-2xl border p-5 space-y-2 text-xs">
           <h4 className="font-extrabold">Unified Online &amp; Physical Stock Audit Ledger</h4>
@@ -1004,6 +1049,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
+      {/* TAB 5: SELLER WALLET */}
       {tab === 'wallet' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-white rounded-2xl border p-5 space-y-3">

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { CheckCircle2 } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
 import AuthPortal from './auth/AuthPortal.jsx';
 import BuyerWorkspace from './buyer/BuyerWorkspace.jsx';
@@ -14,6 +15,7 @@ export default function App() {
   const [currentAccountId, setCurrentAccountId] = useState(null);
   const [activeEmail, setActiveEmail] = useState('');
   const [toast, setToast] = useState('');
+  const [completionBanner, setCompletionBanner] = useState('');
 
   const [shops, setShops] = useState([]);
   const [cart, setCart] = useState({});
@@ -86,6 +88,15 @@ export default function App() {
   const notify = (msg) => {
     setToast(msg);
     setTimeout(() => setToast((p) => (p === msg ? '' : p)), 4500);
+  };
+
+  // Shows a prominent checkmark banner at the base of the application bar and routes to dashboard home
+  const triggerSuccessRedirect = (label, returnHomeFn) => {
+    setCompletionBanner(label || 'Application Completed Successfully');
+    setTimeout(() => {
+      setCompletionBanner('');
+      if (typeof returnHomeFn === 'function') returnHomeFn();
+    }, 1800);
   };
 
   useEffect(() => {
@@ -283,7 +294,24 @@ export default function App() {
           : s
       )
     );
-    notify(`Published "${prod.name}" live!`);
+    triggerSuccessRedirect(`Completed: "${prod.name}" is now live!`);
+  };
+
+  const handleDeleteProduct = (prodId) => {
+    if (!ownedSellerShop) return;
+    setShops((prev) =>
+      prev.map((s) =>
+        s.id === ownedSellerShop.id
+          ? { ...s, products: s.products.filter((p) => p.id !== prodId) }
+          : s
+      )
+    );
+    setCart((prev) => {
+      const copy = { ...prev };
+      delete copy[prodId];
+      return copy;
+    });
+    notify('Product removed completely from your shop.');
   };
 
   const handleAdjustStock = (prodId, delta) => {
@@ -482,7 +510,7 @@ export default function App() {
     }
 
     setCheckoutModal(null);
-    notify(`Order ${orderCode} paid in Escrow!`);
+    triggerSuccessRedirect(`Completed: Escrow Order ${orderCode} Confirmed!`);
   };
 
   const handleAdvanceOrder = (orderId, nextStatus) => {
@@ -533,6 +561,13 @@ export default function App() {
         </div>
       )}
 
+      {completionBanner && (
+        <div className="bg-emerald-700 text-white text-xs font-extrabold px-4 py-2.5 flex items-center justify-center gap-2 border-b border-emerald-500 shadow-sm">
+          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+          <span>{completionBanner} — Returning to Dashboard Home...</span>
+        </div>
+      )}
+
       {currentAccount.role === 'customer' ? (
         <BuyerWorkspace
           buyerName={currentAccount.displayName}
@@ -574,8 +609,12 @@ export default function App() {
         <SellerWorkspace
           shop={ownedSellerShop}
           sellerAccount={currentAccount}
-          onSaveShop={handleSaveShop}
+          onSaveShop={(patch) => {
+            handleSaveShop(patch);
+            triggerSuccessRedirect('Completed: Shop Profile & Hours Saved!');
+          }}
           onAddProduct={handleAddProduct}
+          onDeleteProduct={handleDeleteProduct}
           onAdjustStock={handleAdjustStock}
           onSetExactStock={handleSetExactStock}
           chats={chats}
@@ -594,8 +633,9 @@ export default function App() {
               return;
             }
             setSellerCleared((b) => b - amt);
-            notify(`${formatKES(amt)} withdrawn!`);
+            triggerSuccessRedirect(`Completed: ${formatKES(amt)} Withdrawn!`);
           }}
+          onTriggerSuccessRedirect={triggerSuccessRedirect}
         />
       )}
 
@@ -611,6 +651,10 @@ export default function App() {
         onConfirmOrder={handleConfirmOrder}
         notify={notify}
       />
+
+      <footer className="mt-auto py-3 px-4 text-center text-[11px] font-semibold text-slate-500 border-t border-slate-200 bg-white">
+        @right reserved Raymond Mutua
+      </footer>
     </div>
   );
 }

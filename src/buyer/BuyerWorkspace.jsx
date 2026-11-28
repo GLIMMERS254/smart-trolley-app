@@ -155,6 +155,7 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
+      {/* TAB 1: MARKETPLACE */}
       {tab === 'market' && (
         <>
           <div className="bg-white p-4 rounded-2xl border border-slate-200">
@@ -271,6 +272,11 @@ export default function BuyerWorkspace({
                                   {p.conversionNote}
                                 </div>
                               )}
+                              {p.deliveryPolicyText && (
+                                <div className="text-[10px] text-slate-600 font-semibold">
+                                  🚚 {p.deliveryPolicyText}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <div className="p-3 pt-0 grid grid-cols-2 gap-2">
@@ -312,6 +318,7 @@ export default function BuyerWorkspace({
         </>
       )}
 
+      {/* TAB 2: CART & SEND CATALOGUE TO SELLER INBOX */}
       {tab === 'cart' && (
         <div className="bg-white rounded-2xl border p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -397,6 +404,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* TAB 3: NATURAL HUMAN CHAT INBOX */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border flex flex-col h-[540px]">
           <div className="p-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
@@ -504,6 +512,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* TAB 4: ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
@@ -588,6 +597,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-white rounded-2xl border p-5 space-y-2">
