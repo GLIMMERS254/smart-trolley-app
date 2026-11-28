@@ -16,7 +16,7 @@ export default function AuthPortal({
   // Login State
   const [loginEmail, setLoginEmail] = useState(activeEmail || '');
   const [selectedAccountId, setSelectedAccountId] = useState('');
-  const [loginPin, setLoginPin] = useState('');
+  const [loginSellerPin, setLoginSellerPin] = useState('');
 
   // Registration Draft State
   const [regRole, setRegRole] = useState('customer'); // 'customer' | 'merchant'
@@ -34,10 +34,11 @@ export default function AuthPortal({
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
 
-  // OTP & PIN Setup State
+  // OTP & PIN Setup State (Separate Seller Login PIN vs Wallet Withdrawal/Refund PIN)
   const [otpCode, setOtpCode] = useState('');
-  const [newPin, setNewPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
+  const [sellerLoginPin, setSellerLoginPin] = useState('');
+  const [walletPin, setWalletPin] = useState('');
+  const [confirmWalletPin, setConfirmWalletPin] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -51,7 +52,8 @@ export default function AuthPortal({
     matchingEmailAccounts[0] ||
     null;
 
-  // Handles both Camera Capture and Media Library selection for Shop Logo/Photo
+  const isSelectedMerchant = activeSelectedAccount?.role === 'merchant';
+
   const handleShopLogoSelected = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -119,8 +121,9 @@ export default function AuthPortal({
     setStatusMsg('');
     try {
       await verifyRealEmailOtp(targetEmail, cleanOtp);
-      setNewPin('');
-      setConfirmPin('');
+      setSellerLoginPin('');
+      setWalletPin('');
+      setConfirmWalletPin('');
       setStage('pin_setup');
     } catch (err) {
       setStatusMsg(err.message || 'Invalid or expired verification code.');
@@ -129,20 +132,36 @@ export default function AuthPortal({
     }
   };
 
-  const handleSavePinAndFinish = () => {
-    if (newPin.length !== 4 || !/^\d{4}$/.test(newPin)) {
-      setStatusMsg('Your PIN must be exactly 4 digits.');
+  const handleSavePinsAndFinish = () => {
+    const needsSellerPin =
+      otpPurpose === 'register'
+        ? regRole === 'merchant'
+        : matchingEmailAccounts.some((a) => a.role === 'merchant');
+
+    if (needsSellerPin && (sellerLoginPin.length !== 4 || !/^\d{4}$/.test(sellerLoginPin))) {
+      setStatusMsg('Seller Shop Login PIN must be exactly 4 digits.');
       return;
     }
-    if (newPin !== confirmPin) {
-      setStatusMsg('The two 4-digit PINs do not match.');
+    if (walletPin.length !== 4 || !/^\d{4}$/.test(walletPin)) {
+      setStatusMsg('Your 4-Digit Wallet PIN (for withdrawals & taking back escrow money) is required.');
+      return;
+    }
+    if (walletPin !== confirmWalletPin) {
+      setStatusMsg('The two 4-digit Wallet PINs do not match.');
+      return;
+    }
+    if (needsSellerPin && sellerLoginPin === walletPin) {
+      setStatusMsg('Use a DIFFERENT 4-digit PIN for your Wallet than your Seller Login PIN.');
       return;
     }
 
     if (otpPurpose === 'reset_pin') {
       const targetEmail = loginEmail.trim().toLowerCase();
-      onResetPinForEmail(targetEmail, newPin);
-      setStatusMsg(`PIN updated for all accounts under ${targetEmail}! Sign in now.`);
+      onResetPinForEmail(targetEmail, {
+        sellerPin: sellerLoginPin,
+        walletPin
+      });
+      setStatusMsg(`PINs updated for ${targetEmail}! Sign in now.`);
       setStage('login');
       return;
     }
@@ -156,12 +175,13 @@ export default function AuthPortal({
       phone: regPhone.trim(),
       location: regLocation.trim(),
       category: regRole === 'merchant' ? regCategory.trim() : '',
-      // Buyers do not use profile photos; only Seller/Shop accounts store shop logo/photo
       avatar: regRole === 'merchant' ? regAvatar : '',
       docType: regRole === 'merchant' ? regDocType : '',
       docFront: regRole === 'merchant' ? regDocFront : '',
       docBack: regRole === 'merchant' ? regDocBack : '',
-      pin: newPin,
+      pin: regRole === 'merchant' ? sellerLoginPin : '',
+      walletPin,
+      lastAuthenticatedAt: Date.now(),
       emailVerified: true
     };
     onRegisterAccount(createdAccount);
@@ -174,16 +194,25 @@ export default function AuthPortal({
       setStatusMsg('No account registered with this email yet. Click Register Account below.');
       return;
     }
-    if (loginPin !== activeSelectedAccount.pin) {
-      setStatusMsg('Incorrect 4-Digit PIN. Use "Forgot PIN? Recover via Email" if needed.');
+    if (activeSelectedAccount.role === 'customer') {
+      onLoginSuccess({
+        ...activeSelectedAccount,
+        lastAuthenticatedAt: Date.now()
+      });
       return;
     }
-    onLoginSuccess(activeSelectedAccount);
+    if (loginSellerPin !== activeSelectedAccount.pin) {
+      setStatusMsg('Incorrect Seller 4-Digit Login PIN. Use "Forgot PIN? Recover via Email OTP" if needed.');
+      return;
+    }
+    onLoginSuccess({
+      ...activeSelectedAccount,
+      lastAuthenticatedAt: Date.now()
+    });
   };
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row">
-      {/* Left Brand & Security Column */}
       <div className="lg:w-5/12 bg-slate-950 text-white p-8 lg:p-12 flex flex-col justify-between">
         <div className="space-y-6">
           <div className="flex items-center gap-3">
@@ -201,12 +230,12 @@ export default function AuthPortal({
               {isSupabaseConfigured ? 'Live SMTP Email OTP Active' : 'Real Auth Flow Ready'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
-              Create Multiple Shops &amp; Buyer Accounts Under Your Email.
+              Instant Buyer Sign-In. 24-Hour Seller PIN &amp; Separate Wallet PIN.
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Every account is bound to your verified email address. Switch safely only between
-              the shops and buyer profiles registered to your own email, with instant email OTP PIN
-              recovery so you never lose access.
+              Buyers sign in effortlessly without a login PIN, while Sellers are protected by a
+              4-digit Shop PIN every 24 hours or upon logout. Every account has a separate 4-digit
+              Wallet PIN dedicated to withdrawals and taking back escrow funds.
             </p>
           </div>
         </div>
@@ -216,7 +245,6 @@ export default function AuthPortal({
         </div>
       </div>
 
-      {/* Right Auth Workspace */}
       <div className="flex-1 p-6 sm:p-10 flex items-center justify-center">
         <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-5">
           {statusMsg && (
@@ -225,13 +253,13 @@ export default function AuthPortal({
             </div>
           )}
 
-          {/* STAGE 1: EMAIL + ACCOUNT SELECTOR + PIN LOGIN */}
           {stage === 'login' && (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <h3 className="text-xl font-extrabold text-slate-950">Sign In to Your Account</h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  Enter your registered email to load your linked Buyer &amp; Shop accounts.
+                  Buyers sign in directly with Email. Sellers enter their 4-digit Shop PIN (required
+                  after logout or every 24 hours).
                 </p>
               </div>
 
@@ -246,6 +274,7 @@ export default function AuthPortal({
                   onChange={(e) => {
                     setLoginEmail(e.target.value);
                     setSelectedAccountId('');
+                    setLoginSellerPin('');
                   }}
                   placeholder="you@example.com"
                   className="w-full px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl font-medium"
@@ -264,7 +293,10 @@ export default function AuthPortal({
                         <button
                           key={acc.id}
                           type="button"
-                          onClick={() => setSelectedAccountId(acc.id)}
+                          onClick={() => {
+                            setSelectedAccountId(acc.id);
+                            setLoginSellerPin('');
+                          }}
                           className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
                             isPicked
                               ? 'border-emerald-600 bg-emerald-50/70'
@@ -284,7 +316,9 @@ export default function AuthPortal({
                                 {acc.displayName}
                               </div>
                               <div className="text-[10px] text-slate-500">
-                                {acc.role === 'customer' ? 'Buyer Account' : 'Seller / Shop Account'}{' '}
+                                {acc.role === 'customer'
+                                  ? 'Buyer Account (Direct Email Login — No Login PIN)'
+                                  : 'Seller / Shop Account (24h PIN Protected)'}{' '}
                                 • {acc.phone}
                               </div>
                             </div>
@@ -299,33 +333,55 @@ export default function AuthPortal({
                 </div>
               )}
 
-              <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-xs font-bold text-slate-700">4-Digit Security PIN *</label>
-                  <button
-                    type="button"
-                    onClick={(e) => handleStartOtpVerification(e, 'reset_pin')}
-                    className="text-[11px] font-extrabold text-sky-700 hover:underline cursor-pointer"
-                  >
-                    Forgot PIN? Recover via Email OTP
-                  </button>
+              {isSelectedMerchant ? (
+                <div>
+                  <div className="flex justify-between items-center mb-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      Seller 4-Digit Login PIN (Required After Logout / 24h) *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={(e) => handleStartOtpVerification(e, 'reset_pin')}
+                      className="text-[11px] font-extrabold text-sky-700 hover:underline cursor-pointer"
+                    >
+                      Forgot PINs? Recover via Email OTP
+                    </button>
+                  </div>
+                  <input
+                    type="password"
+                    maxLength={4}
+                    required
+                    value={loginSellerPin}
+                    onChange={(e) => setLoginSellerPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="••••"
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+                  />
                 </div>
-                <input
-                  type="password"
-                  maxLength={4}
-                  required
-                  value={loginPin}
-                  onChange={(e) => setLoginPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="••••"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
-                />
-              </div>
+              ) : (
+                activeSelectedAccount && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs">
+                    <span className="font-bold text-emerald-900">
+                      Buyer Sign-In: No Login PIN required (Wallet PIN is still active for
+                      withdrawals &amp; refunds).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => handleStartOtpVerification(e, 'reset_pin')}
+                      className="text-[11px] font-extrabold text-emerald-800 underline shrink-0 ml-2 cursor-pointer"
+                    >
+                      Reset Wallet PIN
+                    </button>
+                  </div>
+                )
+              )}
 
               <button
                 type="submit"
                 className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
               >
-                Verify PIN &amp; Enter Account
+                {isSelectedMerchant
+                  ? 'Verify Seller PIN & Enter Shop'
+                  : 'Enter Buyer Account'}
               </button>
 
               <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
@@ -344,7 +400,6 @@ export default function AuthPortal({
             </form>
           )}
 
-          {/* STAGE 2: REGISTER NEW BUYER OR SHOP UNDER EMAIL */}
           {stage === 'register' && (
             <form
               onSubmit={(e) => handleStartOtpVerification(e, 'register')}
@@ -382,7 +437,6 @@ export default function AuthPortal({
                 </button>
               </div>
 
-              {/* Shop Logo / Photo Upload (Camera OR Media Library) — ONLY for Sellers/Shops */}
               {regRole === 'merchant' && (
                 <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                   {regAvatar ? (
@@ -401,7 +455,6 @@ export default function AuthPortal({
                       Shop Profile Photo / Logo
                     </label>
                     <div className="flex flex-wrap gap-2">
-                      {/* Direct Device Camera Capture */}
                       <input
                         ref={cameraInputRef}
                         type="file"
@@ -418,7 +471,6 @@ export default function AuthPortal({
                         📷 Take Photo (Camera)
                       </button>
 
-                      {/* Media Gallery / File Picker */}
                       <input
                         ref={galleryInputRef}
                         type="file"
@@ -466,7 +518,6 @@ export default function AuthPortal({
                 />
               </div>
 
-              {/* Location Write or Pin */}
               <div className="space-y-1">
                 <div className="flex gap-1.5">
                   <input
@@ -549,12 +600,13 @@ export default function AuthPortal({
               >
                 {loading
                   ? 'Sending Real Verification Email...'
-                  : 'Verify Email Address & Create 4-Digit PIN'}
+                  : regRole === 'merchant'
+                  ? 'Verify Email & Set Seller + Wallet PINs'
+                  : 'Verify Email & Set Wallet Security PIN'}
               </button>
             </form>
           )}
 
-          {/* STAGE 3: REAL EMAIL OTP VERIFICATION (SUPPORTS 6 TO 10 DIGITS) */}
           {stage === 'otp_verify' && (
             <div className="space-y-4">
               <h3 className="text-lg font-extrabold">Verify Your Real Email Address</h3>
@@ -591,43 +643,76 @@ export default function AuthPortal({
             </div>
           )}
 
-          {/* STAGE 4: CREATE OR RESET 4-DIGIT PIN */}
-          {stage === 'pin_setup' && (
-            <div className="space-y-4">
-              <h3 className="text-lg font-extrabold">
-                {otpPurpose === 'reset_pin'
-                  ? 'Set Your New 4-Digit Security PIN'
-                  : 'Create Your Permanent 4-Digit PIN'}
-              </h3>
-              <p className="text-xs text-slate-600">
-                This PIN protects your wallet and account. If you ever forget it, you can reset it
-                anytime via your verified email.
-              </p>
-              <input
-                type="password"
-                maxLength={4}
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-                placeholder="Enter 4-Digit PIN"
-                className="w-full px-4 py-3 text-center text-lg border rounded-xl font-mono font-extrabold tracking-[0.5em]"
-              />
-              <input
-                type="password"
-                maxLength={4}
-                value={confirmPin}
-                onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
-                placeholder="Confirm 4-Digit PIN"
-                className="w-full px-4 py-3 text-center text-lg border rounded-xl font-mono font-extrabold tracking-[0.5em]"
-              />
-              <button
-                type="button"
-                onClick={handleSavePinAndFinish}
-                className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
-              >
-                Save PIN &amp; Continue
-              </button>
-            </div>
-          )}
+          {stage === 'pin_setup' && (() => {
+            const showSellerLoginPinField =
+              otpPurpose === 'register'
+                ? regRole === 'merchant'
+                : matchingEmailAccounts.some((a) => a.role === 'merchant');
+
+            return (
+              <div className="space-y-4">
+                <h3 className="text-lg font-extrabold">
+                  {otpPurpose === 'reset_pin'
+                    ? 'Reset Your Security PINs'
+                    : showSellerLoginPinField
+                    ? 'Set Seller Login PIN & Separate Wallet PIN'
+                    : 'Create Your 4-Digit Wallet Security PIN'}
+                </h3>
+                <p className="text-xs text-slate-600">
+                  {showSellerLoginPinField
+                    ? 'Your Seller Login PIN is required after logout or every 24 hours. Your separate Wallet PIN protects withdrawals and taking back escrow funds.'
+                    : 'Buyers log in with email only (no login PIN needed). This 4-digit Wallet PIN protects your wallet withdrawals and taking back escrow money.'}
+                </p>
+
+                {showSellerLoginPinField && (
+                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-1.5">
+                    <label className="block text-xs font-extrabold text-sky-950">
+                      1. Seller Shop Login PIN (4 Digits — Asked After Logout / 24h) *
+                    </label>
+                    <input
+                      type="password"
+                      maxLength={4}
+                      value={sellerLoginPin}
+                      onChange={(e) => setSellerLoginPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder="••••"
+                      className="w-full px-4 py-2.5 text-center text-lg bg-white border border-sky-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+                    />
+                  </div>
+                )}
+
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                  <label className="block text-xs font-extrabold text-emerald-950">
+                    {showSellerLoginPinField ? '2. ' : ''}Wallet Withdrawal &amp; Refund PIN
+                    (4 Digits — Different PIN) *
+                  </label>
+                  <input
+                    type="password"
+                    maxLength={4}
+                    value={walletPin}
+                    onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Enter 4-Digit Wallet PIN"
+                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+                  />
+                  <input
+                    type="password"
+                    maxLength={4}
+                    value={confirmWalletPin}
+                    onChange={(e) => setConfirmWalletPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Confirm 4-Digit Wallet PIN"
+                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSavePinsAndFinish}
+                  className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Save PINs &amp; Continue
+                </button>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>
