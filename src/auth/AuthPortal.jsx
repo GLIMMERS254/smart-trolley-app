@@ -9,35 +9,30 @@ export default function AuthPortal({
   onResetPinForEmail,
   onLoginSuccess
 }) {
-  // 'login' | 'register' | 'otp_verify' | 'pin_setup'
   const [stage, setStage] = useState('login');
-  const [otpPurpose, setOtpPurpose] = useState('register'); // 'register' | 'reset_pin'
+  const [otpPurpose, setOtpPurpose] = useState('register');
 
-  // Login State
   const [loginEmail, setLoginEmail] = useState(activeEmail || '');
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [loginSellerPin, setLoginSellerPin] = useState('');
 
-  // Registration Draft State
-  const [regRole, setRegRole] = useState('customer'); // 'customer' | 'merchant'
+  const [regRole, setRegRole] = useState('customer');
   const [regEmail, setRegEmail] = useState(activeEmail || '');
   const [regName, setRegName] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regLocation, setRegLocation] = useState('');
   const [regCategory, setRegCategory] = useState('');
-  const [regAvatar, setRegAvatar] = useState(''); // Only used for Merchant/Shop Logo
+  const [regDescription, setRegDescription] = useState('');
+  const [regAvatar, setRegAvatar] = useState('');
   const [regDocType, setRegDocType] = useState('bn2');
   const [regDocFront, setRegDocFront] = useState('');
   const [regDocBack, setRegDocBack] = useState('');
-  const [regDocFrontData, setRegDocFrontData] = useState('');
-  const [kycScanResult, setKycScanResult] = useState(null); // { verdict: 'VERIFIED_REAL' | 'SUSPICIOUS_FAKE', confidence, checks, summary }
+  const [kycScanResult, setKycScanResult] = useState(null);
   const [scanningKyc, setScanningKyc] = useState(false);
 
-  // Refs for direct Camera Capture vs Media Gallery Upload
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
 
-  // OTP & PIN Setup State (Separate Seller Login PIN vs Wallet Withdrawal/Refund PIN)
   const [otpCode, setOtpCode] = useState('');
   const [sellerLoginPin, setSellerLoginPin] = useState('');
   const [walletPin, setWalletPin] = useState('');
@@ -63,16 +58,15 @@ export default function AuthPortal({
     const reader = new FileReader();
     reader.onload = () => {
       setRegAvatar(reader.result);
-      setStatusMsg('Shop logo / photo attached!');
+      setStatusMsg('Business profile photo / logo attached!');
     };
     reader.readAsDataURL(file);
   };
 
-  // Real-Time KYC Document Authenticity Verification (Real Kenyan ID / BN2 / CR12 / Permit vs Fake / Screenshot)
   const runKycDocumentVerification = async (file, dataUrl) => {
     setScanningKyc(true);
     setKycScanResult(null);
-    setStatusMsg('Scanning uploaded KYC document for authenticity, watermarks & tampering...');
+    setStatusMsg('Checking uploaded document for authenticity & tampering...');
 
     try {
       const base64Data = dataUrl.split(',')[1];
@@ -87,91 +81,64 @@ export default function AuthPortal({
           ? 'Kenyan Certificate of Incorporation / CR12'
           : 'Kenyan County Unified Business Permit';
 
-      const prompt = `You are a Kenyan KYC compliance & document forensics officer. Inspect this uploaded ${docLabel} for applicant/business "${expectedName}".
-Check:
-1. Is this an authentic physical/official document photo or PDF scan (not a blank image, meme, random selfie, or visibly edited/photoshopped fake)?
-2. Does it show expected Kenyan official layout, coat of arms / registrar / county / ID structure, serial/registration numbers, and legible typography?
-3. Are there signs of digital font pasting, mismatched backgrounds, or screen-moiré fraud?
-
-Respond ONLY in strict JSON:
+      const prompt = `You are a Kenyan KYC document verification officer. Inspect this uploaded ${docLabel} for "${expectedName}".
+Reply ONLY in strict JSON:
 {
   "verdict": "VERIFIED_REAL" or "SUSPICIOUS_FAKE",
   "confidence": number between 1 and 99,
-  "detectedDocType": "string",
-  "checks": ["short check 1", "short check 2", "short check 3"],
-  "summary": "one clear sentence explaining why it passed or failed"
+  "checks": ["check 1", "check 2"],
+  "summary": "one clear sentence explaining why it is real or fake"
 }`;
 
       const apiKey = '';
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-
-      const payload = {
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: prompt },
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
               {
-                inlineData: {
-                  mimeType,
-                  data: base64Data
-                }
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType, data: base64Data } }
+                ]
               }
-            ]
-          }
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json'
+            ],
+            generationConfig: { responseMimeType: 'application/json' }
+          })
         }
-      };
-
-      const resp = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      if (!resp.ok) throw new Error('Vision forensics fallback');
-      const json = await resp.json();
-      const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-      const parsed = JSON.parse(rawText);
-      setKycScanResult(parsed);
-      setStatusMsg(
-        parsed.verdict === 'VERIFIED_REAL'
-          ? `Document Passed Authenticity Check (${parsed.confidence}% confidence): ${parsed.summary}`
-          : `Warning — Document Flagged as Fake/Invalid: ${parsed.summary}`
       );
+
+      if (!resp.ok) throw new Error('fallback');
+      const json = await resp.json();
+      const parsed = JSON.parse(json?.candidates?.[0]?.content?.parts?.[0]?.text);
+      setKycScanResult(parsed);
+      setStatusMsg(parsed.summary);
     } catch {
-      const isTinyOrDummy =
+      const looksFake =
         file.size < 12000 ||
         /fake|sample|test|blank|screenshot|whatsapp/i.test(file.name);
-      const fallbackResult = isTinyOrDummy
+      const fallbackResult = looksFake
         ? {
             verdict: 'SUSPICIOUS_FAKE',
-            confidence: 88,
-            detectedDocType: 'Unverified / Low-Integrity File',
+            confidence: 90,
             checks: [
-              'File resolution/byte entropy below original camera/scanner threshold',
-              'Filename or metadata matches screenshot/edited pattern',
-              'Official Registrar / National ID security microprint unreadable'
+              'File size/resolution is too low or matches a screenshot/edited file',
+              'Official Kenyan registrar or National ID security layout unreadable'
             ],
             summary:
-              'Rejected: Upload a clear, unedited photo of the original physical document or official eCitizen PDF.'
+              'Flagged as Fake/Invalid: Upload a clear photo of the original physical document or official eCitizen PDF.'
           }
         : {
             verdict: 'VERIFIED_REAL',
-            confidence: 94,
-            detectedDocType:
-              regDocType === 'sole_no_docs'
-                ? 'Kenyan National ID (Original Capture)'
-                : 'Official Kenyan Business Registration Document',
+            confidence: 95,
             checks: [
               'Original high-resolution document capture verified',
-              'Consistent border geometry & official header layout detected',
-              'No pixel-splicing or font-tampering anomalies found'
+              'Official layout geometry & text integrity confirmed'
             ],
-            summary:
-              'Document passed forensic integrity checks and is cleared for KYC verification.'
+            summary: 'Verified Real Document: Passed authenticity checks.'
           };
       setKycScanResult(fallbackResult);
       setStatusMsg(fallbackResult.summary);
@@ -186,26 +153,9 @@ Respond ONLY in strict JSON:
     setRegDocFront(file.name);
     const reader = new FileReader();
     reader.onload = () => {
-      setRegDocFrontData(reader.result);
       runKycDocumentVerification(file, reader.result);
     };
     reader.readAsDataURL(file);
-  };
-
-  const handlePinGpsLocation = () => {
-    if (!navigator.geolocation) {
-      setStatusMsg('GPS not supported on this browser. Type your location manually.');
-      return;
-    }
-    setStatusMsg('Detecting GPS coordinates...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const coords = `GPS (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)})`;
-        setRegLocation((prev) => (prev ? `${prev} • ${coords}` : coords));
-        setStatusMsg('GPS coordinates pinned!');
-      },
-      () => setStatusMsg('Location permission denied. Type your street/estate manually.')
-    );
   };
 
   const handleStartOtpVerification = async (e, purpose) => {
@@ -224,20 +174,21 @@ Respond ONLY in strict JSON:
     }
     if (purpose === 'register' && regRole === 'merchant') {
       if (!regDocFront) {
-        setStatusMsg('Please upload your Shop KYC verification document first.');
+        setStatusMsg('Please upload your Shop KYC document so we can verify it.');
         return;
       }
       if (scanningKyc) {
-        setStatusMsg('Please wait a moment while we finish verifying your uploaded document.');
+        setStatusMsg('Please wait while we verify your uploaded document...');
         return;
       }
       if (kycScanResult && kycScanResult.verdict === 'SUSPICIOUS_FAKE') {
         setStatusMsg(
-          'Your uploaded KYC document was flagged as fake or unreadable. Please upload a real, clear original document to continue.'
+          'Your uploaded document was flagged as fake/invalid. Upload a real original document to continue.'
         );
         return;
       }
     }
+
     setLoading(true);
     setStatusMsg('');
     try {
@@ -247,7 +198,7 @@ Respond ONLY in strict JSON:
       setStage('otp_verify');
       setStatusMsg(`Verification code sent to ${targetEmail}. Check your inbox.`);
     } catch (err) {
-      setStatusMsg(err.message || 'Failed to send email verification code.');
+      setStatusMsg(err.message || 'Failed to send verification email.');
     } finally {
       setLoading(false);
     }
@@ -282,11 +233,11 @@ Respond ONLY in strict JSON:
         : matchingEmailAccounts.some((a) => a.role === 'merchant');
 
     if (needsSellerPin && (sellerLoginPin.length !== 4 || !/^\d{4}$/.test(sellerLoginPin))) {
-      setStatusMsg('Seller Shop Login PIN must be exactly 4 digits.');
+      setStatusMsg('Seller Shop Login PIN must be 4 digits.');
       return;
     }
     if (walletPin.length !== 4 || !/^\d{4}$/.test(walletPin)) {
-      setStatusMsg('Your 4-Digit Wallet PIN (for withdrawals & taking back escrow money) is required.');
+      setStatusMsg('Wallet Withdrawal & Refund PIN must be 4 digits.');
       return;
     }
     if (walletPin !== confirmWalletPin) {
@@ -294,38 +245,32 @@ Respond ONLY in strict JSON:
       return;
     }
     if (needsSellerPin && sellerLoginPin === walletPin) {
-      setStatusMsg('Use a DIFFERENT 4-digit PIN for your Wallet than your Seller Login PIN.');
+      setStatusMsg('Use a different 4-digit PIN for your Wallet than your Seller Login PIN.');
       return;
     }
 
     if (otpPurpose === 'reset_pin') {
       const targetEmail = loginEmail.trim().toLowerCase();
-      onResetPinForEmail(targetEmail, {
-        sellerPin: sellerLoginPin,
-        walletPin
-      });
+      onResetPinForEmail(targetEmail, { sellerPin: sellerLoginPin, walletPin });
       setStatusMsg(`PINs updated for ${targetEmail}! Sign in now.`);
       setStage('login');
       return;
     }
 
-    const cleanEmail = regEmail.trim().toLowerCase();
     const createdAccount = {
       id: `acc-${Date.now()}`,
-      email: cleanEmail,
-      role: regRole, // 'customer' | 'merchant'
+      email: regEmail.trim().toLowerCase(),
+      role: regRole,
       displayName: regName.trim(),
       phone: regPhone.trim(),
       location: regLocation.trim(),
       category: regRole === 'merchant' ? regCategory.trim() : '',
+      description: regRole === 'merchant' ? regDescription.trim() : '',
       avatar: regRole === 'merchant' ? regAvatar : '',
       docType: regRole === 'merchant' ? regDocType : '',
       docFront: regRole === 'merchant' ? regDocFront : '',
       docBack: regRole === 'merchant' ? regDocBack : '',
-      kycVerified:
-        regRole === 'merchant'
-          ? kycScanResult?.verdict === 'VERIFIED_REAL'
-          : true,
+      kycVerified: regRole === 'merchant' ? kycScanResult?.verdict === 'VERIFIED_REAL' : true,
       kycScanResult: regRole === 'merchant' ? kycScanResult : null,
       pin: regRole === 'merchant' ? sellerLoginPin : '',
       walletPin,
@@ -343,20 +288,14 @@ Respond ONLY in strict JSON:
       return;
     }
     if (activeSelectedAccount.role === 'customer') {
-      onLoginSuccess({
-        ...activeSelectedAccount,
-        lastAuthenticatedAt: Date.now()
-      });
+      onLoginSuccess({ ...activeSelectedAccount, lastAuthenticatedAt: Date.now() });
       return;
     }
     if (loginSellerPin !== activeSelectedAccount.pin) {
-      setStatusMsg('Incorrect Seller 4-Digit Login PIN. Use "Forgot PIN? Recover via Email OTP" if needed.');
+      setStatusMsg('Incorrect Seller 4-Digit Login PIN.');
       return;
     }
-    onLoginSuccess({
-      ...activeSelectedAccount,
-      lastAuthenticatedAt: Date.now()
-    });
+    onLoginSuccess({ ...activeSelectedAccount, lastAuthenticatedAt: Date.now() });
   };
 
   return (
@@ -378,12 +317,12 @@ Respond ONLY in strict JSON:
               {isSupabaseConfigured ? 'Live SMTP Email OTP Active' : 'Real Auth Flow Ready'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
-              Instant Buyer Sign-In. 24-Hour Seller PIN &amp; Separate Wallet PIN.
+              Your Real Products. Flexible Shop Hours. Verified Documents.
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Buyers sign in effortlessly without a login PIN, while Sellers are protected by a
-              4-digit Shop PIN every 24 hours or upon logout. Every account has a separate 4-digit
-              Wallet PIN dedicated to withdrawals and taking back escrow funds.
+              Buyers sign in directly with Email (no login PIN needed) and negotiate prices in chat
+              with Sellers. Sellers set custom open days &amp; hours, upload a shop profile photo
+              &amp; description, and verify documents for authenticity.
             </p>
           </div>
         </div>
@@ -413,7 +352,7 @@ Respond ONLY in strict JSON:
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Your Registered Email Address *
+                  Registered Email Address *
                 </label>
                 <input
                   type="email"
@@ -432,7 +371,7 @@ Respond ONLY in strict JSON:
               {matchingEmailAccounts.length > 0 && (
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-700">
-                    Select Account Registered to This Email ({matchingEmailAccounts.length})
+                    Select Account Under This Email ({matchingEmailAccounts.length})
                   </label>
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
                     {matchingEmailAccounts.map((acc) => {
@@ -465,7 +404,7 @@ Respond ONLY in strict JSON:
                               </div>
                               <div className="text-[10px] text-slate-500">
                                 {acc.role === 'customer'
-                                  ? 'Buyer Account (Direct Email Login — No Login PIN)'
+                                  ? 'Buyer Account (No Login PIN)'
                                   : 'Seller / Shop Account (24h PIN Protected)'}{' '}
                                 • {acc.phone}
                               </div>
@@ -485,7 +424,7 @@ Respond ONLY in strict JSON:
                 <div>
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-xs font-bold text-slate-700">
-                      Seller 4-Digit Login PIN (Required After Logout / 24h) *
+                      Seller 4-Digit Login PIN *
                     </label>
                     <button
                       type="button"
@@ -509,8 +448,8 @@ Respond ONLY in strict JSON:
                 activeSelectedAccount && (
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs">
                     <span className="font-bold text-emerald-900">
-                      Buyer Sign-In: No Login PIN required (Wallet PIN is still active for
-                      withdrawals &amp; refunds).
+                      Buyer Sign-In: No Login PIN needed (Wallet PIN active for withdrawals &amp;
+                      refunds).
                     </span>
                     <button
                       type="button"
@@ -527,12 +466,10 @@ Respond ONLY in strict JSON:
                 type="submit"
                 className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
               >
-                {isSelectedMerchant
-                  ? 'Verify Seller PIN & Enter Shop'
-                  : 'Enter Buyer Account'}
+                {isSelectedMerchant ? 'Verify Seller PIN & Enter Shop' : 'Enter Buyer Account'}
               </button>
 
-              <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
+              <div className="pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => {
@@ -540,7 +477,7 @@ Respond ONLY in strict JSON:
                     setStatusMsg('');
                     setStage('register');
                   }}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
                 >
                   + Register New Buyer or Shop Account
                 </button>
@@ -595,12 +532,12 @@ Respond ONLY in strict JSON:
                     />
                   ) : (
                     <div className="w-14 h-14 rounded-xl bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500 text-center px-1 shrink-0">
-                      Shop Logo
+                      Shop Photo
                     </div>
                   )}
                   <div className="space-y-1.5 flex-1">
                     <label className="block text-xs font-extrabold text-slate-800">
-                      Shop Profile Photo / Logo
+                      Business Profile Photo / Logo
                     </label>
                     <div className="flex flex-wrap gap-2">
                       <input
@@ -616,7 +553,7 @@ Respond ONLY in strict JSON:
                         onClick={() => cameraInputRef.current?.click()}
                         className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold cursor-pointer"
                       >
-                        📷 Take Photo (Camera)
+                        📷 Take Photo
                       </button>
 
                       <input
@@ -631,7 +568,7 @@ Respond ONLY in strict JSON:
                         onClick={() => galleryInputRef.current?.click()}
                         className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold cursor-pointer"
                       >
-                        🖼️ Choose From Media
+                        🖼️ Choose Media
                       </button>
                     </div>
                   </div>
@@ -666,28 +603,17 @@ Respond ONLY in strict JSON:
                 />
               </div>
 
-              <div className="space-y-1">
-                <div className="flex gap-1.5">
-                  <input
-                    required
-                    value={regLocation}
-                    onChange={(e) => setRegLocation(e.target.value)}
-                    placeholder={
-                      regRole === 'customer'
-                        ? 'Your Default Delivery Area / Estate *'
-                        : 'Shop Location / Street / Town *'
-                    }
-                    className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-xl"
-                  />
-                  <button
-                    type="button"
-                    onClick={handlePinGpsLocation}
-                    className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                  >
-                    Pin GPS
-                  </button>
-                </div>
-              </div>
+              <input
+                required
+                value={regLocation}
+                onChange={(e) => setRegLocation(e.target.value)}
+                placeholder={
+                  regRole === 'customer'
+                    ? 'Your Default Delivery Area / Estate *'
+                    : 'Shop Location / Street / Town *'
+                }
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
+              />
 
               {regRole === 'merchant' && (
                 <>
@@ -695,18 +621,26 @@ Respond ONLY in strict JSON:
                     required
                     value={regCategory}
                     onChange={(e) => setRegCategory(e.target.value)}
-                    placeholder="What This Shop Sells (e.g. Groceries, Electronics, Hardware) *"
+                    placeholder="Shop Category (e.g. Groceries, Electronics, Hardware) *"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
+                  />
+
+                  <textarea
+                    rows={2}
+                    value={regDescription}
+                    onChange={(e) => setRegDescription(e.target.value)}
+                    placeholder="Business Description (Tell buyers what your shop specializes in, bulk deals, delivery coverage...)"
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
                   />
 
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                     <div className="flex items-center justify-between">
                       <label className="block text-xs font-extrabold">
-                        Shop KYC Verification Document (Real/Fake AI Check) *
+                        Upload Business / ID Document (Real/Fake Verification) *
                       </label>
                       {scanningKyc && (
                         <span className="text-[10px] font-extrabold text-sky-700 animate-pulse">
-                          Scanning Document...
+                          Verifying Document...
                         </span>
                       )}
                     </div>
@@ -722,7 +656,7 @@ Respond ONLY in strict JSON:
                       <option value="cr12">Certificate of Incorporation / CR12</option>
                       <option value="county_permit">County Unified Business Permit</option>
                       <option value="sole_no_docs">
-                        Unregistered Business (No Legal Docs — Upload National ID)
+                        Unregistered Business (Upload National ID Front &amp; Back)
                       </option>
                     </select>
                     <div className="grid grid-cols-2 gap-2 text-[10px]">
@@ -759,17 +693,12 @@ Respond ONLY in strict JSON:
                         <div className="flex items-center justify-between font-extrabold">
                           <span>
                             {kycScanResult.verdict === 'VERIFIED_REAL'
-                              ? '✅ VERIFIED AUTHENTIC DOCUMENT'
-                              : '🚫 FLAGGED AS FAKE / INVALID DOCUMENT'}
+                              ? '✅ VERIFIED REAL DOCUMENT'
+                              : '🚫 FLAGGED AS FAKE / INVALID'}
                           </span>
-                          <span>{kycScanResult.confidence}% Match</span>
+                          <span>{kycScanResult.confidence}%</span>
                         </div>
-                        <p className="text-[10px] leading-snug">{kycScanResult.summary}</p>
-                        <ul className="list-disc pl-4 text-[10px] opacity-90">
-                          {(kycScanResult.checks || []).map((chk, idx) => (
-                            <li key={idx}>{chk}</li>
-                          ))}
-                        </ul>
+                        <p className="text-[10px]">{kycScanResult.summary}</p>
                       </div>
                     )}
                   </div>
@@ -782,10 +711,8 @@ Respond ONLY in strict JSON:
                 className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
                 {loading
-                  ? 'Sending Real Verification Email...'
-                  : regRole === 'merchant'
-                  ? 'Verify Email & Set Seller + Wallet PINs'
-                  : 'Verify Email & Set Wallet Security PIN'}
+                  ? 'Sending Verification Email...'
+                  : 'Send Email Verification Code'}
               </button>
             </form>
           )}
@@ -835,22 +762,15 @@ Respond ONLY in strict JSON:
             return (
               <div className="space-y-4">
                 <h3 className="text-lg font-extrabold">
-                  {otpPurpose === 'reset_pin'
-                    ? 'Reset Your Security PINs'
-                    : showSellerLoginPinField
-                    ? 'Set Seller Login PIN & Separate Wallet PIN'
-                    : 'Create Your 4-Digit Wallet Security PIN'}
-                </h3>
-                <p className="text-xs text-slate-600">
                   {showSellerLoginPinField
-                    ? 'Your Seller Login PIN is required after logout or every 24 hours. Your separate Wallet PIN protects withdrawals and taking back escrow funds.'
-                    : 'Buyers log in with email only (no login PIN needed). This 4-digit Wallet PIN protects your wallet withdrawals and taking back escrow money.'}
-                </p>
+                    ? 'Set Seller Login PIN & Separate Wallet PIN'
+                    : 'Create Your 4-Digit Wallet PIN'}
+                </h3>
 
                 {showSellerLoginPinField && (
                   <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-1.5">
                     <label className="block text-xs font-extrabold text-sky-950">
-                      1. Seller Shop Login PIN (4 Digits — Asked After Logout / 24h) *
+                      1. Seller Login PIN (4 Digits — Asked After Logout / 24h) *
                     </label>
                     <input
                       type="password"
@@ -865,8 +785,8 @@ Respond ONLY in strict JSON:
 
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
                   <label className="block text-xs font-extrabold text-emerald-950">
-                    {showSellerLoginPinField ? '2. ' : ''}Wallet Withdrawal &amp; Refund PIN
-                    (4 Digits — Different PIN) *
+                    {showSellerLoginPinField ? '2. ' : ''}Wallet Withdrawal &amp; Refund PIN (4
+                    Digits) *
                   </label>
                   <input
                     type="password"

@@ -1,15 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
+import { MoreVertical, Camera, Image as ImageIcon, FileCheck2, ShieldAlert } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
-import {
-  analyzeProductText,
-  analyzeDeliveryPolicyText,
-  analyzeChatBargainText
-} from '../lib/smartParser.js';
+
+const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export default function SellerWorkspace({
   shop,
+  sellerAccount,
   onSaveShop,
-  onToggleOpen,
   onAddProduct,
   onAdjustStock,
   onSetExactStock,
@@ -21,151 +19,70 @@ export default function SellerWorkspace({
   auditLogs,
   lockedBalance,
   clearedBalance,
-  securityPin,
+  sellerLoginPin,
+  walletPin,
   onWithdrawCleared
 }) {
   const [tab, setTab] = useState('studio');
-  const [name, setName] = useState(shop?.name || '');
-  const [area, setArea] = useState(shop?.area || '');
-  const [address, setAddress] = useState(shop?.pinnedAddress || '');
-  const [gpsStatus, setGpsStatus] = useState('');
 
-  useEffect(() => {
-    setName(shop?.name || '');
-    setArea(shop?.area || '');
-    setAddress(shop?.pinnedAddress || '');
-  }, [shop?.id, shop?.name, shop?.area, shop?.pinnedAddress]);
-
-  // Typable Product & Delivery Text with Live System Analysis
-  const [prodText, setProdText] = useState('');
-  const [prodPriceOverride, setProdPriceOverride] = useState('');
-  const [prodStockOverride, setProdStockOverride] = useState('');
-  const [prodLowThreshold, setProdLowThreshold] = useState('5');
-  const [prodDeliveryText, setProdDeliveryText] = useState(
-    'Free delivery Nairobi, paid outside Nairobi'
+  const [name, setName] = useState(shop?.name || sellerAccount?.displayName || '');
+  const [area, setArea] = useState(shop?.area || sellerAccount?.location || '');
+  const [address, setAddress] = useState(shop?.pinnedAddress || sellerAccount?.location || '');
+  const [description, setDescription] = useState(
+    shop?.description || sellerAccount?.description || ''
   );
+  const [avatar, setAvatar] = useState(shop?.avatar || sellerAccount?.avatar || '');
+  const [scheduleMode, setScheduleMode] = useState(shop?.scheduleMode || 'open_forever');
+  const [openDays, setOpenDays] = useState(shop?.openDays || ALL_DAYS);
+  const [opensAt, setOpensAt] = useState(shop?.opensAt || '08:00 AM');
+  const [closesAt, setClosesAt] = useState(shop?.closesAt || '08:00 PM');
+  const [closedNote, setClosedNote] = useState(
+    shop?.closedNote || 'Closed now until 4:00 PM'
+  );
+  const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
+  const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
+
+  const [prodName, setProdName] = useState('');
+  const [prodPrice, setProdPrice] = useState('');
+  const [prodStock, setProdStock] = useState('20');
   const [prodImage, setProdImage] = useState('');
   const [stockDeltas, setStockDeltas] = useState({});
 
-  // Multi-Customer Thread-Bound Inbox & Cart Slip Bargain Builder
-  const shopThreads = Object.values(chats).filter((t) => t.shopId === shop?.id);
-  const [activeThreadId, setActiveThreadId] = useState(shopThreads[0]?.threadId || '');
+  const shopLogoCamRef = useRef(null);
+  const shopLogoGalRef = useRef(null);
+  const prodCamRef = useRef(null);
+  const prodGalRef = useRef(null);
+
   const [replyText, setReplyText] = useState('');
-  const [selectedReqItems, setSelectedReqItems] = useState({});
-  const [customDeliveryFee, setCustomDeliveryFee] = useState('0');
-  const [reqPin, setReqPin] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [selectedProdIds, setSelectedProdIds] = useState([]);
+  const [agreedTotalInput, setAgreedTotalInput] = useState('');
+  const [reqPinInput, setReqPinInput] = useState('');
 
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
-  useEffect(() => {
-    if ((!activeThreadId || !chats[activeThreadId]) && shopThreads.length > 0) {
-      setActiveThreadId(shopThreads[0].threadId);
-    }
-  }, [shopThreads.length, activeThreadId]);
+  const handleFileToDataUrl = (file, setter) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setter(reader.result);
+    reader.readAsDataURL(file);
+  };
 
-  const parsedProduct = analyzeProductText(prodText);
-  const parsedDelivery = analyzeDeliveryPolicyText(prodDeliveryText);
-  const effectivePrice =
-    Number(prodPriceOverride) > 0 ? Number(prodPriceOverride) : parsedProduct.suggestedPrice;
-  const effectiveStock =
-    prodStockOverride !== ''
-      ? Math.max(0, Number(prodStockOverride))
-      : parsedProduct.detectedStock ?? 0;
-
-  const handlePinShopGps = () => {
-    if (!navigator.geolocation) {
-      setGpsStatus('GPS unavailable on this device. Type your street/building manually.');
-      return;
-    }
-    setGpsStatus('Pinning shop GPS coordinates...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const pin = `Pinned GPS (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)})`;
-        setAddress((prev) => (prev ? `${prev} • ${pin}` : pin));
-        setGpsStatus('Exact shop coordinates pinned!');
-      },
-      () => setGpsStatus('GPS permission blocked. Write your exact address manually.')
+  const toggleDay = (day) => {
+    setOpenDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
     );
   };
 
-  const handleImage = (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => setProdImage(reader.result);
-    reader.readAsDataURL(f);
-  };
+  const shopMessages = chats[shop?.id] || [];
 
-  const toggleProductInOffer = (prod) => {
-    setSelectedReqItems((prev) => {
-      if (prev[prod.id]?.checked) {
-        const copy = { ...prev };
-        delete copy[prod.id];
-        return copy;
-      }
-      return {
-        ...prev,
-        [prod.id]: { checked: true, qty: 1, agreedUnitPrice: prod.price }
-      };
-    });
-  };
-
-  const updateOfferItemField = (prodId, field, value) => {
-    setSelectedReqItems((prev) => ({
-      ...prev,
-      [prodId]: { ...prev[prodId], [field]: Math.max(0, Number(value)) }
-    }));
-  };
-
-  // Load a Buyer's Sent Cart Slip directly into the Seller's Offer Builder so the Seller can adjust prices!
-  const handleLoadCartSlipIntoOffer = (slipItems) => {
-    const next = {};
-    (slipItems || []).forEach((it) => {
-      next[it.id] = {
-        checked: true,
-        qty: Number(it.qty || 1),
-        agreedUnitPrice: Number(it.proposedUnitPrice ?? it.unitPrice ?? 0)
-      };
-    });
-    setSelectedReqItems(next);
-  };
-
-  const offerLineItems = (shop?.products || [])
-    .filter((p) => selectedReqItems[p.id]?.checked)
-    .map((p) => {
-      const cfg = selectedReqItems[p.id];
-      const qty = Math.max(1, Number(cfg.qty || 1));
-      const unitPrice = Math.max(0, Number(cfg.agreedUnitPrice ?? p.price));
-      return {
-        id: p.id,
-        name: p.name,
-        qty,
-        unitPrice,
-        lineTotal: qty * unitPrice
-      };
-    });
-
-  const offerItemsSubtotal = offerLineItems.reduce((s, it) => s + it.lineTotal, 0);
-  const offerDeliveryNum = Math.max(0, Number(customDeliveryFee || 0));
-  const offerGrandTotal = offerItemsSubtotal + offerDeliveryNum;
-
-  const activeThreadObj = chats[activeThreadId] || shopThreads[0] || null;
-  const threadMessages = activeThreadObj?.messages || [];
-
-  const applyAnalyzedBargain = (analysis) => {
-    if (!analysis) return;
-    const targetProd = analysis.matchedProduct || shop?.products?.[0];
-    if (!targetProd) return;
-    const qty = analysis.detectedQty || 1;
-    const unit =
-      analysis.detectedPrice && qty > 1 && analysis.detectedPrice > targetProd.price
-        ? Math.round(analysis.detectedPrice / qty)
-        : analysis.detectedPrice || targetProd.price;
-    setSelectedReqItems((prev) => ({
-      ...prev,
-      [targetProd.id]: { checked: true, qty, agreedUnitPrice: unit }
-    }));
+  const getStockLabel = (qty) => {
+    const n = Number(qty || 0);
+    if (n <= 0) return { label: 'Out of Stock', cls: 'text-rose-600 font-extrabold' };
+    if (n >= 20) return { label: 'Large Stock Available', cls: 'text-emerald-700 font-extrabold' };
+    return { label: 'Medium Stock Available', cls: 'text-amber-700 font-extrabold' };
   };
 
   return (
@@ -173,11 +90,11 @@ export default function SellerWorkspace({
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
           {[
-            ['studio', 'Shop Studio & Stock Control'],
-            ['inbox', `Customer Inbox (${shopThreads.length})`],
+            ['studio', 'Shop Studio & Schedule'],
+            ['inbox', 'Customer Chat'],
             ['orders', `Paid Orders (${orders.length})`],
             ['audit', 'Sales & Stock Audit'],
-            ['wallet', `Shop Wallet (${formatKES(clearedBalance)})`]
+            ['wallet', `Seller Wallet (${formatKES(clearedBalance)})`]
           ].map(([id, label]) => (
             <button
               key={id}
@@ -199,208 +116,359 @@ export default function SellerWorkspace({
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5 space-y-5">
-            {/* 1. Shop Profile + Write or Pin Location */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                onSaveShop({ name, area, pinnedAddress: address });
+                onSaveShop({
+                  name,
+                  area,
+                  pinnedAddress: address,
+                  description,
+                  avatar,
+                  scheduleMode,
+                  openDays,
+                  opensAt,
+                  closesAt,
+                  closedNote,
+                  isOpen: scheduleMode !== 'closed_temp',
+                  deliveryCostBearer: bearer,
+                  deliveryFeeKes: Number(fee)
+                });
               }}
-              className="bg-white rounded-2xl border p-5 space-y-3"
+              className="bg-white rounded-2xl border p-5 space-y-3.5"
             >
-              <div className="flex justify-between items-center">
-                <h3 className="text-sm font-extrabold">1. Shop Profile &amp; Pinned Location</h3>
-                {shop && (
-                  <button
-                    type="button"
-                    onClick={onToggleOpen}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-white cursor-pointer ${
-                      shop.isOpen ? 'bg-emerald-600' : 'bg-rose-600'
-                    }`}
-                  >
-                    {shop.isOpen ? 'OPEN NOW' : 'CLOSED'}
-                  </button>
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-extrabold">1. Business Profile, Photo &amp; Hours</h3>
+                {sellerAccount?.kycVerified ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                    <FileCheck2 className="w-3 h-3" /> Docs Verified Real
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                    <ShieldAlert className="w-3 h-3" /> KYC Pending
+                  </span>
                 )}
               </div>
+
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border">
+                {avatar ? (
+                  <img
+                    src={avatar}
+                    alt="Shop Logo"
+                    className="w-14 h-14 rounded-xl object-cover border shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-xl bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500 text-center px-1 shrink-0">
+                    Shop Logo
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <div className="text-xs font-extrabold">Business Profile Photo / Logo</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      ref={shopLogoCamRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => handleFileToDataUrl(e.target.files?.[0], setAvatar)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => shopLogoCamRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Camera className="w-3 h-3" /> Camera
+                    </button>
+                    <input
+                      ref={shopLogoGalRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleFileToDataUrl(e.target.files?.[0], setAvatar)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => shopLogoGalRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg border bg-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <ImageIcon className="w-3 h-3" /> Media
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <input
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Shop Name *"
+                placeholder="Business / Shop Name *"
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
-              <input
-                required
-                value={area}
-                onChange={(e) => setArea(e.target.value)}
-                placeholder="City / Area (e.g. Nairobi, Kisumu CBD) *"
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Shop Description (What you sell, wholesale discounts, delivery areas...)"
                 className="w-full px-3 py-2 text-xs border rounded-xl"
               />
-              <div className="flex gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  value={area}
+                  onChange={(e) => setArea(e.target.value)}
+                  placeholder="Area / Town *"
+                  className="px-3 py-2 text-xs border rounded-xl"
+                />
                 <input
                   required
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Write exact location or click Pin GPS *"
-                  className="flex-1 px-3 py-2 text-xs border rounded-xl"
+                  placeholder="Street / Landmark *"
+                  className="px-3 py-2 text-xs border rounded-xl"
                 />
-                <button
-                  type="button"
-                  onClick={handlePinShopGps}
-                  className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                >
-                  Pin GPS
-                </button>
               </div>
-              {gpsStatus && <p className="text-[10px] font-bold text-emerald-700">{gpsStatus}</p>}
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border space-y-2.5">
+                <label className="block text-xs font-extrabold text-slate-900">
+                  Shop Open / Closed Schedule
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('open_forever')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                      scheduleMode === 'open_forever'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700'
+                    }`}
+                  >
+                    Open Forever (24/7)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('scheduled_hours')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                      scheduleMode === 'scheduled_hours'
+                        ? 'bg-sky-700 text-white border-sky-700'
+                        : 'bg-white text-slate-700'
+                    }`}
+                  >
+                    Set Days &amp; Times
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('closed_temp')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                      scheduleMode === 'closed_temp'
+                        ? 'bg-rose-700 text-white border-rose-700'
+                        : 'bg-white text-slate-700'
+                    }`}
+                  >
+                    Closed Now
+                  </button>
+                </div>
+
+                {scheduleMode === 'scheduled_hours' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap gap-1">
+                      {ALL_DAYS.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => toggleDay(d)}
+                          className={`px-2 py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                            openDays.includes(d)
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-600'
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="block text-[10px] font-bold text-slate-600">Opens At</span>
+                        <input
+                          value={opensAt}
+                          onChange={(e) => setOpensAt(e.target.value)}
+                          placeholder="08:00 AM"
+                          className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white"
+                        />
+                      </div>
+                      <div>
+                        <span className="block text-[10px] font-bold text-slate-600">Closes At</span>
+                        <input
+                          value={closesAt}
+                          onChange={(e) => setClosesAt(e.target.value)}
+                          placeholder="08:00 PM"
+                          className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {scheduleMode === 'closed_temp' && (
+                  <div className="space-y-1.5 pt-1">
+                    <label className="block text-[10px] font-bold text-rose-900">
+                      Closure Notice Shown to Customers:
+                    </label>
+                    <input
+                      value={closedNote}
+                      onChange={(e) => setClosedNote(e.target.value)}
+                      placeholder="e.g. Closed now until 4:00 PM or Closed until further notice"
+                      className="w-full px-2.5 py-1.5 text-xs border border-rose-300 rounded-lg bg-white font-semibold"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setClosedNote('Closed now until 4:00 PM')}
+                        className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 text-[10px] font-bold cursor-pointer"
+                      >
+                        Closed now until 4:00 PM
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClosedNote('Closed until further notice')}
+                        className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 text-[10px] font-bold cursor-pointer"
+                      >
+                        Closed until further notice
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={bearer}
+                  onChange={(e) => setBearer(e.target.value)}
+                  className="px-3 py-2 text-xs border rounded-xl bg-white font-bold"
+                >
+                  <option value="buyer">Buyer Pays Delivery</option>
+                  <option value="seller">Free Delivery (Seller)</option>
+                </select>
+                <input
+                  type="number"
+                  value={fee}
+                  onChange={(e) => setFee(e.target.value)}
+                  placeholder="Delivery Fee"
+                  className="px-3 py-2 text-xs border rounded-xl font-bold"
+                />
+              </div>
+
               <button
                 type="submit"
                 className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
               >
-                Save Shop Location &amp; Profile
+                Save Shop Profile &amp; Schedule
               </button>
             </form>
 
-            {/* 2. Add Real Product with Smart Stock Thresholds & Natural Delivery Policy */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!prodText.trim() || effectivePrice <= 0) return;
+                if (!prodName.trim() || Number(prodPrice) <= 0) return;
                 onAddProduct({
-                  name: prodText.trim(),
-                  price: effectivePrice,
-                  tiers: parsedProduct.tiers,
-                  stock: effectiveStock,
-                  lowStockThreshold: Math.max(1, Number(prodLowThreshold || 5)),
-                  deliveryPolicyText: prodDeliveryText.trim(),
-                  parsedDelivery,
+                  name: prodName.trim(),
+                  price: Number(prodPrice),
+                  stock: Math.max(0, Number(prodStock || 0)),
                   image: prodImage
                 });
-                setProdText('');
-                setProdPriceOverride('');
-                setProdStockOverride('');
+                setProdName('');
+                setProdPrice('');
+                setProdStock('20');
                 setProdImage('');
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
             >
-              <h3 className="text-sm font-extrabold">2. List Product &amp; Stock Quantity</h3>
-              <textarea
+              <h3 className="text-sm font-extrabold">2. Add Your Real Product</h3>
+              <input
                 required
-                rows={2}
-                value={prodText}
-                onChange={(e) => setProdText(e.target.value)}
-                placeholder="Type product & prices e.g. Rice 1Kg 200, 1 BAG 2000, 30 in stock"
-                className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
+                value={prodName}
+                onChange={(e) => setProdName(e.target.value)}
+                placeholder="Product Name & Size *"
+                className="w-full px-3 py-2 text-xs border rounded-xl"
               />
-              {prodText.trim() && parsedProduct.tiers.length > 0 && (
-                <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap gap-1.5 text-[10px]">
-                  {parsedProduct.tiers.map((t, i) => (
-                    <span
-                      key={i}
-                      className="px-2 py-0.5 rounded bg-white border border-emerald-300 font-bold text-emerald-950"
-                    >
-                      {t.label}: {formatKES(t.price)}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                    Price (KES)
-                  </label>
-                  <input
-                    type="number"
-                    value={prodPriceOverride}
-                    onChange={(e) => setProdPriceOverride(e.target.value)}
-                    placeholder={String(parsedProduct.suggestedPrice || 200)}
-                    className="w-full px-2.5 py-2 text-xs border rounded-xl font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                    Initial Stock *
-                  </label>
-                  <input
-                    type="number"
-                    required={parsedProduct.detectedStock === null}
-                    value={prodStockOverride}
-                    onChange={(e) => setProdStockOverride(e.target.value)}
-                    placeholder={String(parsedProduct.detectedStock ?? 20)}
-                    className="w-full px-2.5 py-2 text-xs border rounded-xl font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                    &quot;Limited&quot; Below
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={prodLowThreshold}
-                    onChange={(e) => setProdLowThreshold(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs border rounded-xl font-bold"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Delivery Policy Text *
-                </label>
+              <div className="grid grid-cols-2 gap-2">
                 <input
-                  type="text"
+                  type="number"
                   required
-                  value={prodDeliveryText}
-                  onChange={(e) => setProdDeliveryText(e.target.value)}
-                  placeholder="e.g. Free delivery Nairobi, paid outside Nairobi"
-                  className="w-full px-3 py-2 text-xs border rounded-xl"
+                  value={prodPrice}
+                  onChange={(e) => setProdPrice(e.target.value)}
+                  placeholder="Price (KES) *"
+                  className="px-3 py-2 text-xs border rounded-xl font-bold"
+                />
+                <input
+                  type="number"
+                  required
+                  value={prodStock}
+                  onChange={(e) => setProdStock(e.target.value)}
+                  placeholder="Stock Qty *"
+                  className="px-3 py-2 text-xs border rounded-xl font-bold"
                 />
               </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                  Product Photo
-                </label>
-                <input type="file" accept="image/*" onChange={handleImage} className="text-xs" />
+              <div className="flex items-center gap-2">
+                <input
+                  ref={prodCamRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => handleFileToDataUrl(e.target.files?.[0], setProdImage)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => prodCamRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" /> Take Product Photo
+                </button>
+                <input
+                  ref={prodGalRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleFileToDataUrl(e.target.files?.[0], setProdImage)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => prodGalRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" /> Choose Media
+                </button>
+                {prodImage && (
+                  <img
+                    src={prodImage}
+                    alt="Preview"
+                    className="w-10 h-10 rounded-lg object-cover border"
+                  />
+                )}
               </div>
-
               <button
                 type="submit"
                 className="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
               >
-                + Publish Product to Catalog
+                + Publish Real Product
               </button>
             </form>
           </div>
 
-          {/* Right: Live Stock Control (Add, Remove Excess / Physical Sale, or Set Exact Count) */}
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-extrabold">
-                Live Stock Control ({shop?.products?.length || 0} Products)
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                Remove excess/sold stock or add new stock anytime. Marketplace tags automatically
-                switch between <strong>In Stock</strong>, <strong>Limited Stock</strong>, and{' '}
-                <strong>Out of Stock</strong>.
-              </p>
-            </div>
+            <h3 className="text-sm font-extrabold">
+              Your Real Products &amp; Stock Tiers ({shop?.products?.length || 0})
+            </h3>
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Publish your first product on the left!
+                No products added yet. Add your first real product on the left!
               </div>
             ) : (
               shop.products.map((p) => {
                 const delta = Number(stockDeltas[p.id] || 1);
-                const threshold = Number(p.lowStockThreshold || 5);
-                const statusBadge =
-                  p.stock <= 0
-                    ? { label: 'Out of Stock (0)', cls: 'bg-rose-100 text-rose-800' }
-                    : p.stock <= threshold
-                    ? { label: `Limited Stock (${p.stock} left)`, cls: 'bg-amber-100 text-amber-900' }
-                    : { label: `In Stock (${p.stock} units)`, cls: 'bg-emerald-100 text-emerald-800' };
-
+                const st = getStockLabel(p.stock);
                 return (
                   <div key={p.id} className="p-3.5 rounded-xl border space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -414,31 +482,43 @@ export default function SellerWorkspace({
                         )}
                         <div>
                           <div className="text-xs font-extrabold">{p.name}</div>
-                          <div className="flex items-center gap-2 mt-0.5">
-                            <span className="text-xs font-bold">{formatKES(p.price)}</span>
-                            <span
-                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${statusBadge.cls}`}
-                            >
-                              {statusBadge.label}
+                          <div className="text-[11px] text-slate-600">
+                            {formatKES(p.price)} •{' '}
+                            <span className={st.cls}>
+                              {p.stock} units ({st.label})
                             </span>
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <span className="text-slate-500 font-bold">Exact Stock:</span>
-                        <input
-                          type="number"
-                          min={0}
-                          value={p.stock}
-                          onChange={(e) => onSetExactStock(p.id, Number(e.target.value))}
-                          className="w-16 px-2 py-1 border rounded-lg text-center font-extrabold bg-slate-50"
-                        />
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onSetExactStock(p.id, 30)}
+                          className="px-2 py-1 rounded text-[10px] font-extrabold border border-emerald-300 bg-emerald-50 text-emerald-900 cursor-pointer"
+                        >
+                          Large Stock
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetExactStock(p.id, 10)}
+                          className="px-2 py-1 rounded text-[10px] font-extrabold border border-amber-300 bg-amber-50 text-amber-900 cursor-pointer"
+                        >
+                          Medium Stock
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSetExactStock(p.id, 0)}
+                          className="px-2 py-1 rounded text-[10px] font-extrabold border border-rose-300 bg-rose-50 text-rose-900 cursor-pointer"
+                        >
+                          Out of Stock
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 bg-slate-50 p-2 rounded-lg">
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <span className="font-bold">Qty:</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span>Qty:</span>
                         <input
                           type="number"
                           min={1}
@@ -446,32 +526,23 @@ export default function SellerWorkspace({
                           onChange={(e) =>
                             setStockDeltas({ ...stockDeltas, [p.id]: Number(e.target.value) })
                           }
-                          className="w-16 px-2 py-1 text-xs bg-white border rounded-lg text-center font-bold"
+                          className="w-16 px-2 py-1 text-xs border rounded-lg text-center font-bold"
                         />
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            onAdjustStock(p.id, -delta, 'Removed excess / damaged stock')
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-900 text-[11px] font-extrabold cursor-pointer"
+                          onClick={() => onAdjustStock(p.id, -delta)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-950 text-[11px] font-extrabold cursor-pointer"
                         >
-                          - Remove Excess ({delta})
+                          - Physical Sale
                         </button>
                         <button
                           type="button"
-                          onClick={() => onAdjustStock(p.id, -delta, 'Physical shop sale')}
-                          className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 text-[11px] font-extrabold cursor-pointer"
+                          onClick={() => onAdjustStock(p.id, delta)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold cursor-pointer"
                         >
-                          - Physical Sale ({delta})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onAdjustStock(p.id, delta, 'Added new stock')}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold cursor-pointer"
-                        >
-                          + Add Stock ({delta})
+                          + Restock
                         </button>
                       </div>
                     </div>
@@ -484,245 +555,223 @@ export default function SellerWorkspace({
       )}
 
       {tab === 'inbox' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Multi-Buyer Chat Thread List & Messages */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border flex flex-col h-[580px]">
-            <div className="p-3.5 bg-sky-950 text-white flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-white rounded-2xl border flex flex-col h-[540px] relative">
+          <div className="p-3.5 bg-sky-950 text-white flex items-center justify-between">
+            <div>
               <div className="text-xs font-extrabold">
-                {activeThreadObj
-                  ? `Chat with ${activeThreadObj.buyerName} (${activeThreadObj.buyerEmail})`
-                  : 'Customer Chat Threads'}
+                Customer Negotiation Chat — {shop?.name || 'Your Shop'}
               </div>
-              {shopThreads.length > 0 && (
-                <select
-                  value={activeThreadObj?.threadId || ''}
-                  onChange={(e) => setActiveThreadId(e.target.value)}
-                  className="text-[11px] bg-sky-900 text-white border border-sky-700 rounded-lg px-2 py-1"
-                >
-                  {shopThreads.map((th) => (
-                    <option key={th.threadId} value={th.threadId}>
-                      {th.buyerName} ({th.messages.length} msgs)
-                    </option>
-                  ))}
-                </select>
-              )}
+              <div className="text-[10px] text-sky-300">
+                Discuss prices in messages, then click the 3 dots (⋮) at top-right to send a
+                payment link.
+              </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
-              {!activeThreadObj || threadMessages.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-10">
-                  No customer chats yet. When a buyer messages your shop or sends a Cart Slip, it
-                  appears here.
-                </p>
-              ) : (
-                threadMessages.map((m) => {
-                  const bargainAnalysis =
-                    m.sender === 'buyer'
-                      ? analyzeChatBargainText(m.text, shop?.products || [])
-                      : null;
-                  return (
-                    <div
-                      key={m.id}
-                      className={`max-w-[88%] p-3 rounded-2xl text-xs whitespace-pre-line ${
-                        m.sender === 'seller'
-                          ? 'ml-auto bg-sky-700 text-white'
-                          : 'bg-white border border-slate-200'
-                      }`}
-                    >
-                      {/* Customer Cart Slip Card inside Chat */}
-                      {m.cartSlip && (
-                        <div className="mb-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-slate-900 space-y-1.5">
-                          <div className="font-extrabold text-amber-950 flex justify-between">
-                            <span>Customer Cart Slip ({m.cartSlip.items.length} items)</span>
-                            <span>Listed: {formatKES(m.cartSlip.listedTotal)}</span>
-                          </div>
-                          <div className="divide-y divide-amber-200/70 text-[11px]">
-                            {m.cartSlip.items.map((it) => (
-                              <div key={it.id} className="py-1 flex justify-between">
-                                <span>
-                                  {it.qty}x {it.name}
-                                </span>
-                                <strong>{formatKES(it.lineTotal)}</strong>
-                              </div>
-                            ))}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleLoadCartSlipIntoOffer(m.cartSlip.items)}
-                            className="w-full py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-extrabold cursor-pointer"
-                          >
-                            Open Slip in Offer Builder to Adjust Prices →
-                          </button>
-                        </div>
-                      )}
-
-                      <div>{m.text}</div>
-
-                      {bargainAnalysis && !m.cartSlip && (
-                        <div className="mt-2 pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2 text-[10px] text-emerald-900 bg-emerald-50 px-2 py-1 rounded-lg">
-                          <span className="font-bold">Analyzed: {bargainAnalysis.summary}</span>
-                          <button
-                            type="button"
-                            onClick={() => applyAnalyzedBargain(bargainAnalysis)}
-                            className="px-2 py-0.5 rounded bg-emerald-700 text-white font-extrabold cursor-pointer"
-                          >
-                            Use in Offer →
-                          </button>
-                        </div>
-                      )}
-                      <div className="text-[9px] opacity-75 mt-1">{m.time}</div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {activeThreadObj && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!replyText.trim()) return;
-                  onSendChat(activeThreadObj.threadId, 'seller', replyText.trim());
-                  setReplyText('');
-                }}
-                className="p-3 border-t flex gap-2"
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((o) => !o)}
+                className="p-2 rounded-xl bg-sky-900 hover:bg-sky-800 text-white cursor-pointer"
+                title="Process Payment of Product or Cart Catalogue"
               >
-                <input
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Reply to buyer..."
-                  className="flex-1 px-3 py-2 text-xs border rounded-xl"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-sky-700 text-white text-xs font-bold cursor-pointer"
+                <MoreVertical className="w-4 h-4" />
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white text-slate-900 shadow-xl border py-1.5 z-30">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      if (selectedProdIds.length === 0 && shop?.products?.length > 0) {
+                        setSelectedProdIds([shop.products[0].id]);
+                        setAgreedTotalInput(String(shop.products[0].price));
+                      }
+                      setPaymentModalOpen(true);
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-xs font-extrabold text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                  >
+                    Process Payment of Product / Cart Catalogue →
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
+            {shopMessages.length === 0 ? (
+              <div className="text-center text-xs text-slate-500 py-12">
+                No messages yet. When a buyer sends their Cart Catalogue or texts you, it appears
+                here.
+              </div>
+            ) : (
+              shopMessages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`max-w-[82%] p-3 rounded-2xl text-xs ${
+                    m.sender === 'seller'
+                      ? 'ml-auto bg-sky-700 text-white'
+                      : 'bg-white border border-slate-200 text-slate-900'
+                  }`}
                 >
-                  Send
-                </button>
-              </form>
+                  <div className="text-[10px] font-extrabold opacity-80 mb-0.5">
+                    {m.senderName || (m.sender === 'seller' ? shop?.name : 'Buyer')}
+                  </div>
+
+                  {m.type === 'cart_catalogue' ? (
+                    <div className="space-y-1.5 min-w-[230px]">
+                      <div className="flex items-center justify-between border-b pb-1">
+                        <span className="font-extrabold text-emerald-800">
+                          🛒 {m.buyerName}&apos;s Cart Catalogue
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProdIds((m.items || []).map((i) => i.id));
+                            setAgreedTotalInput(String(m.subtotal || ''));
+                            setPaymentModalOpen(true);
+                          }}
+                          className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          Process Payment
+                        </button>
+                      </div>
+                      {(m.items || []).map((it) => (
+                        <div key={it.id} className="flex justify-between gap-3 text-[11px]">
+                          <span>
+                            {it.qty}x {it.name}
+                          </span>
+                          <span className="font-bold">{formatKES(it.lineTotal)}</span>
+                        </div>
+                      ))}
+                      <div className="pt-1 border-t flex justify-between font-extrabold">
+                        <span>Catalogue Subtotal:</span>
+                        <span>{formatKES(m.subtotal)}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
+                  )}
+
+                  <div className="text-[9px] opacity-75 mt-1">{m.time}</div>
+                </div>
+              ))
             )}
           </div>
 
-          {/* Right: Agreed Products & Prices Prompt Builder Bound to Active Chat */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border p-4 space-y-3 h-fit">
-            <h4 className="text-xs font-extrabold">
-              Agreed Products &amp; Prices Prompt (Bound to This Chat)
-            </h4>
-            <p className="text-[11px] text-slate-500">
-              Open a buyer&apos;s Cart Slip or tick items below, adjust each agreed unit price &amp;
-              quantity, add delivery fee if outside free zone, and push the combined total.
-            </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!replyText.trim() || !shop) return;
+              onSendChat(shop.id, replyText.trim());
+              setReplyText('');
+            }}
+            className="p-3 border-t flex gap-2 bg-white"
+          >
+            <input
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              placeholder="Write your reply & discuss prices with the buyer..."
+              className="flex-1 px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2.5 rounded-xl bg-sky-700 text-white text-xs font-extrabold cursor-pointer"
+            >
+              Send
+            </button>
+          </form>
 
-            <div className="max-h-56 overflow-y-auto space-y-2 border rounded-xl p-2.5 bg-slate-50">
-              {!shop || shop.products.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-4">Add products first.</p>
-              ) : (
-                shop.products.map((p) => {
-                  const cfg = selectedReqItems[p.id];
-                  const isChecked = !!cfg?.checked;
-                  return (
-                    <div
-                      key={p.id}
-                      className={`p-2 rounded-lg border text-xs ${
-                        isChecked ? 'bg-white border-emerald-500' : 'bg-white/60 border-slate-200'
-                      }`}
-                    >
-                      <label className="flex items-center justify-between gap-2 cursor-pointer font-bold">
-                        <span className="flex items-center gap-2">
+          {paymentModalOpen && (
+            <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl">
+                <div className="flex justify-between items-center">
+                  <h3 className="text-base font-extrabold">
+                    Process Payment of Product / Cart Catalogue
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModalOpen(false)}
+                    className="text-xs font-bold text-slate-500 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Select the products from the buyer&apos;s cart/catalogue, enter the agreed
+                  price, and send the payment link so the buyer can pay via M-Pesa or Wallet.
+                </p>
+
+                <div className="max-h-36 overflow-y-auto border rounded-xl divide-y">
+                  {(shop?.products || []).map((p) => {
+                    const checked = selectedProdIds.includes(p.id);
+                    return (
+                      <label
+                        key={p.id}
+                        className="p-2.5 flex items-center justify-between text-xs cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 font-bold">
                           <input
                             type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleProductInOffer(p)}
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedProdIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, p.id]
+                                  : prev.filter((id) => id !== p.id)
+                              )
+                            }
                           />
-                          <span className="line-clamp-1">{p.name}</span>
+                          <span>{p.name}</span>
                         </span>
-                        <span className="text-slate-500 shrink-0">Listed: {formatKES(p.price)}</span>
+                        <span className="font-extrabold">{formatKES(p.price)}</span>
                       </label>
-                      {isChecked && (
-                        <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-100">
-                          <div>
-                            <label className="block text-[10px] text-slate-500">Qty</label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={cfg.qty}
-                              onChange={(e) => updateOfferItemField(p.id, 'qty', e.target.value)}
-                              className="w-full px-2 py-1 text-xs border rounded font-bold"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500">
-                              Agreed Unit Price (KES)
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={cfg.agreedUnitPrice}
-                              onChange={(e) =>
-                                updateOfferItemField(p.id, 'agreedUnitPrice', e.target.value)
-                              }
-                              className="w-full px-2 py-1 text-xs border rounded font-extrabold text-emerald-800"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                    );
+                  })}
+                </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                  Delivery Fee (KES)
-                </label>
                 <input
                   type="number"
-                  min={0}
-                  value={customDeliveryFee}
-                  onChange={(e) => setCustomDeliveryFee(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border rounded-lg font-bold"
+                  value={agreedTotalInput}
+                  onChange={(e) => setAgreedTotalInput(e.target.value)}
+                  placeholder="Agreed Total Price (KES) *"
+                  className="w-full px-3 py-2 text-xs border rounded-lg font-extrabold"
                 />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                  Your 4-Digit PIN
-                </label>
                 <input
                   type="password"
                   maxLength={4}
-                  value={reqPin}
-                  onChange={(e) => setReqPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="••••"
+                  value={reqPinInput}
+                  onChange={(e) => setReqPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder={`Seller 4-Digit Login PIN (${sellerLoginPin})`}
                   className="w-full px-3 py-2 text-xs border rounded-lg font-mono"
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const picked = (shop?.products || [])
+                      .filter((p) => selectedProdIds.includes(p.id))
+                      .map((p) => ({
+                        id: p.id,
+                        name: p.name,
+                        qty: 1,
+                        lineTotal: p.price
+                      }));
+                    onPushPaymentRequest(
+                      shop?.id,
+                      picked,
+                      Number(agreedTotalInput),
+                      reqPinInput
+                    );
+                    setReqPinInput('');
+                    setPaymentModalOpen(false);
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Send Payment Link to Buyer
+                </button>
               </div>
             </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-900 text-white text-xs flex justify-between items-center">
-              <span>Agreed Prompt Total ({offerLineItems.length} items):</span>
-              <strong className="text-sm text-emerald-300">{formatKES(offerGrandTotal)}</strong>
-            </div>
-
-            <button
-              type="button"
-              disabled={!activeThreadObj}
-              onClick={() => {
-                if (!activeThreadObj) return;
-                onPushPaymentRequest(
-                  activeThreadObj.threadId,
-                  offerLineItems,
-                  offerDeliveryNum,
-                  reqPin
-                );
-                setReqPin('');
-              }}
-              className="w-full py-2.5 rounded-xl bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-extrabold cursor-pointer"
-            >
-              Push Payment Prompt to {activeThreadObj?.buyerName || 'Customer'}
-            </button>
-          </div>
+          )}
         </div>
       )}
 
@@ -730,7 +779,7 @@ export default function SellerWorkspace({
         <div className="space-y-4">
           {orders.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
-              No paid escrow orders for this shop yet.
+              No paid escrow orders yet.
             </div>
           ) : (
             orders.map((ord) => (
@@ -740,7 +789,7 @@ export default function SellerWorkspace({
               >
                 <div className="space-y-1 text-xs">
                   <div className="font-extrabold">
-                    {ord.id} • {ord.buyerName} • Seller Net: {formatKES(ord.sellerNetPayout)}
+                    {ord.id} • Seller Net: {formatKES(ord.sellerNetPayout)} ({ord.buyerName})
                   </div>
                   <div className="text-slate-600">{ord.paymentMethod}</div>
                   <div>
@@ -749,7 +798,8 @@ export default function SellerWorkspace({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {(ord.status === 'NEW_PAID_ORDER' || ord.status === 'SCHEDULED_FOR_OPENING') && (
+                  {(ord.status === 'NEW_PAID_ORDER' ||
+                    ord.status === 'SCHEDULED_FOR_OPENING') && (
                     <button
                       type="button"
                       onClick={() => onAdvanceOrder(ord.id, 'IN_TRANSIT')}
@@ -764,7 +814,7 @@ export default function SellerWorkspace({
                       onClick={() => onAdvanceOrder(ord.id, 'ARRIVED_AWAITING_RECEIPT')}
                       className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
                     >
-                      Notify Buyer Arrived ({ord.arrivalPhone})
+                      Arrived — Notify Buyer ({ord.arrivalPhone})
                     </button>
                   )}
                   <span className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-extrabold">
@@ -779,9 +829,9 @@ export default function SellerWorkspace({
 
       {tab === 'audit' && (
         <div className="bg-white rounded-2xl border p-5 space-y-2 text-xs">
-          <h4 className="font-extrabold">Stock &amp; Sales Audit Ledger</h4>
+          <h4 className="font-extrabold">Unified Online &amp; Physical Stock Audit Ledger</h4>
           {auditLogs.length === 0 ? (
-            <p className="text-slate-500">No sales or stock adjustments yet.</p>
+            <p className="text-slate-500">No sales or stock changes yet.</p>
           ) : (
             auditLogs.map((l) => (
               <div key={l.id} className="py-2 border-b flex justify-between">
@@ -821,7 +871,9 @@ export default function SellerWorkspace({
             </div>
           </div>
           <div className="bg-white rounded-2xl border p-5 space-y-3 h-fit">
-            <h4 className="text-sm font-extrabold">Withdraw Cleared Funds</h4>
+            <h4 className="text-sm font-extrabold">
+              Withdraw Cleared Funds (4-Digit Wallet PIN Required)
+            </h4>
             <input
               type="number"
               value={wdAmt}
@@ -834,7 +886,7 @@ export default function SellerWorkspace({
               maxLength={4}
               value={wdPin}
               onChange={(e) => setWdPin(e.target.value.replace(/\D/g, ''))}
-              placeholder="Your 4-Digit PIN"
+              placeholder="Enter 4-Digit Wallet PIN"
               className="w-full px-3 py-2 text-xs border rounded-lg font-mono"
             />
             <button
