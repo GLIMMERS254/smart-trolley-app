@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { sendRealEmailOtp, verifyRealEmailOtp, isSupabaseConfigured } from '../lib/supabaseClient.js';
 
@@ -9,7 +9,7 @@ export default function AuthPortal({
   onResetPinForEmail,
   onLoginSuccess
 }) {
-  // 'login' | 'register' | 'otp_verify' | 'pin_setup' | 'forgot_pin'
+  // 'login' | 'register' | 'otp_verify' | 'pin_setup'
   const [stage, setStage] = useState('login');
   const [otpPurpose, setOtpPurpose] = useState('register'); // 'register' | 'reset_pin'
 
@@ -25,10 +25,14 @@ export default function AuthPortal({
   const [regPhone, setRegPhone] = useState('');
   const [regLocation, setRegLocation] = useState('');
   const [regCategory, setRegCategory] = useState('');
-  const [regAvatar, setRegAvatar] = useState('');
+  const [regAvatar, setRegAvatar] = useState(''); // Only used for Merchant/Shop Logo
   const [regDocType, setRegDocType] = useState('bn2');
   const [regDocFront, setRegDocFront] = useState('');
   const [regDocBack, setRegDocBack] = useState('');
+
+  // Refs for direct Camera Capture vs Media Gallery Upload
+  const cameraInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
 
   // OTP & PIN Setup State
   const [otpCode, setOtpCode] = useState('');
@@ -47,12 +51,16 @@ export default function AuthPortal({
     matchingEmailAccounts[0] ||
     null;
 
-  const handleImageUpload = (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  // Handles both Camera Capture and Media Library selection for Shop Logo/Photo
+  const handleShopLogoSelected = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setRegAvatar(reader.result);
-    reader.readAsDataURL(f);
+    reader.onload = () => {
+      setRegAvatar(reader.result);
+      setStatusMsg('Shop logo / photo attached!');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handlePinGpsLocation = () => {
@@ -101,16 +109,21 @@ export default function AuthPortal({
   };
 
   const handleConfirmOtp = async () => {
+    const cleanOtp = otpCode.trim();
+    if (cleanOtp.length < 4) {
+      setStatusMsg('Enter the full verification code sent to your email.');
+      return;
+    }
     const targetEmail = (otpPurpose === 'register' ? regEmail : loginEmail).trim().toLowerCase();
     setLoading(true);
     setStatusMsg('');
     try {
-      await verifyRealEmailOtp(targetEmail, otpCode);
+      await verifyRealEmailOtp(targetEmail, cleanOtp);
       setNewPin('');
       setConfirmPin('');
       setStage('pin_setup');
     } catch (err) {
-      setStatusMsg(err.message || 'Invalid verification code.');
+      setStatusMsg(err.message || 'Invalid or expired verification code.');
     } finally {
       setLoading(false);
     }
@@ -142,11 +155,12 @@ export default function AuthPortal({
       displayName: regName.trim(),
       phone: regPhone.trim(),
       location: regLocation.trim(),
-      category: regCategory.trim(),
-      avatar: regAvatar,
-      docType: regDocType,
-      docFront: regDocFront,
-      docBack: regDocBack,
+      category: regRole === 'merchant' ? regCategory.trim() : '',
+      // Buyers do not use profile photos; only Seller/Shop accounts store shop logo/photo
+      avatar: regRole === 'merchant' ? regAvatar : '',
+      docType: regRole === 'merchant' ? regDocType : '',
+      docFront: regRole === 'merchant' ? regDocFront : '',
+      docBack: regRole === 'merchant' ? regDocBack : '',
       pin: newPin,
       emailVerified: true
     };
@@ -258,11 +272,11 @@ export default function AuthPortal({
                           }`}
                         >
                           <div className="flex items-center gap-2.5">
-                            {acc.avatar && (
+                            {acc.role === 'merchant' && acc.avatar && (
                               <img
                                 src={acc.avatar}
                                 alt={acc.displayName}
-                                className="w-8 h-8 rounded-full object-cover border"
+                                className="w-8 h-8 rounded-lg object-cover border"
                               />
                             )}
                             <div>
@@ -368,31 +382,61 @@ export default function AuthPortal({
                 </button>
               </div>
 
-              {/* Profile Photo Upload */}
-              <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border">
-                {regAvatar ? (
-                  <img
-                    src={regAvatar}
-                    alt="Profile"
-                    className="w-12 h-12 rounded-full object-cover border-2 border-emerald-600"
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500">
-                    Photo
+              {/* Shop Logo / Photo Upload (Camera OR Media Library) — ONLY for Sellers/Shops */}
+              {regRole === 'merchant' && (
+                <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  {regAvatar ? (
+                    <img
+                      src={regAvatar}
+                      alt="Shop Logo"
+                      className="w-14 h-14 rounded-xl object-cover border-2 border-sky-600 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500 text-center px-1 shrink-0">
+                      Shop Logo
+                    </div>
+                  )}
+                  <div className="space-y-1.5 flex-1">
+                    <label className="block text-xs font-extrabold text-slate-800">
+                      Shop Profile Photo / Logo
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {/* Direct Device Camera Capture */}
+                      <input
+                        ref={cameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handleShopLogoSelected}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => cameraInputRef.current?.click()}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        📷 Take Photo (Camera)
+                      </button>
+
+                      {/* Media Gallery / File Picker */}
+                      <input
+                        ref={galleryInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleShopLogoSelected}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => galleryInputRef.current?.click()}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold cursor-pointer"
+                      >
+                        🖼️ Choose From Media
+                      </button>
+                    </div>
                   </div>
-                )}
-                <div className="space-y-1">
-                  <label className="block text-xs font-extrabold">
-                    {regRole === 'customer' ? 'Buyer Profile Photo' : 'Shop Logo / Profile Photo'}
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageUpload}
-                    className="text-xs"
-                  />
                 </div>
-              </div>
+              )}
 
               <input
                 required
@@ -510,20 +554,20 @@ export default function AuthPortal({
             </form>
           )}
 
-          {/* STAGE 3: REAL EMAIL OTP VERIFICATION */}
+          {/* STAGE 3: REAL EMAIL OTP VERIFICATION (SUPPORTS 6 TO 10 DIGITS) */}
           {stage === 'otp_verify' && (
             <div className="space-y-4">
               <h3 className="text-lg font-extrabold">Verify Your Real Email Address</h3>
               <p className="text-xs text-slate-600">
-                Enter the 6-digit verification code sent to{' '}
+                Enter the verification code sent to{' '}
                 <strong>{otpPurpose === 'register' ? regEmail : loginEmail}</strong>.
               </p>
               <div className="flex gap-2">
                 <input
-                  maxLength={6}
+                  maxLength={10}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="6-Digit OTP Code"
+                  placeholder="Enter Email OTP Code"
                   className="flex-1 px-3.5 py-2.5 text-sm border rounded-xl font-mono font-bold tracking-widest"
                 />
                 {!isSupabaseConfigured && (
