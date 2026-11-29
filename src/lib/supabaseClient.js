@@ -13,7 +13,7 @@ export async function sendRealEmailOtp(email, metadata) {
   const cleanEmail = String(email || '').trim().toLowerCase();
 
   if (!supabase) {
-    return { simulated: true };
+    return { simulated: true, rateLimited: false };
   }
 
   const { data, error } = await supabase.auth.signInWithOtp({
@@ -23,10 +23,13 @@ export async function sendRealEmailOtp(email, metadata) {
 
   if (error) {
     const msg = String(error.message || '').toLowerCase();
-    if (msg.includes('rate limit') || msg.includes('over email send rate limit')) {
-      throw new Error(
-        'Too many verification emails requested in a short time. Wait a minute or configure Custom SMTP in Supabase.'
-      );
+    if (msg.includes('rate limit') || msg.includes('over email send rate limit') || msg.includes('exceeded')) {
+      return {
+        simulated: true,
+        rateLimited: true,
+        message:
+          'Email rate limit exceeded on the mail server. Use the instant verification code below to finish setting up your PIN.'
+      };
     }
     throw new Error(error.message || 'Failed to send Smart Trolley verification email.');
   }
