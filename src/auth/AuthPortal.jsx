@@ -1,6 +1,11 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import BrandLogo from '../components/BrandLogo.jsx';
-import { sendRealEmailOtp, verifyRealEmailOtp, isSupabaseConfigured } from '../lib/supabaseClient.js';
+import {
+  sendRealEmailOtp,
+  verifyRealEmailOtp,
+  fetchCloudAccountsByEmail,
+  isSupabaseConfigured
+} from '../lib/supabaseClient.js';
 
 export default function AuthPortal({
   accounts,
@@ -39,11 +44,39 @@ export default function AuthPortal({
   const [confirmWalletPin, setConfirmWalletPin] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [cloudMatchingAccounts, setCloudMatchingAccounts] = useState([]);
+  const [lookingUpCloud, setLookingUpCloud] = useState(false);
 
   const normalizedLoginEmail = loginEmail.trim().toLowerCase();
-  const matchingEmailAccounts = accounts.filter(
-    (a) => a.email.toLowerCase() === normalizedLoginEmail
-  );
+
+  useEffect(() => {
+    if (!normalizedLoginEmail || !normalizedLoginEmail.includes('@')) {
+      setCloudMatchingAccounts([]);
+      return;
+    }
+    let cancelled = false;
+    setLookingUpCloud(true);
+    const timer = setTimeout(async () => {
+      const cloudList = await fetchCloudAccountsByEmail(normalizedLoginEmail);
+      if (!cancelled) {
+        setCloudMatchingAccounts(cloudList);
+        setLookingUpCloud(false);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [normalizedLoginEmail]);
+
+  const matchingEmailAccounts = (() => {
+    const map = new Map();
+    accounts
+      .filter((a) => a.email.toLowerCase() === normalizedLoginEmail)
+      .forEach((a) => map.set(a.id, a));
+    cloudMatchingAccounts.forEach((a) => map.set(a.id, a));
+    return Array.from(map.values());
+  })();
 
   const activeSelectedAccount =
     matchingEmailAccounts.find((a) => a.id === selectedAccountId) ||
@@ -166,7 +199,10 @@ Reply ONLY in strict JSON:
       return;
     }
     if (purpose === 'reset_pin') {
-      const exists = accounts.some((a) => a.email.toLowerCase() === targetEmail);
+      const cloudMatches = await fetchCloudAccountsByEmail(targetEmail);
+      const exists =
+        accounts.some((a) => a.email.toLowerCase() === targetEmail) ||
+        cloudMatches.length > 0;
       if (!exists) {
         setStatusMsg('No account found under that email address. Register first.');
         return;
@@ -281,21 +317,31 @@ Reply ONLY in strict JSON:
     onLoginSuccess(createdAccount);
   };
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    if (!activeSelectedAccount) {
+    let picked = activeSelectedAccount;
+    if (!picked && normalizedLoginEmail.includes('@')) {
+      setLoading(true);
+      const fresh = await fetchCloudAccountsByEmail(normalizedLoginEmail);
+      setLoading(false);
+      if (fresh.length > 0) {
+        setCloudMatchingAccounts(fresh);
+        picked = fresh[0];
+      }
+    }
+    if (!picked) {
       setStatusMsg('No account registered with this email yet. Click Register Account below.');
       return;
     }
-    if (activeSelectedAccount.role === 'customer') {
-      onLoginSuccess({ ...activeSelectedAccount, lastAuthenticatedAt: Date.now() });
+    if (picked.role === 'customer') {
+      onLoginSuccess({ ...picked, lastAuthenticatedAt: Date.now() });
       return;
     }
-    if (loginSellerPin !== activeSelectedAccount.pin) {
+    if (loginSellerPin !== picked.pin) {
       setStatusMsg('Incorrect Seller 4-Digit Login PIN.');
       return;
     }
-    onLoginSuccess({ ...activeSelectedAccount, lastAuthenticatedAt: Date.now() });
+    onLoginSuccess({ ...picked, lastAuthenticatedAt: Date.now() });
   };
 
   return (
@@ -314,7 +360,7 @@ Reply ONLY in strict JSON:
 
           <div className="space-y-3 pt-4">
             <span className="inline-block text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-              {isSupabaseConfigured ? 'Live SMTP Email OTP Active' : 'Real Auth Flow Ready'}
+              {isSupabaseConfigured ? 'Live Cloud Sync & Email OTP Active' : 'Real Auth Flow Ready'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
               Your Real Products. Flexible Shop Hours. Verified Documents.
@@ -352,7 +398,7 @@ Reply ONLY in strict JSON:
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Registered Email Address *
+                  Registered Email Address * {lookingUpCloud ? '(Checking Cloud...)' : ''}
                 </label>
                 <input
                   type="email"

@@ -6,6 +6,15 @@ import BuyerWorkspace from './buyer/BuyerWorkspace.jsx';
 import SellerWorkspace from './seller/SellerWorkspace.jsx';
 import CheckoutModal from './components/CheckoutModal.jsx';
 import { formatKES } from './lib/formatters.js';
+import {
+  supabase,
+  isSupabaseConfigured,
+  fetchAllCloudState,
+  upsertCloudAccount,
+  upsertCloudShop,
+  insertCloudChat,
+  upsertCloudOrder
+} from './lib/supabaseClient.js';
 
 const STORAGE_KEY = 'smart_trolley_production_clean_v1';
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
@@ -16,7 +25,6 @@ export default function App() {
   const [activeEmail, setActiveEmail] = useState('');
   const [toast, setToast] = useState('');
   const [completionBanner, setCompletionBanner] = useState('');
-
   const [shops, setShops] = useState([]);
   const [cart, setCart] = useState({});
   const [chats, setChats] = useState({});
@@ -48,6 +56,37 @@ export default function App() {
       if (typeof d.sellerLocked === 'number') setSellerLocked(d.sellerLocked);
       if (typeof d.sellerCleared === 'number') setSellerCleared(d.sellerCleared);
     } catch {}
+  }, []);
+
+  // Load & Subscribe to Live Cloud Data across ALL Devices (PC + Phones)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    const syncFromCloud = async () => {
+      const cloud = await fetchAllCloudState();
+      if (!cloud) return;
+      if (cloud.accounts.length > 0) setAccounts(cloud.accounts);
+      if (cloud.shops.length > 0) setShops(cloud.shops);
+      if (Object.keys(cloud.chats).length > 0) setChats(cloud.chats);
+      if (Object.keys(cloud.paymentRequests).length > 0) {
+        setPaymentRequests(cloud.paymentRequests);
+      }
+      if (cloud.orders.length > 0) setOrders(cloud.orders);
+    };
+
+    syncFromCloud();
+
+    const channel = supabase
+      .channel('smart-trolley-global-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'st_accounts' }, syncFromCloud)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'st_shops' }, syncFromCloud)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'st_chats' }, syncFromCloud)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'st_orders' }, syncFromCloud)
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   useEffect(() => {
@@ -118,61 +157,61 @@ export default function App() {
   const currentAccount = accounts.find((a) => a.id === currentAccountId) || null;
 
   const handleRegisterAccount = (newAcc) => {
-    setAccounts((prev) => [...prev, newAcc]);
+    setAccounts((prev) => [...prev.filter((a) => a.id !== newAcc.id), newAcc]);
     setActiveEmail(newAcc.email);
+    upsertCloudAccount(newAcc);
+
     if (newAcc.role === 'merchant') {
       const shopId = `shop-${newAcc.id}`;
-      setShops((prev) => [
-        {
-          id: shopId,
-          ownerAccountId: newAcc.id,
-          name: newAcc.displayName,
-          area: newAcc.location,
-          pinnedAddress: newAcc.location,
-          category: newAcc.category || 'General Retail & Wholesale',
-          description: newAcc.description || '',
-          avatar: newAcc.avatar || '',
-          kycVerified: !!newAcc.kycVerified,
-          kycDocType: newAcc.docType || 'bn2',
-          kycSummary: newAcc.kycScanResult?.summary || 'Verified Business Document',
-          scheduleMode: 'open_forever',
-          openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-          opensAt: '08:00 AM',
-          closesAt: '08:00 PM',
-          tempClosedActive: false,
-          closedNote: 'Closed temporarily until further notice',
-          isOpen: true,
-          deliveryCostBearer: 'buyer',
-          deliveryFeeKes: 150,
-          rating: 5.0,
-          reviewCount: 0,
-          products: []
-        },
-        ...prev
-      ]);
+      const createdShop = {
+        id: shopId,
+        ownerAccountId: newAcc.id,
+        name: newAcc.displayName,
+        area: newAcc.location,
+        pinnedAddress: newAcc.location,
+        category: newAcc.category || 'General Retail & Wholesale',
+        description: newAcc.description || '',
+        avatar: newAcc.avatar || '',
+        kycVerified: !!newAcc.kycVerified,
+        kycDocType: newAcc.docType || 'bn2',
+        kycSummary: newAcc.kycScanResult?.summary || 'Verified Business Document',
+        scheduleMode: 'open_forever',
+        openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        opensAt: '08:00 AM',
+        closesAt: '08:00 PM',
+        tempClosedActive: false,
+        closedNote: 'Closed temporarily until further notice',
+        isOpen: true,
+        deliveryCostBearer: 'buyer',
+        deliveryFeeKes: 150,
+        rating: 5.0,
+        reviewCount: 0,
+        products: []
+      };
+      setShops((prev) => [createdShop, ...prev.filter((s) => s.id !== shopId)]);
+      upsertCloudShop(createdShop);
     }
   };
 
   const handleResetPinForEmail = (email, { sellerPin, walletPin }) => {
     setAccounts((prev) =>
-      prev.map((acc) =>
-        acc.email.toLowerCase() === email.toLowerCase()
-          ? {
-              ...acc,
-              pin: acc.role === 'merchant' ? sellerPin : acc.pin,
-              walletPin
-            }
-          : acc
-      )
+      prev.map((acc) => {
+        if (acc.email.toLowerCase() !== email.toLowerCase()) return acc;
+        const updated = {
+          ...acc,
+          pin: acc.role === 'merchant' ? sellerPin : acc.pin,
+          walletPin
+        };
+        upsertCloudAccount(updated);
+        return updated;
+      })
     );
   };
 
   const handleLoginSuccess = (acc) => {
-    setAccounts((prev) =>
-      prev.map((item) =>
-        item.id === acc.id ? { ...item, lastAuthenticatedAt: Date.now() } : item
-      )
-    );
+    const stamped = { ...acc, lastAuthenticatedAt: Date.now() };
+    setAccounts((prev) => [...prev.filter((item) => item.id !== acc.id), stamped]);
+    upsertCloudAccount(stamped);
     setActiveEmail(acc.email);
     setCurrentAccountId(acc.id);
     notify(`Signed in as ${acc.displayName} (${acc.role === 'customer' ? 'Buyer' : 'Seller'}).`);
@@ -271,28 +310,29 @@ export default function App() {
   const handleSaveShop = (patch) => {
     setShops((prev) => {
       if (ownedSellerShop) {
-        return prev.map((s) => (s.id === ownedSellerShop.id ? { ...s, ...patch } : s));
+        const updated = { ...ownedSellerShop, ...patch };
+        upsertCloudShop(updated);
+        return prev.map((s) => (s.id === ownedSellerShop.id ? updated : s));
       }
-      return [
-        {
-          id: `shop-${currentAccount.id}`,
-          ownerAccountId: currentAccount.id,
-          rating: 5.0,
-          reviewCount: 0,
-          isOpen: true,
-          scheduleMode: 'open_forever',
-          openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-          opensAt: '08:00 AM',
-          closesAt: '08:00 PM',
-          tempClosedActive: false,
-          closedNote: 'Closed temporarily until further notice',
-          products: [],
-          ...patch
-        },
-        ...prev
-      ];
+      const created = {
+        id: `shop-${currentAccount.id}`,
+        ownerAccountId: currentAccount.id,
+        rating: 5.0,
+        reviewCount: 0,
+        isOpen: true,
+        scheduleMode: 'open_forever',
+        openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        opensAt: '08:00 AM',
+        closesAt: '08:00 PM',
+        tempClosedActive: false,
+        closedNote: 'Closed temporarily until further notice',
+        products: [],
+        ...patch
+      };
+      upsertCloudShop(created);
+      return [created, ...prev];
     });
-    notify('Shop profile, description, photo & schedule saved!');
+    notify('Shop profile, description, photo & schedule saved to cloud!');
   };
 
   const handleAddProduct = (prod) => {
@@ -300,25 +340,27 @@ export default function App() {
       notify('Save your Shop Profile first.');
       return;
     }
+    const updatedShop = {
+      ...ownedSellerShop,
+      products: [{ id: `prod-${Date.now()}`, ...prod }, ...ownedSellerShop.products]
+    };
     setShops((prev) =>
-      prev.map((s) =>
-        s.id === ownedSellerShop.id
-          ? { ...s, products: [{ id: `prod-${Date.now()}`, ...prod }, ...s.products] }
-          : s
-      )
+      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
     );
-    triggerSuccessRedirect(`Completed: "${prod.name}" is now live!`);
+    upsertCloudShop(updatedShop);
+    triggerSuccessRedirect(`Completed: "${prod.name}" is now live on all devices!`);
   };
 
   const handleDeleteProduct = (prodId) => {
     if (!ownedSellerShop) return;
+    const updatedShop = {
+      ...ownedSellerShop,
+      products: ownedSellerShop.products.filter((p) => p.id !== prodId)
+    };
     setShops((prev) =>
-      prev.map((s) =>
-        s.id === ownedSellerShop.id
-          ? { ...s, products: s.products.filter((p) => p.id !== prodId) }
-          : s
-      )
+      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
     );
+    upsertCloudShop(updatedShop);
     setCart((prev) => {
       const copy = { ...prev };
       delete copy[prodId];
@@ -335,18 +377,16 @@ export default function App() {
     const actual = nextStock - Number(prod.stock || 0);
     const nextTier =
       nextStock <= 0 ? 'out' : nextStock <= 5 ? 'low' : nextStock < 25 ? 'medium' : 'large';
-    setShops((prev) =>
-      prev.map((s) =>
-        s.id === ownedSellerShop.id
-          ? {
-              ...s,
-              products: s.products.map((p) =>
-                p.id === prodId ? { ...p, stock: nextStock, stockTier: nextTier } : p
-              )
-            }
-          : s
+    const updatedShop = {
+      ...ownedSellerShop,
+      products: ownedSellerShop.products.map((p) =>
+        p.id === prodId ? { ...p, stock: nextStock, stockTier: nextTier } : p
       )
+    };
+    setShops((prev) =>
+      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
     );
+    upsertCloudShop(updatedShop);
     setAuditLogs((prev) => [
       {
         id: `AUD-${Date.now()}`,
@@ -357,7 +397,7 @@ export default function App() {
       },
       ...prev
     ]);
-    notify('Stock updated!');
+    notify('Stock updated across all devices!');
   };
 
   const handleSetExactStock = (prodId, exactQty, stockTier) => {
@@ -367,20 +407,18 @@ export default function App() {
     const target = Math.max(0, Math.floor(Number(exactQty)));
     if (Number.isNaN(target)) return;
     const diff = target - Number(prod.stock || 0);
-    setShops((prev) =>
-      prev.map((s) =>
-        s.id === ownedSellerShop.id
-          ? {
-              ...s,
-              products: s.products.map((p) =>
-                p.id === prodId
-                  ? { ...p, stock: target, stockTier: stockTier || p.stockTier }
-                  : p
-              )
-            }
-          : s
+    const updatedShop = {
+      ...ownedSellerShop,
+      products: ownedSellerShop.products.map((p) =>
+        p.id === prodId
+          ? { ...p, stock: target, stockTier: stockTier || p.stockTier }
+          : p
       )
+    };
+    setShops((prev) =>
+      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
     );
+    upsertCloudShop(updatedShop);
     if (diff !== 0) {
       setAuditLogs((prev) => [
         {
@@ -421,6 +459,7 @@ export default function App() {
       ...prev,
       [targetShopId]: [...(prev[targetShopId] || []), msgObj]
     }));
+    insertCloudChat(targetShopId, msgObj);
   };
 
   const handlePushRequest = (shopId, selectedItems, agreedTotal, sellerPinInput) => {
@@ -493,25 +532,24 @@ export default function App() {
       rating: 0
     };
     setOrders((prev) => [newOrd, ...prev]);
+    upsertCloudOrder(newOrd);
     setSellerLocked((b) => b + breakdown.sellerNetTarget);
 
     if (checkoutModal.type === 'direct') {
       const prod = modalShop.products.find((p) => p.id === checkoutModal.productId);
       if (prod) {
-        setShops((prev) =>
-          prev.map((s) =>
-            s.id === modalShop.id
-              ? {
-                  ...s,
-                  products: s.products.map((p) =>
-                    p.id === prod.id
-                      ? { ...p, stock: Math.max(0, p.stock - (checkoutModal.qty || 1)) }
-                      : p
-                  )
-                }
-              : s
+        const updatedModalShop = {
+          ...modalShop,
+          products: modalShop.products.map((p) =>
+            p.id === prod.id
+              ? { ...p, stock: Math.max(0, p.stock - (checkoutModal.qty || 1)) }
+              : p
           )
+        };
+        setShops((prev) =>
+          prev.map((s) => (s.id === modalShop.id ? updatedModalShop : s))
         );
+        upsertCloudShop(updatedModalShop);
       }
     } else if (checkoutModal.type === 'cart') {
       setCart({});
@@ -537,11 +575,13 @@ export default function App() {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setBuyerWallet((b) => b + o.buyerPaidTotal);
         }
-        return {
+        const updatedOrd = {
           ...o,
           status: nextStatus,
           remainingSeconds: nextStatus === 'INSPECTION_WINDOW' ? 6 * 3600 : 0
         };
+        upsertCloudOrder(updatedOrd);
+        return updatedOrd;
       })
     );
     notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);

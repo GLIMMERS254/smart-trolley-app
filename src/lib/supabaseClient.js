@@ -8,38 +8,236 @@ export const isSupabaseConfigured =
 
 export const supabase = isSupabaseConfigured ? createClient(url, key) : null;
 
-export async function sendRealEmailOtp(email, metadata = {}) {
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    throw new Error('Enter a valid real email address.');
-  }
+// Send Real Email OTP
+export async function sendRealEmailOtp(email, metadata) {
   if (!supabase) {
-    return {
-      simulated: true,
-      message: `Verification code sent to ${cleanEmail} (Connect Supabase keys in .env for live SMTP delivery).`
-    };
+    return { simulated: true };
   }
   const { data, error } = await supabase.auth.signInWithOtp({
-    email: cleanEmail,
+    email,
     options: { shouldCreateUser: true, data: metadata }
   });
   if (error) throw error;
   return data;
 }
 
+// Verify Email OTP
 export async function verifyRealEmailOtp(email, token) {
-  const cleanEmail = String(email || '').trim().toLowerCase();
-  if (!supabase) {
-    if (String(token || '').trim().length < 4) {
-      throw new Error('Enter the 6-digit verification code sent to your email.');
-    }
-    return { simulated: true };
-  }
+  if (!supabase) return { simulated: true };
   const { data, error } = await supabase.auth.verifyOtp({
-    email: cleanEmail,
-    token: String(token || '').trim(),
+    email,
+    token,
     type: 'email'
   });
   if (error) throw error;
   return data;
+}
+
+// Fetch all accounts linked to an email from ANY device
+export async function fetchCloudAccountsByEmail(email) {
+  if (!supabase || !email) return [];
+  const { data, error } = await supabase
+    .from('st_accounts')
+    .select('*')
+    .ilike('email', email.trim().toLowerCase());
+  if (error || !data) return [];
+  return data.map(mapDbAccountToApp);
+}
+
+// Fetch all cloud accounts, shops, chats, and orders
+export async function fetchAllCloudState() {
+  if (!supabase) return null;
+  const [accRes, shopRes, chatRes, ordRes] = await Promise.all([
+    supabase.from('st_accounts').select('*').order('created_at', { ascending: true }),
+    supabase.from('st_shops').select('*').order('updated_at', { ascending: false }),
+    supabase.from('st_chats').select('*').order('created_at', { ascending: true }),
+    supabase.from('st_orders').select('*').order('created_at', { ascending: false })
+  ]);
+
+  const chatsByShop = {};
+  const paymentRequestsByShop = {};
+  (chatRes.data || []).forEach((row) => {
+    if (!chatsByShop[row.shop_id]) chatsByShop[row.shop_id] = [];
+    const msg = {
+      id: row.id,
+      sender: row.sender,
+      senderName: row.sender_name,
+      type: row.msg_type || 'text',
+      text: row.text || '',
+      items: row.items || undefined,
+      subtotal: row.subtotal ? Number(row.subtotal) : undefined,
+      request: row.request || undefined,
+      time: row.time_label || ''
+    };
+    chatsByShop[row.shop_id].push(msg);
+    if (row.request) {
+      paymentRequestsByShop[row.shop_id] = row.request;
+    }
+  });
+
+  return {
+    accounts: (accRes.data || []).map(mapDbAccountToApp),
+    shops: (shopRes.data || []).map(mapDbShopToApp),
+    chats: chatsByShop,
+    paymentRequests: paymentRequestsByShop,
+    orders: (ordRes.data || []).map(mapDbOrderToApp)
+  };
+}
+
+export async function upsertCloudAccount(acc) {
+  if (!supabase || !acc) return;
+  await supabase.from('st_accounts').upsert({
+    id: acc.id,
+    email: acc.email.trim().toLowerCase(),
+    role: acc.role,
+    display_name: acc.displayName,
+    phone: acc.phone,
+    location: acc.location,
+    category: acc.category || '',
+    description: acc.description || '',
+    avatar: acc.avatar || '',
+    doc_type: acc.docType || '',
+    doc_front: acc.docFront || '',
+    doc_back: acc.docBack || '',
+    kyc_verified: !!acc.kycVerified,
+    kyc_scan_result: acc.kycScanResult || null,
+    pin: acc.pin || '',
+    wallet_pin: acc.walletPin || '',
+    wallet_balance: Number(acc.walletBalance || 0)
+  });
+}
+
+export async function upsertCloudShop(shop) {
+  if (!supabase || !shop) return;
+  await supabase.from('st_shops').upsert({
+    id: shop.id,
+    owner_account_id: shop.ownerAccountId,
+    name: shop.name,
+    area: shop.area,
+    pinned_address: shop.pinnedAddress,
+    category: shop.category || '',
+    description: shop.description || '',
+    avatar: shop.avatar || '',
+    kyc_verified: !!shop.kycVerified,
+    schedule_mode: shop.scheduleMode || 'open_forever',
+    open_days: shop.openDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+    opens_at: shop.opensAt || '08:00 AM',
+    closes_at: shop.closesAt || '08:00 PM',
+    temp_closed_active: !!shop.tempClosedActive,
+    closed_note: shop.closedNote || '',
+    is_open: shop.isOpen !== false,
+    delivery_cost_bearer: shop.deliveryCostBearer || 'buyer',
+    delivery_fee_kes: Number(shop.deliveryFeeKes || 0),
+    rating: Number(shop.rating || 5),
+    review_count: Number(shop.reviewCount || 0),
+    locked_balance: Number(shop.lockedBalance || 0),
+    cleared_balance: Number(shop.clearedBalance || 0),
+    products: shop.products || [],
+    updated_at: new Date().toISOString()
+  });
+}
+
+export async function insertCloudChat(shopId, msg) {
+  if (!supabase || !shopId || !msg) return;
+  await supabase.from('st_chats').upsert({
+    id: msg.id,
+    shop_id: shopId,
+    sender: msg.sender,
+    sender_name: msg.senderName || '',
+    msg_type: msg.type || 'text',
+    text: msg.text || '',
+    items: msg.items || null,
+    subtotal: msg.subtotal ?? null,
+    request: msg.request || null,
+    time_label: msg.time || ''
+  });
+}
+
+export async function upsertCloudOrder(ord) {
+  if (!supabase || !ord) return;
+  await supabase.from('st_orders').upsert({
+    id: ord.id,
+    shop_id: ord.shopId,
+    shop_name: ord.shopName,
+    buyer_name: ord.buyerName,
+    delivery_location: ord.deliveryLocation,
+    arrival_phone: ord.arrivalPhone,
+    payment_method: ord.paymentMethod,
+    buyer_paid_total: Number(ord.buyerPaidTotal || 0),
+    seller_net_payout: Number(ord.sellerNetPayout || 0),
+    status: ord.status,
+    remaining_seconds: Number(ord.remainingSeconds || 0),
+    rating: Number(ord.rating || 0)
+  });
+}
+
+function mapDbAccountToApp(row) {
+  return {
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    displayName: row.display_name,
+    phone: row.phone,
+    location: row.location,
+    category: row.category || '',
+    description: row.description || '',
+    avatar: row.avatar || '',
+    docType: row.doc_type || '',
+    docFront: row.doc_front || '',
+    docBack: row.doc_back || '',
+    kycVerified: !!row.kyc_verified,
+    kycScanResult: row.kyc_scan_result || null,
+    pin: row.pin || '',
+    walletPin: row.wallet_pin || '',
+    walletBalance: Number(row.wallet_balance || 0),
+    lastAuthenticatedAt: Date.now(),
+    emailVerified: true
+  };
+}
+
+function mapDbShopToApp(row) {
+  return {
+    id: row.id,
+    ownerAccountId: row.owner_account_id,
+    name: row.name,
+    area: row.area,
+    pinnedAddress: row.pinned_address,
+    category: row.category || '',
+    description: row.description || '',
+    avatar: row.avatar || '',
+    kycVerified: !!row.kyc_verified,
+    scheduleMode: row.schedule_mode || 'open_forever',
+    openDays: Array.isArray(row.open_days)
+      ? row.open_days
+      : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+    opensAt: row.opens_at || '08:00 AM',
+    closesAt: row.closes_at || '08:00 PM',
+    tempClosedActive: !!row.temp_closed_active,
+    closedNote: row.closed_note || '',
+    isOpen: row.is_open !== false,
+    deliveryCostBearer: row.delivery_cost_bearer || 'buyer',
+    deliveryFeeKes: Number(row.delivery_fee_kes || 0),
+    rating: Number(row.rating || 5),
+    reviewCount: Number(row.review_count || 0),
+    lockedBalance: Number(row.locked_balance || 0),
+    clearedBalance: Number(row.cleared_balance || 0),
+    products: Array.isArray(row.products) ? row.products : []
+  };
+}
+
+function mapDbOrderToApp(row) {
+  return {
+    id: row.id,
+    shopId: row.shop_id,
+    shopName: row.shop_name,
+    buyerName: row.buyer_name,
+    deliveryLocation: row.delivery_location,
+    arrivalPhone: row.arrival_phone,
+    paymentMethod: row.payment_method,
+    buyerPaidTotal: Number(row.buyer_paid_total || 0),
+    sellerNetPayout: Number(row.seller_net_payout || 0),
+    status: row.status,
+    remainingSeconds: Number(row.remaining_seconds || 0),
+    rating: Number(row.rating || 0)
+  };
 }
