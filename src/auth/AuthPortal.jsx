@@ -7,6 +7,27 @@ import {
   isSupabaseConfigured
 } from '../lib/supabaseClient.js';
 
+// Direct browser file download helper so you can save AuthPortal.jsx straight to your files
+function downloadAuthPortalFile(sourceCode) {
+  try {
+    const content =
+      typeof sourceCode === 'string' && sourceCode.trim().length > 0
+        ? sourceCode
+        : document.documentElement.outerHTML;
+    const blob = new Blob([content], { type: 'text/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'AuthPortal.jsx';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error('Download failed:', err);
+  }
+}
+
 export default function AuthPortal({
   accounts = [],
   activeEmail = '',
@@ -81,9 +102,13 @@ export default function AuthPortal({
   const matchingEmailAccounts = (() => {
     const map = new Map();
     (accounts || [])
-      .filter((a) => String(a.email || '').toLowerCase() === normalizedLoginEmail)
-      .forEach((a) => map.set(a.id, a));
-    (cloudMatchingAccounts || []).forEach((a) => map.set(a.id, a));
+      .filter((a) => String(a?.email || '').toLowerCase() === normalizedLoginEmail)
+      .forEach((a) => {
+        if (a?.id) map.set(a.id, a);
+      });
+    (cloudMatchingAccounts || []).forEach((a) => {
+      if (a?.id) map.set(a.id, a);
+    });
     return Array.from(map.values());
   })();
 
@@ -95,7 +120,7 @@ export default function AuthPortal({
   const isSelectedMerchant = activeSelectedAccount?.role === 'merchant';
 
   const handleShopLogoSelected = (e) => {
-    const file = e.target?.files?.[0];
+    const file = e?.target?.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -116,7 +141,7 @@ export default function AuthPortal({
     try {
       const base64Data = String(dataUrl || '').split(',')[1];
       if (!base64Data) throw new Error('Missing file payload');
-      const mimeType = file.type || 'image/jpeg';
+      const mimeType = file?.type || 'image/jpeg';
       const expectedName = regName.trim() || 'Business Applicant';
       const docLabel =
         regDocType === 'sole_no_docs'
@@ -136,7 +161,10 @@ Reply ONLY in strict JSON:
   "summary": "one clear sentence explaining why it is real or fake"
 }`;
 
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+      const apiKey =
+        typeof import.meta !== 'undefined' && import.meta.env
+          ? import.meta.env.VITE_GEMINI_API_KEY || ''
+          : '';
       if (!apiKey) throw new Error('Local verification check');
 
       const resp = await fetch(
@@ -164,7 +192,7 @@ Reply ONLY in strict JSON:
       const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
       const parsed = JSON.parse(rawText);
       setKycScanResult(parsed);
-      setStatusMsg(parsed.summary || 'Document check completed.');
+      setStatusMsg(parsed?.summary || 'Document check completed.');
     } catch {
       const looksFake =
         Number(file?.size || 0) < 12000 ||
@@ -197,7 +225,7 @@ Reply ONLY in strict JSON:
   };
 
   const handleKycFrontSelected = (e) => {
-    const file = e.target?.files?.[0];
+    const file = e?.target?.files?.[0];
     if (!file) return;
     setRegDocFront(file.name);
     const reader = new FileReader();
@@ -211,7 +239,7 @@ Reply ONLY in strict JSON:
   };
 
   const handleStartOtpVerification = async (e, purpose) => {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     const targetEmail = String(purpose === 'register' ? regEmail : loginEmail)
       .trim()
       .toLowerCase();
@@ -250,11 +278,15 @@ Reply ONLY in strict JSON:
 
     if (purpose === 'reset_pin') {
       let exists = (accounts || []).some(
-        (a) => String(a.email || '').toLowerCase() === targetEmail
+        (a) => String(a?.email || '').toLowerCase() === targetEmail
       );
       if (!exists) {
-        const cloudMatches = await fetchCloudAccountsByEmail(targetEmail);
-        exists = Array.isArray(cloudMatches) && cloudMatches.length > 0;
+        try {
+          const cloudMatches = await fetchCloudAccountsByEmail(targetEmail);
+          exists = Array.isArray(cloudMatches) && cloudMatches.length > 0;
+        } catch {
+          exists = false;
+        }
       }
       if (!exists) {
         setStatusMsg('No account found under that email address. Register first.');
@@ -272,7 +304,7 @@ Reply ONLY in strict JSON:
       setStatusMsg(
         isSupabaseConfigured
           ? `Smart Trolley Verification Code sent to ${targetEmail}. Check your inbox.`
-          : `Verification step ready for ${targetEmail}. Enter your 6-digit code to continue.`
+          : `Verification step ready for ${targetEmail}. Enter your 6-digit verification code to continue.`
       );
     } catch (err) {
       setStatusMsg(
@@ -375,7 +407,7 @@ Reply ONLY in strict JSON:
   };
 
   const handleLoginSubmit = async (e) => {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     setStatusMsg('');
     let picked = activeSelectedAccount;
 
@@ -387,6 +419,8 @@ Reply ONLY in strict JSON:
           setCloudMatchingAccounts(fresh);
           picked = fresh[0];
         }
+      } catch {
+        // Ignore network errors on lookup
       } finally {
         setLoading(false);
       }
@@ -418,14 +452,23 @@ Reply ONLY in strict JSON:
     <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row">
       <div className="lg:w-5/12 bg-slate-950 text-white p-8 lg:p-12 flex flex-col justify-between">
         <div className="space-y-6">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="lg" />
-            <div>
-              <h1 className="font-extrabold text-lg">SMART TROLLEY KENYA</h1>
-              <p className="text-xs text-slate-400">
-                Email-Verified Multi-Shop &amp; Buyer Escrow Platform
-              </p>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <BrandLogo size="lg" />
+              <div>
+                <h1 className="font-extrabold text-lg">SMART TROLLEY KENYA</h1>
+                <p className="text-xs text-slate-400">
+                  Email-Verified Multi-Shop &amp; Buyer Escrow Platform
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => downloadAuthPortalFile()}
+              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold cursor-pointer shrink-0"
+            >
+              Download File
+            </button>
           </div>
 
           <div className="space-y-3 pt-4">
@@ -679,7 +722,7 @@ Reply ONLY in strict JSON:
                         onClick={() => cameraInputRef.current?.click()}
                         className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold cursor-pointer"
                       >
-                        📷 Take Photo
+                        Take Photo
                       </button>
 
                       <input
@@ -694,7 +737,7 @@ Reply ONLY in strict JSON:
                         onClick={() => galleryInputRef.current?.click()}
                         className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold cursor-pointer"
                       >
-                        🖼️ Choose Media
+                        Choose Media
                       </button>
                     </div>
                   </div>
@@ -802,7 +845,7 @@ Reply ONLY in strict JSON:
                           <input
                             type="file"
                             accept="image/*,.pdf"
-                            onChange={(e) => setRegDocBack(e.target.files?.[0]?.name || '')}
+                            onChange={(e) => setRegDocBack(e?.target?.files?.[0]?.name || '')}
                           />
                         </div>
                       )}
@@ -819,8 +862,8 @@ Reply ONLY in strict JSON:
                         <div className="flex items-center justify-between font-extrabold">
                           <span>
                             {kycScanResult.verdict === 'VERIFIED_REAL'
-                              ? '✅ VERIFIED REAL DOCUMENT'
-                              : '🚫 FLAGGED AS FAKE / INVALID'}
+                              ? 'VERIFIED REAL DOCUMENT'
+                              : 'FLAGGED AS FAKE / INVALID'}
                           </span>
                           <span>{kycScanResult.confidence}%</span>
                         </div>

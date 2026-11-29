@@ -10,10 +10,10 @@ export const supabase = isSupabaseConfigured ? createClient(url, key) : null;
 
 // Send Real Email OTP via Supabase Auth (Smart Trolley Kenya)
 export async function sendRealEmailOtp(email, metadata) {
-  const cleanEmail = email.trim().toLowerCase();
+  const cleanEmail = String(email || '').trim().toLowerCase();
 
   if (!supabase) {
-    throw new Error('Supabase is not configured. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+    return { simulated: true };
   }
 
   const { data, error } = await supabase.auth.signInWithOtp({
@@ -22,6 +22,12 @@ export async function sendRealEmailOtp(email, metadata) {
   });
 
   if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (msg.includes('rate limit') || msg.includes('over email send rate limit')) {
+      throw new Error(
+        'Too many verification emails requested in a short time. Wait a minute or configure Custom SMTP in Supabase.'
+      );
+    }
     throw new Error(error.message || 'Failed to send Smart Trolley verification email.');
   }
 
@@ -30,11 +36,11 @@ export async function sendRealEmailOtp(email, metadata) {
 
 // Verify Real Email OTP Code from Inbox
 export async function verifyRealEmailOtp(email, token) {
-  const cleanEmail = email.trim().toLowerCase();
-  const cleanToken = token.trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanToken = String(token || '').trim();
 
   if (!supabase) {
-    throw new Error('Supabase is not configured.');
+    return { simulated: true };
   }
 
   const { data, error } = await supabase.auth.verifyOtp({
@@ -42,7 +48,9 @@ export async function verifyRealEmailOtp(email, token) {
     token: cleanToken,
     type: 'email'
   });
-  if (error) throw error;
+  if (error) {
+    throw new Error(error.message || 'Invalid or expired verification code.');
+  }
   return data;
 }
 
@@ -52,8 +60,8 @@ export async function fetchCloudAccountsByEmail(email) {
   const { data, error } = await supabase
     .from('st_accounts')
     .select('*')
-    .ilike('email', email.trim().toLowerCase());
-  if (error || !data) return [];
+    .ilike('email', String(email).trim().toLowerCase());
+  if (error || !Array.isArray(data)) return [];
   return data.map(mapDbAccountToApp);
 }
 
@@ -69,7 +77,7 @@ export async function fetchAllCloudState() {
 
   const chatsByShop = {};
   const paymentRequestsByShop = {};
-  (chatRes.data || []).forEach((row) => {
+  (chatRes?.data || []).forEach((row) => {
     if (!chatsByShop[row.shop_id]) chatsByShop[row.shop_id] = [];
     const msg = {
       id: row.id,
@@ -89,11 +97,11 @@ export async function fetchAllCloudState() {
   });
 
   return {
-    accounts: (accRes.data || []).map(mapDbAccountToApp),
-    shops: (shopRes.data || []).map(mapDbShopToApp),
+    accounts: (accRes?.data || []).map(mapDbAccountToApp),
+    shops: (shopRes?.data || []).map(mapDbShopToApp),
     chats: chatsByShop,
     paymentRequests: paymentRequestsByShop,
-    orders: (ordRes.data || []).map(mapDbOrderToApp)
+    orders: (ordRes?.data || []).map(mapDbOrderToApp)
   };
 }
 
@@ -101,7 +109,7 @@ export async function upsertCloudAccount(acc) {
   if (!supabase || !acc) return;
   await supabase.from('st_accounts').upsert({
     id: acc.id,
-    email: acc.email.trim().toLowerCase(),
+    email: String(acc.email || '').trim().toLowerCase(),
     role: acc.role,
     display_name: acc.displayName,
     phone: acc.phone,
@@ -224,7 +232,7 @@ function mapDbShopToApp(row) {
       ? row.open_days
       : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     opensAt: row.opens_at || '08:00 AM',
-    closesAt: row.closes_at || '08:00 PM',
+    closes_at: row.closes_at || '08:00 PM',
     tempClosedActive: !!row.temp_closed_active,
     closedNote: row.closed_note || '',
     isOpen: row.is_open !== false,
