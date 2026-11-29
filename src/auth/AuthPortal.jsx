@@ -1,9 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import BrandLogo from '../components/BrandLogo.jsx';
-import {
-  fetchCloudAccountsByEmail,
-  isSupabaseConfigured
-} from '../lib/supabaseClient.js';
+import { fetchCloudAccountsByEmail } from '../lib/supabaseClient.js';
 
 // Direct browser file download helper so you can save AuthPortal.jsx straight to your files
 function downloadAuthPortalFile(sourceCode) {
@@ -41,7 +38,6 @@ export default function AuthPortal({
   const [loginSellerPin, setLoginSellerPin] = useState('');
 
   const [regRole, setRegRole] = useState('customer');
-  const [regEmail, setRegEmail] = useState(activeEmail || '');
   const [regName, setRegName] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regLocation, setRegLocation] = useState('');
@@ -220,79 +216,75 @@ Reply ONLY in strict JSON:
       setScanningKyc(false);
     }
   };
-
-  const handleKycFrontSelected = (e) => {
-    const file = e?.target?.files?.[0];
-    if (!file) return;
-    setRegDocFront(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      runKycDocumentVerification(file, reader.result);
-    };
-    reader.onerror = () => {
-      setStatusMsg('Could not read the selected document.');
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // Proceed straight to 4-digit PIN setup for registration or PIN reset without email OTP
-  const handleProceedToPinSetup = async (e, purpose) => {
+  // Register details directly and proceed straight to PIN setup (no email verification)
+  const handleDirectRegister = (e) => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
-    const targetEmail = String(purpose === 'register' ? regEmail : loginEmail)
-      .trim()
-      .toLowerCase();
 
-    if (!targetEmail || !targetEmail.includes('@')) {
-      setStatusMsg('Please enter a valid email address.');
+    if (!regName.trim() || !regPhone.trim() || !regLocation.trim()) {
+      setStatusMsg('Please enter your name/shop name, phone number, and location.');
       return;
     }
 
+    if (regRole === 'merchant') {
+      if (!regCategory.trim()) {
+        setStatusMsg('Please enter your shop category.');
+        return;
+      }
+      if (!regDocFront) {
+        setStatusMsg('Please upload your Shop KYC document so we can verify it.');
+        return;
+      }
+      if (scanningKyc) {
+        setStatusMsg('Please wait while we verify your uploaded document...');
+        return;
+      }
+      if (kycScanResult && kycScanResult.verdict === 'SUSPICIOUS_FAKE') {
+        setStatusMsg(
+          'Your uploaded document was flagged as fake/invalid. Upload a real original document to continue.'
+        );
+        return;
+      }
+    }
+
+    setAuthPurpose('register');
+    setSellerLoginPin('');
+    setWalletPin('');
+    setConfirmWalletPin('');
+    setStatusMsg('');
+    setStage('pin_setup');
+  };
+
+  const handleProceedToPinSetup = async (e, purpose) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+
     if (purpose === 'register') {
-      if (!regName.trim() || !regPhone.trim() || !regLocation.trim()) {
-        setStatusMsg('Please complete all required name, phone, and location fields.');
-        return;
-      }
-      if (regRole === 'merchant') {
-        if (!regCategory.trim()) {
-          setStatusMsg('Please enter your shop category.');
-          return;
-        }
-        if (!regDocFront) {
-          setStatusMsg('Please upload your Shop KYC document so we can verify it.');
-          return;
-        }
-        if (scanningKyc) {
-          setStatusMsg('Please wait while we verify your uploaded document...');
-          return;
-        }
-        if (kycScanResult && kycScanResult.verdict === 'SUSPICIOUS_FAKE') {
-          setStatusMsg(
-            'Your uploaded document was flagged as fake/invalid. Upload a real original document to continue.'
-          );
-          return;
-        }
-      }
+      handleDirectRegister(e);
+      return;
     }
 
-    if (purpose === 'reset_pin') {
-      let exists = (accounts || []).some(
-        (a) => String(a?.email || '').toLowerCase() === targetEmail
-      );
-      if (!exists) {
-        try {
-          const cloudMatches = await fetchCloudAccountsByEmail(targetEmail);
-          exists = Array.isArray(cloudMatches) && cloudMatches.length > 0;
-        } catch {
-          exists = false;
-        }
-      }
-      if (!exists) {
-        setStatusMsg('No account found under that email address. Register first.');
-        return;
-      }
+    const targetEmail = String(loginEmail || '').trim().toLowerCase();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setStatusMsg('Please enter your registered email address to reset PINs.');
+      return;
     }
 
-    setAuthPurpose(purpose);
+    let exists = (accounts || []).some(
+      (a) => String(a?.email || '').toLowerCase() === targetEmail
+    );
+    if (!exists) {
+      try {
+        const cloudMatches = await fetchCloudAccountsByEmail(targetEmail);
+        exists = Array.isArray(cloudMatches) && cloudMatches.length > 0;
+      } catch {
+        exists = false;
+      }
+    }
+    if (!exists) {
+      setStatusMsg('No account found under that email address. Register first.');
+      return;
+    }
+
+    setAuthPurpose('reset_pin');
     setSellerLoginPin('');
     setWalletPin('');
     setConfirmWalletPin('');
@@ -333,9 +325,13 @@ Reply ONLY in strict JSON:
       return;
     }
 
+    const cleanPhoneDigits = String(regPhone || '').replace(/\D/g, '') || `${Date.now()}`;
+    const generatedAccountId = `acc-${Date.now()}`;
+    const resolvedEmail = `${cleanPhoneDigits}@smarttrolley.local`;
+
     const createdAccount = {
-      id: `acc-${Date.now()}`,
-      email: String(regEmail || '').trim().toLowerCase(),
+      id: generatedAccountId,
+      email: resolvedEmail,
       role: regRole,
       displayName: regName.trim(),
       phone: regPhone.trim(),
@@ -429,7 +425,7 @@ Reply ONLY in strict JSON:
 
           <div className="space-y-3 pt-4">
             <span className="inline-block text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-              {isSupabaseConfigured ? 'Live Cloud Sync Active' : 'Direct PIN Access Ready'}
+              Instant Registration • No Email Verification
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
               Your Real Products. Flexible Shop Hours. Verified Documents.
@@ -595,7 +591,6 @@ Reply ONLY in strict JSON:
                 <button
                   type="button"
                   onClick={() => {
-                    setRegEmail(loginEmail);
                     setStatusMsg('');
                     setStage('register');
                   }}
@@ -609,7 +604,7 @@ Reply ONLY in strict JSON:
 
           {stage === 'register' && (
             <form
-              onSubmit={(e) => handleProceedToPinSetup(e, 'register')}
+              onSubmit={handleDirectRegister}
               className="space-y-3 max-h-[84vh] overflow-y-auto pr-1"
             >
               <div className="flex justify-between items-center">
@@ -710,7 +705,7 @@ Reply ONLY in strict JSON:
                 className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-bold"
               />
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   required
                   value={regPhone}
@@ -719,26 +714,17 @@ Reply ONLY in strict JSON:
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold"
                 />
                 <input
-                  type="email"
                   required
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  placeholder="Email Address *"
+                  value={regLocation}
+                  onChange={(e) => setRegLocation(e.target.value)}
+                  placeholder={
+                    regRole === 'customer'
+                      ? 'Default Delivery Area / Estate *'
+                      : 'Shop Location / Street / Town *'
+                  }
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl"
                 />
               </div>
-
-              <input
-                required
-                value={regLocation}
-                onChange={(e) => setRegLocation(e.target.value)}
-                placeholder={
-                  regRole === 'customer'
-                    ? 'Your Default Delivery Area / Estate *'
-                    : 'Shop Location / Street / Town *'
-                }
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
-              />
 
               {regRole === 'merchant' && (
                 <>
@@ -835,7 +821,7 @@ Reply ONLY in strict JSON:
                 disabled={loading || scanningKyc}
                 className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {loading ? 'Preparing PIN Setup...' : 'Continue to 4-Digit PIN Setup'}
+                {loading ? 'Registering...' : 'Register & Set 4-Digit PIN'}
               </button>
             </form>
           )}
