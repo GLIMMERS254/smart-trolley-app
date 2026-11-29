@@ -17,7 +17,14 @@ export async function sendRealEmailOtp(email, metadata) {
     email,
     options: { shouldCreateUser: true, data: metadata }
   });
-  if (error) throw error;
+  if (error) {
+    if (String(error.message || '').toLowerCase().includes('sending')) {
+      throw new Error(
+        'SMTP Sandbox Limit: Resend onboarding@resend.dev only sends to your own Gmail until you verify a domain in Resend OR toggle Custom SMTP OFF in Supabase Auth -> SMTP Settings.'
+      );
+    }
+    throw error;
+  }
   return data;
 }
 

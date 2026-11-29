@@ -1,0 +1,18 @@
+{
+  "name": "Smart Trolley Kenya",
+  "short_name": "Smart Trolley",
+  "description": "Escrow-Protected Marketplace & Wholesale Network for Kenya",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon-smart-trolley.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
