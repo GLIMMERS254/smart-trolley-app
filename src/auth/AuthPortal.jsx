@@ -8,8 +8,8 @@ import {
 } from '../lib/supabaseClient.js';
 
 export default function AuthPortal({
-  accounts,
-  activeEmail,
+  accounts = [],
+  activeEmail = '',
   onRegisterAccount,
   onResetPinForEmail,
   onLoginSuccess
@@ -47,7 +47,7 @@ export default function AuthPortal({
   const [cloudMatchingAccounts, setCloudMatchingAccounts] = useState([]);
   const [lookingUpCloud, setLookingUpCloud] = useState(false);
 
-  const normalizedLoginEmail = loginEmail.trim().toLowerCase();
+  const normalizedLoginEmail = String(loginEmail || '').trim().toLowerCase();
 
   useEffect(() => {
     if (!normalizedLoginEmail || !normalizedLoginEmail.includes('@')) {
@@ -57,10 +57,19 @@ export default function AuthPortal({
     let cancelled = false;
     setLookingUpCloud(true);
     const timer = setTimeout(async () => {
-      const cloudList = await fetchCloudAccountsByEmail(normalizedLoginEmail);
-      if (!cancelled) {
-        setCloudMatchingAccounts(cloudList);
-        setLookingUpCloud(false);
+      try {
+        const cloudList = await fetchCloudAccountsByEmail(normalizedLoginEmail);
+        if (!cancelled) {
+          setCloudMatchingAccounts(Array.isArray(cloudList) ? cloudList : []);
+        }
+      } catch {
+        if (!cancelled) {
+          setCloudMatchingAccounts([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLookingUpCloud(false);
+        }
       }
     }, 350);
     return () => {
@@ -71,10 +80,10 @@ export default function AuthPortal({
 
   const matchingEmailAccounts = (() => {
     const map = new Map();
-    accounts
-      .filter((a) => a.email.toLowerCase() === normalizedLoginEmail)
+    (accounts || [])
+      .filter((a) => String(a.email || '').toLowerCase() === normalizedLoginEmail)
       .forEach((a) => map.set(a.id, a));
-    cloudMatchingAccounts.forEach((a) => map.set(a.id, a));
+    (cloudMatchingAccounts || []).forEach((a) => map.set(a.id, a));
     return Array.from(map.values());
   })();
 
@@ -86,12 +95,15 @@ export default function AuthPortal({
   const isSelectedMerchant = activeSelectedAccount?.role === 'merchant';
 
   const handleShopLogoSelected = (e) => {
-    const file = e.target.files?.[0];
+    const file = e.target?.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      setRegAvatar(reader.result);
-      setStatusMsg('Business profile photo / logo attached!');
+      setRegAvatar(String(reader.result || ''));
+      setStatusMsg('Business profile photo / logo attached.');
+    };
+    reader.onerror = () => {
+      setStatusMsg('Could not read the selected image file.');
     };
     reader.readAsDataURL(file);
   };
@@ -102,7 +114,8 @@ export default function AuthPortal({
     setStatusMsg('Checking uploaded document for authenticity & tampering...');
 
     try {
-      const base64Data = dataUrl.split(',')[1];
+      const base64Data = String(dataUrl || '').split(',')[1];
+      if (!base64Data) throw new Error('Missing file payload');
       const mimeType = file.type || 'image/jpeg';
       const expectedName = regName.trim() || 'Business Applicant';
       const docLabel =
@@ -123,9 +136,11 @@ Reply ONLY in strict JSON:
   "summary": "one clear sentence explaining why it is real or fake"
 }`;
 
-      const apiKey = '';
+      const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+      if (!apiKey) throw new Error('Local verification check');
+
       const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -144,15 +159,16 @@ Reply ONLY in strict JSON:
         }
       );
 
-      if (!resp.ok) throw new Error('fallback');
+      if (!resp.ok) throw new Error('Vision check fallback');
       const json = await resp.json();
-      const parsed = JSON.parse(json?.candidates?.[0]?.content?.parts?.[0]?.text);
+      const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const parsed = JSON.parse(rawText);
       setKycScanResult(parsed);
-      setStatusMsg(parsed.summary);
+      setStatusMsg(parsed.summary || 'Document check completed.');
     } catch {
       const looksFake =
-        file.size < 12000 ||
-        /fake|sample|test|blank|screenshot|whatsapp/i.test(file.name);
+        Number(file?.size || 0) < 12000 ||
+        /fake|sample|test|blank|screenshot|whatsapp/i.test(String(file?.name || ''));
       const fallbackResult = looksFake
         ? {
             verdict: 'SUSPICIOUS_FAKE',
@@ -181,46 +197,67 @@ Reply ONLY in strict JSON:
   };
 
   const handleKycFrontSelected = (e) => {
-    const file = e.target.files?.[0];
+    const file = e.target?.files?.[0];
     if (!file) return;
     setRegDocFront(file.name);
     const reader = new FileReader();
     reader.onload = () => {
       runKycDocumentVerification(file, reader.result);
     };
+    reader.onerror = () => {
+      setStatusMsg('Could not read the selected document.');
+    };
     reader.readAsDataURL(file);
   };
 
   const handleStartOtpVerification = async (e, purpose) => {
     e.preventDefault();
-    const targetEmail = (purpose === 'register' ? regEmail : loginEmail).trim().toLowerCase();
+    const targetEmail = String(purpose === 'register' ? regEmail : loginEmail)
+      .trim()
+      .toLowerCase();
+
     if (!targetEmail || !targetEmail.includes('@')) {
       setStatusMsg('Please enter a valid real email address.');
       return;
     }
-    if (purpose === 'reset_pin') {
-      const cloudMatches = await fetchCloudAccountsByEmail(targetEmail);
-      const exists =
-        accounts.some((a) => a.email.toLowerCase() === targetEmail) ||
-        cloudMatches.length > 0;
-      if (!exists) {
-        setStatusMsg('No account found under that email address. Register first.');
+
+    if (purpose === 'register') {
+      if (!regName.trim() || !regPhone.trim() || !regLocation.trim()) {
+        setStatusMsg('Please complete all required name, phone, and location fields.');
         return;
+      }
+      if (regRole === 'merchant') {
+        if (!regCategory.trim()) {
+          setStatusMsg('Please enter your shop category.');
+          return;
+        }
+        if (!regDocFront) {
+          setStatusMsg('Please upload your Shop KYC document so we can verify it.');
+          return;
+        }
+        if (scanningKyc) {
+          setStatusMsg('Please wait while we verify your uploaded document...');
+          return;
+        }
+        if (kycScanResult && kycScanResult.verdict === 'SUSPICIOUS_FAKE') {
+          setStatusMsg(
+            'Your uploaded document was flagged as fake/invalid. Upload a real original document to continue.'
+          );
+          return;
+        }
       }
     }
-    if (purpose === 'register' && regRole === 'merchant') {
-      if (!regDocFront) {
-        setStatusMsg('Please upload your Shop KYC document so we can verify it.');
-        return;
+
+    if (purpose === 'reset_pin') {
+      let exists = (accounts || []).some(
+        (a) => String(a.email || '').toLowerCase() === targetEmail
+      );
+      if (!exists) {
+        const cloudMatches = await fetchCloudAccountsByEmail(targetEmail);
+        exists = Array.isArray(cloudMatches) && cloudMatches.length > 0;
       }
-      if (scanningKyc) {
-        setStatusMsg('Please wait while we verify your uploaded document...');
-        return;
-      }
-      if (kycScanResult && kycScanResult.verdict === 'SUSPICIOUS_FAKE') {
-        setStatusMsg(
-          'Your uploaded document was flagged as fake/invalid. Upload a real original document to continue.'
-        );
+      if (!exists) {
+        setStatusMsg('No account found under that email address. Register first.');
         return;
       }
     }
@@ -232,21 +269,31 @@ Reply ONLY in strict JSON:
       setOtpPurpose(purpose);
       setOtpCode('');
       setStage('otp_verify');
-      setStatusMsg(`Verification code sent to ${targetEmail}. Check your inbox.`);
+      setStatusMsg(
+        isSupabaseConfigured
+          ? `Smart Trolley Verification Code sent to ${targetEmail}. Check your inbox.`
+          : `Verification step ready for ${targetEmail}. Enter your 6-digit code to continue.`
+      );
     } catch (err) {
-      setStatusMsg(err.message || 'Failed to send verification email.');
+      setStatusMsg(
+        err?.message ||
+          'Could not send verification email right now. Check your email or try again.'
+      );
     } finally {
       setLoading(false);
     }
   };
 
   const handleConfirmOtp = async () => {
-    const cleanOtp = otpCode.trim();
-    if (cleanOtp.length < 4) {
-      setStatusMsg('Enter the full verification code sent to your email.');
+    const cleanOtp = String(otpCode || '').trim();
+    if (!/^\d{6,8}$/.test(cleanOtp)) {
+      setStatusMsg('Enter the 6 to 8 digit verification code sent to your email.');
       return;
     }
-    const targetEmail = (otpPurpose === 'register' ? regEmail : loginEmail).trim().toLowerCase();
+    const targetEmail = String(otpPurpose === 'register' ? regEmail : loginEmail)
+      .trim()
+      .toLowerCase();
+
     setLoading(true);
     setStatusMsg('');
     try {
@@ -255,8 +302,11 @@ Reply ONLY in strict JSON:
       setWalletPin('');
       setConfirmWalletPin('');
       setStage('pin_setup');
+      setStatusMsg('');
     } catch (err) {
-      setStatusMsg(err.message || 'Invalid or expired verification code.');
+      setStatusMsg(
+        err?.message || 'Invalid or expired verification code. Please check your inbox and retry.'
+      );
     } finally {
       setLoading(false);
     }
@@ -268,11 +318,11 @@ Reply ONLY in strict JSON:
         ? regRole === 'merchant'
         : matchingEmailAccounts.some((a) => a.role === 'merchant');
 
-    if (needsSellerPin && (sellerLoginPin.length !== 4 || !/^\d{4}$/.test(sellerLoginPin))) {
+    if (needsSellerPin && !/^\d{4}$/.test(sellerLoginPin)) {
       setStatusMsg('Seller Shop Login PIN must be 4 digits.');
       return;
     }
-    if (walletPin.length !== 4 || !/^\d{4}$/.test(walletPin)) {
+    if (!/^\d{4}$/.test(walletPin)) {
       setStatusMsg('Wallet Withdrawal & Refund PIN must be 4 digits.');
       return;
     }
@@ -286,16 +336,18 @@ Reply ONLY in strict JSON:
     }
 
     if (otpPurpose === 'reset_pin') {
-      const targetEmail = loginEmail.trim().toLowerCase();
-      onResetPinForEmail(targetEmail, { sellerPin: sellerLoginPin, walletPin });
-      setStatusMsg(`PINs updated for ${targetEmail}! Sign in now.`);
+      const targetEmail = String(loginEmail || '').trim().toLowerCase();
+      if (typeof onResetPinForEmail === 'function') {
+        onResetPinForEmail(targetEmail, { sellerPin: sellerLoginPin, walletPin });
+      }
+      setStatusMsg(`PINs updated for ${targetEmail}. Sign in now.`);
       setStage('login');
       return;
     }
 
     const createdAccount = {
       id: `acc-${Date.now()}`,
-      email: regEmail.trim().toLowerCase(),
+      email: String(regEmail || '').trim().toLowerCase(),
       role: regRole,
       displayName: regName.trim(),
       phone: regPhone.trim(),
@@ -313,35 +365,53 @@ Reply ONLY in strict JSON:
       lastAuthenticatedAt: Date.now(),
       emailVerified: true
     };
-    onRegisterAccount(createdAccount);
-    onLoginSuccess(createdAccount);
+
+    if (typeof onRegisterAccount === 'function') {
+      onRegisterAccount(createdAccount);
+    }
+    if (typeof onLoginSuccess === 'function') {
+      onLoginSuccess(createdAccount);
+    }
   };
 
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
+    setStatusMsg('');
     let picked = activeSelectedAccount;
+
     if (!picked && normalizedLoginEmail.includes('@')) {
       setLoading(true);
-      const fresh = await fetchCloudAccountsByEmail(normalizedLoginEmail);
-      setLoading(false);
-      if (fresh.length > 0) {
-        setCloudMatchingAccounts(fresh);
-        picked = fresh[0];
+      try {
+        const fresh = await fetchCloudAccountsByEmail(normalizedLoginEmail);
+        if (Array.isArray(fresh) && fresh.length > 0) {
+          setCloudMatchingAccounts(fresh);
+          picked = fresh[0];
+        }
+      } finally {
+        setLoading(false);
       }
     }
+
     if (!picked) {
-      setStatusMsg('No account registered with this email yet. Click Register Account below.');
+      setStatusMsg('No account registered with this email yet. Click Register New Account below.');
       return;
     }
+
     if (picked.role === 'customer') {
-      onLoginSuccess({ ...picked, lastAuthenticatedAt: Date.now() });
+      if (typeof onLoginSuccess === 'function') {
+        onLoginSuccess({ ...picked, lastAuthenticatedAt: Date.now() });
+      }
       return;
     }
-    if (loginSellerPin !== picked.pin) {
+
+    if (!/^\d{4}$/.test(loginSellerPin) || loginSellerPin !== String(picked.pin || '')) {
       setStatusMsg('Incorrect Seller 4-Digit Login PIN.');
       return;
     }
-    onLoginSuccess({ ...picked, lastAuthenticatedAt: Date.now() });
+
+    if (typeof onLoginSuccess === 'function') {
+      onLoginSuccess({ ...picked, lastAuthenticatedAt: Date.now() });
+    }
   };
 
   return (
@@ -408,6 +478,7 @@ Reply ONLY in strict JSON:
                     setLoginEmail(e.target.value);
                     setSelectedAccountId('');
                     setLoginSellerPin('');
+                    setStatusMsg('');
                   }}
                   placeholder="you@example.com"
                   className="w-full px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl font-medium"
@@ -429,6 +500,7 @@ Reply ONLY in strict JSON:
                           onClick={() => {
                             setSelectedAccountId(acc.id);
                             setLoginSellerPin('');
+                            setStatusMsg('');
                           }}
                           className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
                             isPicked
@@ -510,9 +582,14 @@ Reply ONLY in strict JSON:
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
+                disabled={loading}
+                className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {isSelectedMerchant ? 'Verify Seller PIN & Enter Shop' : 'Enter Buyer Account'}
+                {loading
+                  ? 'Signing In...'
+                  : isSelectedMerchant
+                  ? 'Verify Seller PIN & Enter Shop'
+                  : 'Enter Buyer Account'}
               </button>
 
               <div className="pt-3 border-t border-slate-100">
@@ -540,7 +617,10 @@ Reply ONLY in strict JSON:
                 <h3 className="text-lg font-extrabold">Register New Account</h3>
                 <button
                   type="button"
-                  onClick={() => setStage('login')}
+                  onClick={() => {
+                    setStatusMsg('');
+                    setStage('login');
+                  }}
                   className="text-xs font-bold text-slate-500 cursor-pointer"
                 >
                   Back to Login
@@ -756,43 +836,44 @@ Reply ONLY in strict JSON:
                 disabled={loading || scanningKyc}
                 className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {loading
-                  ? 'Sending Verification Email...'
-                  : 'Send Email Verification Code'}
+                {loading ? 'Sending Verification Email...' : 'Send Email Verification Code'}
               </button>
             </form>
           )}
 
           {stage === 'otp_verify' && (
             <div className="space-y-4">
-              <h3 className="text-lg font-extrabold">Verify Your Real Email Address</h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-extrabold">Verify Your Real Email Address</h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusMsg('');
+                    setStage(otpPurpose === 'register' ? 'register' : 'login');
+                  }}
+                  className="text-xs font-bold text-slate-500 cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
               <p className="text-xs text-slate-600">
-                Enter the verification code sent to{' '}
+                Enter the Smart Trolley verification code sent to{' '}
                 <strong>{otpPurpose === 'register' ? regEmail : loginEmail}</strong>.
               </p>
               <div className="flex gap-2">
                 <input
-                  maxLength={10}
+                  maxLength={8}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Enter Email OTP Code"
+                  placeholder="Enter Verification Code from Email"
                   className="flex-1 px-3.5 py-2.5 text-sm border rounded-xl font-mono font-bold tracking-widest"
                 />
-                {!isSupabaseConfigured && (
-                  <button
-                    type="button"
-                    onClick={() => setOtpCode('482910')}
-                    className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-bold cursor-pointer"
-                  >
-                    Fill Test OTP
-                  </button>
-                )}
               </div>
               <button
                 type="button"
                 disabled={loading}
                 onClick={handleConfirmOtp}
-                className="w-full py-3 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+                className="w-full py-3 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
                 {loading ? 'Verifying...' : 'Confirm Email Code'}
               </button>

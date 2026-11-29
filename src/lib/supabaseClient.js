@@ -8,32 +8,38 @@ export const isSupabaseConfigured =
 
 export const supabase = isSupabaseConfigured ? createClient(url, key) : null;
 
-// Send Real Email OTP
+// Send Real Email OTP via Supabase Auth (Smart Trolley Kenya)
 export async function sendRealEmailOtp(email, metadata) {
+  const cleanEmail = email.trim().toLowerCase();
+
   if (!supabase) {
-    return { simulated: true };
+    throw new Error('Supabase is not configured. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
   }
+
   const { data, error } = await supabase.auth.signInWithOtp({
-    email,
+    email: cleanEmail,
     options: { shouldCreateUser: true, data: metadata }
   });
+
   if (error) {
-    if (String(error.message || '').toLowerCase().includes('sending')) {
-      throw new Error(
-        'SMTP Sandbox Limit: Resend onboarding@resend.dev only sends to your own Gmail until you verify a domain in Resend OR toggle Custom SMTP OFF in Supabase Auth -> SMTP Settings.'
-      );
-    }
-    throw error;
+    throw new Error(error.message || 'Failed to send Smart Trolley verification email.');
   }
+
   return data;
 }
 
-// Verify Email OTP
+// Verify Real Email OTP Code from Inbox
 export async function verifyRealEmailOtp(email, token) {
-  if (!supabase) return { simulated: true };
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanToken = token.trim();
+
+  if (!supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+
   const { data, error } = await supabase.auth.verifyOtp({
-    email,
-    token,
+    email: cleanEmail,
+    token: cleanToken,
     type: 'email'
   });
   if (error) throw error;
