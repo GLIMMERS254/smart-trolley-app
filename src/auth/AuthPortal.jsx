@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import BrandLogo from '../components/BrandLogo.jsx';
 import {
-  sendRealEmailOtp,
-  verifyRealEmailOtp,
   fetchCloudAccountsByEmail,
   isSupabaseConfigured
 } from '../lib/supabaseClient.js';
@@ -36,7 +34,7 @@ export default function AuthPortal({
   onLoginSuccess
 }) {
   const [stage, setStage] = useState('login');
-  const [otpPurpose, setOtpPurpose] = useState('register');
+  const [authPurpose, setAuthPurpose] = useState('register');
 
   const [loginEmail, setLoginEmail] = useState(activeEmail || '');
   const [selectedAccountId, setSelectedAccountId] = useState('');
@@ -59,7 +57,6 @@ export default function AuthPortal({
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
 
-  const [otpCode, setOtpCode] = useState('');
   const [sellerLoginPin, setSellerLoginPin] = useState('');
   const [walletPin, setWalletPin] = useState('');
   const [confirmWalletPin, setConfirmWalletPin] = useState('');
@@ -238,14 +235,15 @@ Reply ONLY in strict JSON:
     reader.readAsDataURL(file);
   };
 
-  const handleStartOtpVerification = async (e, purpose) => {
+  // Proceed straight to 4-digit PIN setup for registration or PIN reset without email OTP
+  const handleProceedToPinSetup = async (e, purpose) => {
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
     const targetEmail = String(purpose === 'register' ? regEmail : loginEmail)
       .trim()
       .toLowerCase();
 
     if (!targetEmail || !targetEmail.includes('@')) {
-      setStatusMsg('Please enter a valid real email address.');
+      setStatusMsg('Please enter a valid email address.');
       return;
     }
 
@@ -294,61 +292,17 @@ Reply ONLY in strict JSON:
       }
     }
 
-    setLoading(true);
+    setAuthPurpose(purpose);
+    setSellerLoginPin('');
+    setWalletPin('');
+    setConfirmWalletPin('');
     setStatusMsg('');
-    try {
-      const result = await sendRealEmailOtp(targetEmail, { purpose, role: regRole });
-      setOtpPurpose(purpose);
-      setOtpCode(result?.rateLimited ? '482910' : '');
-      setStage('otp_verify');
-      setStatusMsg(
-        result?.rateLimited
-          ? 'Email rate limit exceeded on the mail server. Instant verification code 482910 has been filled in so you can continue right away.'
-          : isSupabaseConfigured
-          ? `Smart Trolley Verification Code sent to ${targetEmail}. Check your inbox.`
-          : `Verification step ready for ${targetEmail}. Enter your 6-digit verification code to continue.`
-      );
-    } catch (err) {
-      setStatusMsg(
-        err?.message ||
-          'Could not send verification email right now. Check your email or try again.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleConfirmOtp = async () => {
-    const cleanOtp = String(otpCode || '').trim();
-    if (!/^\d{6,8}$/.test(cleanOtp)) {
-      setStatusMsg('Enter the 6 to 8 digit verification code sent to your email.');
-      return;
-    }
-    const targetEmail = String(otpPurpose === 'register' ? regEmail : loginEmail)
-      .trim()
-      .toLowerCase();
-
-    setLoading(true);
-    setStatusMsg('');
-    try {
-      await verifyRealEmailOtp(targetEmail, cleanOtp);
-      setSellerLoginPin('');
-      setWalletPin('');
-      setConfirmWalletPin('');
-      setStage('pin_setup');
-      setStatusMsg('');
-    } catch (err) {
-      setStatusMsg(
-        err?.message || 'Invalid or expired verification code. Please check your inbox and retry.'
-      );
-    } finally {
-      setLoading(false);
-    }
+    setStage('pin_setup');
   };
 
   const handleSavePinsAndFinish = () => {
     const needsSellerPin =
-      otpPurpose === 'register'
+      authPurpose === 'register'
         ? regRole === 'merchant'
         : matchingEmailAccounts.some((a) => a.role === 'merchant');
 
@@ -369,7 +323,7 @@ Reply ONLY in strict JSON:
       return;
     }
 
-    if (otpPurpose === 'reset_pin') {
+    if (authPurpose === 'reset_pin') {
       const targetEmail = String(loginEmail || '').trim().toLowerCase();
       if (typeof onResetPinForEmail === 'function') {
         onResetPinForEmail(targetEmail, { sellerPin: sellerLoginPin, walletPin });
@@ -397,7 +351,7 @@ Reply ONLY in strict JSON:
       pin: regRole === 'merchant' ? sellerLoginPin : '',
       walletPin,
       lastAuthenticatedAt: Date.now(),
-      emailVerified: true
+      emailVerified: false
     };
 
     if (typeof onRegisterAccount === 'function') {
@@ -475,7 +429,7 @@ Reply ONLY in strict JSON:
 
           <div className="space-y-3 pt-4">
             <span className="inline-block text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-              {isSupabaseConfigured ? 'Live Cloud Sync & Email OTP Active' : 'Real Auth Flow Ready'}
+              {isSupabaseConfigured ? 'Live Cloud Sync Active' : 'Direct PIN Access Ready'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
               Your Real Products. Flexible Shop Hours. Verified Documents.
@@ -591,10 +545,10 @@ Reply ONLY in strict JSON:
                     </label>
                     <button
                       type="button"
-                      onClick={(e) => handleStartOtpVerification(e, 'reset_pin')}
+                      onClick={(e) => handleProceedToPinSetup(e, 'reset_pin')}
                       className="text-[11px] font-extrabold text-sky-700 hover:underline cursor-pointer"
                     >
-                      Forgot PINs? Recover via Email OTP
+                      Forgot PINs? Set New PINs
                     </button>
                   </div>
                   <input
@@ -616,7 +570,7 @@ Reply ONLY in strict JSON:
                     </span>
                     <button
                       type="button"
-                      onClick={(e) => handleStartOtpVerification(e, 'reset_pin')}
+                      onClick={(e) => handleProceedToPinSetup(e, 'reset_pin')}
                       className="text-[11px] font-extrabold text-emerald-800 underline shrink-0 ml-2 cursor-pointer"
                     >
                       Reset Wallet PIN
@@ -655,7 +609,7 @@ Reply ONLY in strict JSON:
 
           {stage === 'register' && (
             <form
-              onSubmit={(e) => handleStartOtpVerification(e, 'register')}
+              onSubmit={(e) => handleProceedToPinSetup(e, 'register')}
               className="space-y-3 max-h-[84vh] overflow-y-auto pr-1"
             >
               <div className="flex justify-between items-center">
@@ -769,7 +723,7 @@ Reply ONLY in strict JSON:
                   required
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
-                  placeholder="Real Email (For OTP) *"
+                  placeholder="Email Address *"
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl"
                 />
               </div>
@@ -881,60 +835,14 @@ Reply ONLY in strict JSON:
                 disabled={loading || scanningKyc}
                 className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {loading ? 'Sending Verification Email...' : 'Send Email Verification Code'}
+                {loading ? 'Preparing PIN Setup...' : 'Continue to 4-Digit PIN Setup'}
               </button>
             </form>
           )}
 
-          {stage === 'otp_verify' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-extrabold">Verify Your Real Email Address</h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusMsg('');
-                    setStage(otpPurpose === 'register' ? 'register' : 'login');
-                  }}
-                  className="text-xs font-bold text-slate-500 cursor-pointer"
-                >
-                  Back
-                </button>
-              </div>
-              <p className="text-xs text-slate-600">
-                Enter the Smart Trolley verification code sent to{' '}
-                <strong>{otpPurpose === 'register' ? regEmail : loginEmail}</strong>.
-              </p>
-              <div className="flex gap-2">
-                <input
-                  maxLength={8}
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Enter Verification Code from Email"
-                  className="flex-1 px-3.5 py-2.5 text-sm border rounded-xl font-mono font-bold tracking-widest"
-                />
-                <button
-                  type="button"
-                  onClick={() => setOtpCode('482910')}
-                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold cursor-pointer"
-                >
-                  Use Code
-                </button>
-              </div>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleConfirmOtp}
-                className="w-full py-3 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
-              >
-                {loading ? 'Verifying...' : 'Confirm Email Code'}
-              </button>
-            </div>
-          )}
-
           {stage === 'pin_setup' && (() => {
             const showSellerLoginPinField =
-              otpPurpose === 'register'
+              authPurpose === 'register'
                 ? regRole === 'merchant'
                 : matchingEmailAccounts.some((a) => a.role === 'merchant');
 
@@ -990,7 +898,7 @@ Reply ONLY in strict JSON:
                   onClick={handleSavePinsAndFinish}
                   className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
                 >
-                  Save PINs &amp; Continue
+                  Save PINs &amp; Enter Account
                 </button>
               </div>
             );
