@@ -244,14 +244,14 @@ export default function App() {
   };
 
   const appFooter = (
-    <footer className="mt-auto py-3 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white">
+    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2.5 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm">
       @right reserved Raymond Mutua
     </footer>
   );
 
   if (!currentAccount) {
     return (
-      <div className="min-h-screen flex flex-col">
+      <div className="min-h-screen flex flex-col pb-10">
         <div className="flex-1 flex flex-col">
           <AuthPortal
             accounts={accounts}
@@ -272,7 +272,7 @@ export default function App() {
 
   if (isSellerSessionExpired) {
     return (
-      <div className="min-h-screen bg-slate-100 flex flex-col">
+      <div className="min-h-screen bg-slate-100 flex flex-col pb-10">
         <div className="flex-1 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
             <h2 className="text-lg font-extrabold text-slate-950">Seller 24-Hour PIN Check</h2>
@@ -605,7 +605,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col pb-10">
       <Navbar
         currentAccount={currentAccount}
         shopName={ownedSellerShop?.name}
