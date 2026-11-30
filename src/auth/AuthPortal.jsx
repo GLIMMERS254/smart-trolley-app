@@ -7,18 +7,18 @@ import {
   isSupabaseConfigured
 } from '../lib/supabaseClient.js';
 
-// Detect portal mode: 'marketplace' (Buyers & Shops) OR 'rider' (Delivery Riders)
+// Detect portal mode: 'buyer' (Buyer Web) OR 'seller' (Shop / Seller Web)
 export function getPortalMode() {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('portal') === 'rider') return 'rider';
-    if (params.get('portal') === 'marketplace') return 'marketplace';
+    if (params.get('portal') === 'seller' || params.get('portal') === 'shop') return 'seller';
+    if (params.get('portal') === 'buyer') return 'buyer';
   }
   const envMode =
     typeof import.meta !== 'undefined' && import.meta.env
       ? import.meta.env.VITE_APP_PORTAL
       : '';
-  return envMode === 'rider' ? 'rider' : 'marketplace';
+  return envMode === 'seller' || envMode === 'shop' ? 'seller' : 'buyer';
 }
 
 export default function AuthPortal({
@@ -29,7 +29,7 @@ export default function AuthPortal({
   onLoginSuccess
 }) {
   const portalMode = getPortalMode();
-  const isRiderWeb = portalMode === 'rider';
+  const isShopWeb = portalMode === 'seller';
 
   const [stage, setStage] = useState('login');
   const [authPurpose, setAuthPurpose] = useState('register');
@@ -39,13 +39,11 @@ export default function AuthPortal({
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [loginSellerPin, setLoginSellerPin] = useState('');
 
-  // Registration & KYC state ('customer' | 'rider' | 'merchant')
-  const [regRole, setRegRole] = useState(isRiderWeb ? 'rider' : 'customer');
+  // Registration & KYC state ('customer' on Buyer Web | 'merchant' on Shop Web)
   const [regEmail, setRegEmail] = useState(activeEmail || '');
   const [regName, setRegName] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regLocation, setRegLocation] = useState('');
-  const [regVehicleInfo, setRegVehicleInfo] = useState('');
   const [regCategory, setRegCategory] = useState('');
   const [regDescription, setRegDescription] = useState('');
   const [regAvatar, setRegAvatar] = useState('');
@@ -69,17 +67,13 @@ export default function AuthPortal({
   const [cloudMatchingAccounts, setCloudMatchingAccounts] = useState([]);
   const [lookingUpCloud, setLookingUpCloud] = useState(false);
 
-  useEffect(() => {
-    setRegRole(isRiderWeb ? 'rider' : 'customer');
-  }, [isRiderWeb]);
-
   const normalizedLoginEmail = String(loginEmail || '').trim().toLowerCase();
   const normalizedLoginDigits = normalizedLoginEmail.replace(/\D/g, '');
 
   const accountMatchesIdentifier = (acc) => {
-    // Filter accounts to match the active web portal (Rider Web vs Marketplace Web)
-    if (isRiderWeb && acc?.role !== 'rider') return false;
-    if (!isRiderWeb && acc?.role === 'rider') return false;
+    // Strictly isolate Buyer Web ('customer') from Shop Web ('merchant')
+    if (isShopWeb && acc?.role !== 'merchant') return false;
+    if (!isShopWeb && acc?.role !== 'customer') return false;
 
     const accEmail = String(acc?.email || '').trim().toLowerCase();
     const accPhoneDigits = String(acc?.phone || '').replace(/\D/g, '');
@@ -136,8 +130,6 @@ export default function AuthPortal({
     matchingEmailAccounts[0] ||
     null;
 
-  const isSelectedMerchant = activeSelectedAccount?.role === 'merchant';
-
   const handleShopLogoSelected = (e) => {
     const file = e?.target?.files?.[0];
     if (!file) return;
@@ -187,6 +179,8 @@ export default function AuthPortal({
     setStatusMsg('');
     setFallbackOtpHint('');
 
+    const roleToRegister = isShopWeb ? 'merchant' : 'customer';
+
     if (purpose === 'register') {
       const cleanEmail = String(regEmail || '').trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -194,10 +188,10 @@ export default function AuthPortal({
         return;
       }
       if (!regName.trim() || !regPhone.trim() || !regLocation.trim()) {
-        setStatusMsg('Please enter your name, phone number, and operating area/location.');
+        setStatusMsg('Please enter your name, phone number, and location.');
         return;
       }
-      if (regRole === 'merchant') {
+      if (isShopWeb) {
         if (!regCategory.trim()) {
           setStatusMsg('Please enter your shop category.');
           return;
@@ -224,9 +218,9 @@ export default function AuthPortal({
       }
       if (!exists) {
         setStatusMsg(
-          isRiderWeb
-            ? 'No Rider account found under this email. Register as a Delivery Rider below.'
-            : 'No Buyer or Shop account found under this email. Register below.'
+          isShopWeb
+            ? 'No Shop account found under this email. Register your shop below.'
+            : 'No Buyer account found under this email. Register as a buyer below.'
         );
         return;
       }
@@ -239,7 +233,7 @@ export default function AuthPortal({
 
     setLoading(true);
     try {
-      const res = await sendRealEmailOtp(targetEmail, { purpose, role: regRole });
+      const res = await sendRealEmailOtp(targetEmail, { purpose, role: roleToRegister });
       setAuthPurpose(purpose);
       setOtpCode('');
       if (res?.instantCode) {
@@ -287,12 +281,7 @@ export default function AuthPortal({
   };
 
   const handleSavePinsAndFinish = () => {
-    const needsSellerPin =
-      authPurpose === 'register'
-        ? regRole === 'merchant'
-        : matchingEmailAccounts.some((a) => a.role === 'merchant');
-
-    if (needsSellerPin && !/^\d{4}$/.test(sellerLoginPin)) {
+    if (isShopWeb && !/^\d{4}$/.test(sellerLoginPin)) {
       setStatusMsg('Seller Shop Login PIN must be 4 digits.');
       return;
     }
@@ -304,7 +293,7 @@ export default function AuthPortal({
       setStatusMsg('The two 4-digit Wallet PINs do not match.');
       return;
     }
-    if (needsSellerPin && sellerLoginPin === walletPin) {
+    if (isShopWeb && sellerLoginPin === walletPin) {
       setStatusMsg('Use a different 4-digit PIN for your Wallet than your Seller Login PIN.');
       return;
     }
@@ -323,20 +312,19 @@ export default function AuthPortal({
     const createdAccount = {
       id: `acc-${Date.now()}`,
       email: resolvedEmail,
-      role: isRiderWeb ? 'rider' : regRole,
+      role: isShopWeb ? 'merchant' : 'customer',
       displayName: regName.trim(),
       phone: regPhone.trim(),
       location: regLocation.trim(),
-      vehicleInfo: regRole === 'rider' ? regVehicleInfo.trim() : '',
-      category: regRole === 'merchant' ? regCategory.trim() : '',
-      description: regRole === 'merchant' ? regDescription.trim() : '',
-      avatar: regRole === 'merchant' ? regAvatar : '',
-      docType: regRole === 'merchant' ? regDocType : '',
-      docFront: regRole === 'merchant' ? regDocFront : '',
-      docBack: regRole === 'merchant' ? regDocBack : '',
-      kycVerified: regRole === 'merchant' ? kycScanResult?.verdict === 'VERIFIED_REAL' : true,
-      kycScanResult: regRole === 'merchant' ? kycScanResult : null,
-      pin: regRole === 'merchant' ? sellerLoginPin : '',
+      category: isShopWeb ? regCategory.trim() : '',
+      description: isShopWeb ? regDescription.trim() : '',
+      avatar: isShopWeb ? regAvatar : '',
+      docType: isShopWeb ? regDocType : '',
+      docFront: isShopWeb ? regDocFront : '',
+      docBack: isShopWeb ? regDocBack : '',
+      kycVerified: isShopWeb ? kycScanResult?.verdict === 'VERIFIED_REAL' : true,
+      kycScanResult: isShopWeb ? kycScanResult : null,
+      pin: isShopWeb ? sellerLoginPin : '',
       walletPin,
       lastAuthenticatedAt: Date.now(),
       emailVerified: true
@@ -376,14 +364,14 @@ export default function AuthPortal({
 
     if (!picked) {
       setStatusMsg(
-        isRiderWeb
-          ? 'No Delivery Rider account found under this email. Register as a Rider below.'
-          : 'No Buyer or Shop account found under this email. Register below.'
+        isShopWeb
+          ? 'No Shop account found under this email. Register your Shop below.'
+          : 'No Buyer account found under this email. Register as a Buyer below.'
       );
       return;
     }
 
-    if (picked.role === 'customer' || picked.role === 'rider') {
+    if (!isShopWeb) {
       if (typeof onLoginSuccess === 'function') {
         onLoginSuccess({ ...picked, lastAuthenticatedAt: Date.now() });
       }
@@ -404,7 +392,7 @@ export default function AuthPortal({
     <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row">
       <div
         className={`lg:w-5/12 text-white p-8 lg:p-12 flex flex-col justify-between ${
-          isRiderWeb ? 'bg-amber-950' : 'bg-slate-950'
+          isShopWeb ? 'bg-sky-950' : 'bg-slate-950'
         }`}
       >
         <div className="space-y-6">
@@ -412,12 +400,12 @@ export default function AuthPortal({
             <BrandLogo size="lg" />
             <div>
               <h1 className="font-extrabold text-lg">
-                {isRiderWeb ? 'SMART TROLLEY RIDERS' : 'SMART TROLLEY KENYA'}
+                {isShopWeb ? 'SMART TROLLEY SELLER STUDIO' : 'SMART TROLLEY KENYA'}
               </h1>
               <p className="text-xs text-slate-300">
-                {isRiderWeb
-                  ? 'Connected Delivery Rider & Dispatch Network'
-                  : 'Connected Multi-Shop & Buyer Escrow Marketplace'}
+                {isShopWeb
+                  ? 'Connected Shop & Merchant Portal'
+                  : 'Connected Buyer Escrow Marketplace'}
               </p>
             </div>
           </div>
@@ -427,14 +415,14 @@ export default function AuthPortal({
               {isSupabaseConfigured ? 'Connected Live Cloud Sync Active' : 'Cloud Ready'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
-              {isRiderWeb
-                ? 'Accept Shop Deliveries. Drop Off Fast. Earn Instantly.'
-                : 'Shop Local Stores. Bargain Live. Pay Safely in Escrow.'}
+              {isShopWeb
+                ? 'List Your Shop. Negotiate Live. Get Paid Safely in Escrow.'
+                : 'Browse Local Shops. Bargain Live. Pay Safely in Escrow.'}
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              {isRiderWeb
-                ? 'Dedicated Rider Web connected in real time to Smart Trolley Shops and Buyers. Sign in with your email to view live pickup jobs and track your rider wallet.'
-                : 'Connected directly to Smart Trolley Delivery Riders. Buyers sign in with Email (no login PIN needed), and Shops verify documents & manage live inventory.'}
+              {isShopWeb
+                ? 'Dedicated Shop Portal connected in real time to Smart Trolley Buyers. Upload verified business documents, set custom hours, and send payment links in chat.'
+                : 'Dedicated Buyer Portal connected in real time to verified Smart Trolley Shops. Sign in with your email (no login PIN needed) and shop with 6-hour escrow protection.'}
             </p>
           </div>
         </div>
@@ -442,10 +430,10 @@ export default function AuthPortal({
         <div className="pt-6 border-t border-white/15 text-[11px] text-slate-300 flex items-center justify-between">
           <span>Nairobi • Kisumu • Mombasa</span>
           <a
-            href={isRiderWeb ? '?portal=marketplace' : '?portal=rider'}
+            href={isShopWeb ? '?portal=buyer' : '?portal=seller'}
             className="underline font-bold text-emerald-300 hover:text-white"
           >
-            {isRiderWeb ? 'Switch to Buyer & Shop Web →' : 'Switch to Rider Web →'}
+            {isShopWeb ? 'Switch to Buyer Portal →' : 'Switch to Shop Portal →'}
           </a>
         </div>
       </div>
@@ -462,12 +450,12 @@ export default function AuthPortal({
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <h3 className="text-xl font-extrabold text-slate-950">
-                  {isRiderWeb ? 'Delivery Rider Sign In' : 'Sign In to Your Account'}
+                  {isShopWeb ? 'Shop / Seller Sign In' : 'Buyer Sign In'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  {isRiderWeb
-                    ? 'Enter your registered Rider email to access live shop delivery jobs.'
-                    : 'Buyers sign in directly with Email. Sellers enter their 4-digit Shop PIN.'}
+                  {isShopWeb
+                    ? 'Enter your Shop email and 4-digit Seller Login PIN.'
+                    : 'Enter your registered Buyer email to start shopping (no login PIN required).'}
                 </p>
               </div>
 
@@ -493,7 +481,7 @@ export default function AuthPortal({
               {matchingEmailAccounts.length > 0 && (
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-700">
-                    Select Account ({matchingEmailAccounts.length})
+                    Select {isShopWeb ? 'Shop' : 'Buyer'} Account ({matchingEmailAccounts.length})
                   </label>
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
                     {matchingEmailAccounts.map((acc) => {
@@ -518,28 +506,18 @@ export default function AuthPortal({
                               {acc.displayName}
                             </div>
                             <div className="text-[10px] text-slate-500">
-                              {acc.role === 'rider'
-                                ? 'Delivery Rider (No Login PIN)'
-                                : acc.role === 'customer'
-                                ? 'Buyer Account (No Login PIN)'
-                                : 'Seller / Shop (24h PIN Protected)'}{' '}
+                              {isShopWeb
+                                ? 'Seller / Shop (24h PIN Protected)'
+                                : 'Buyer Account (No Login PIN)'}{' '}
                               • {acc.phone}
                             </div>
                           </div>
                           <span
                             className={`text-[10px] font-extrabold px-2 py-0.5 rounded text-white ${
-                              acc.role === 'rider'
-                                ? 'bg-amber-600'
-                                : acc.role === 'customer'
-                                ? 'bg-emerald-700'
-                                : 'bg-slate-900'
+                              isShopWeb ? 'bg-sky-700' : 'bg-emerald-700'
                             }`}
                           >
-                            {acc.role === 'rider'
-                              ? 'RIDER'
-                              : acc.role === 'customer'
-                              ? 'BUYER'
-                              : 'SHOP'}
+                            {isShopWeb ? 'SHOP' : 'BUYER'}
                           </span>
                         </button>
                       );
@@ -548,7 +526,7 @@ export default function AuthPortal({
                 </div>
               )}
 
-              {isSelectedMerchant ? (
+              {isShopWeb ? (
                 <div>
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-xs font-bold text-slate-700">
@@ -596,11 +574,9 @@ export default function AuthPortal({
               >
                 {loading
                   ? 'Signing In...'
-                  : isSelectedMerchant
-                  ? 'Verify Seller PIN & Enter Shop'
-                  : isRiderWeb
-                  ? 'Enter Rider Dispatch Dashboard'
-                  : 'Enter Account'}
+                  : isShopWeb
+                  ? 'Verify Seller PIN & Enter Shop Studio'
+                  : 'Enter Buyer Marketplace'}
               </button>
 
               <div className="pt-3 border-t border-slate-100">
@@ -611,14 +587,14 @@ export default function AuthPortal({
                     setStage('register');
                   }}
                   className={`w-full py-2.5 px-4 rounded-xl text-white text-xs font-extrabold cursor-pointer ${
-                    isRiderWeb
-                      ? 'bg-amber-600 hover:bg-amber-500'
+                    isShopWeb
+                      ? 'bg-sky-700 hover:bg-sky-600'
                       : 'bg-emerald-700 hover:bg-emerald-600'
                   }`}
                 >
-                  {isRiderWeb
-                    ? '+ Register New Delivery Rider Account'
-                    : '+ Register New Buyer or Shop Account'}
+                  {isShopWeb
+                    ? '+ Register New Shop / Seller Account'
+                    : '+ Register New Buyer Account'}
                 </button>
               </div>
             </form>
@@ -631,7 +607,7 @@ export default function AuthPortal({
             >
               <div className="flex justify-between items-center">
                 <h3 className="text-lg font-extrabold">
-                  {isRiderWeb ? 'Register Delivery Rider' : 'Register Buyer or Shop'}
+                  {isShopWeb ? 'Register New Shop' : 'Register New Buyer'}
                 </h3>
                 <button
                   type="button"
@@ -645,34 +621,7 @@ export default function AuthPortal({
                 </button>
               </div>
 
-              {!isRiderWeb && (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRegRole('customer')}
-                    className={`py-2 px-2 rounded-xl text-xs font-extrabold border cursor-pointer ${
-                      regRole === 'customer'
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-slate-50 text-slate-800'
-                    }`}
-                  >
-                    Buyer / Customer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRegRole('merchant')}
-                    className={`py-2 px-2 rounded-xl text-xs font-extrabold border cursor-pointer ${
-                      regRole === 'merchant'
-                        ? 'bg-sky-700 text-white border-sky-700'
-                        : 'bg-slate-50 text-slate-800'
-                    }`}
-                  >
-                    Seller / Shop
-                  </button>
-                </div>
-              )}
-
-              {regRole === 'merchant' && (
+              {isShopWeb && (
                 <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                   {regAvatar ? (
                     <img
@@ -728,13 +677,7 @@ export default function AuthPortal({
                 required
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
-                placeholder={
-                  isRiderWeb
-                    ? 'Rider Full Name *'
-                    : regRole === 'customer'
-                    ? 'Your Full Name *'
-                    : 'Shop / Business Name *'
-                }
+                placeholder={isShopWeb ? 'Shop / Business Name *' : 'Your Full Name *'}
                 className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-bold"
               />
 
@@ -761,25 +704,14 @@ export default function AuthPortal({
                 value={regLocation}
                 onChange={(e) => setRegLocation(e.target.value)}
                 placeholder={
-                  isRiderWeb
-                    ? 'Operating Stage / Town (e.g. Kisumu CBD, Kasarani) *'
-                    : regRole === 'customer'
-                    ? 'Default Delivery Area / Estate *'
-                    : 'Shop Location / Street / Town *'
+                  isShopWeb
+                    ? 'Shop Location / Street / Town *'
+                    : 'Default Delivery Area / Estate *'
                 }
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
               />
 
-              {isRiderWeb && (
-                <input
-                  value={regVehicleInfo}
-                  onChange={(e) => setRegVehicleInfo(e.target.value)}
-                  placeholder="Motorbike / Vehicle Plate e.g. KMFD 123A (Optional)"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
-                />
-              )}
-
-              {regRole === 'merchant' && !isRiderWeb && (
+              {isShopWeb && (
                 <>
                   <input
                     required
@@ -896,69 +828,61 @@ export default function AuthPortal({
             </div>
           )}
 
-          {stage === 'pin_setup' && (() => {
-            const showSellerLoginPinField =
-              !isRiderWeb &&
-              (authPurpose === 'register'
-                ? regRole === 'merchant'
-                : matchingEmailAccounts.some((a) => a.role === 'merchant'));
+          {stage === 'pin_setup' && (
+            <div className="space-y-4">
+              <h3 className="text-lg font-extrabold">
+                {isShopWeb
+                  ? 'Set Seller Login PIN & Separate Wallet PIN'
+                  : 'Create Your 4-Digit Wallet PIN'}
+              </h3>
 
-            return (
-              <div className="space-y-4">
-                <h3 className="text-lg font-extrabold">
-                  {showSellerLoginPinField
-                    ? 'Set Seller Login PIN & Separate Wallet PIN'
-                    : 'Create Your 4-Digit Wallet PIN'}
-                </h3>
-
-                {showSellerLoginPinField && (
-                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-1.5">
-                    <label className="block text-xs font-extrabold text-sky-950">
-                      1. Seller Login PIN (4 Digits — Asked After Logout / 24h) *
-                    </label>
-                    <input
-                      type="password"
-                      maxLength={4}
-                      value={sellerLoginPin}
-                      onChange={(e) => setSellerLoginPin(e.target.value.replace(/\D/g, ''))}
-                      placeholder="••••"
-                      className="w-full px-4 py-2.5 text-center text-lg bg-white border border-sky-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
-                    />
-                  </div>
-                )}
-
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-                  <label className="block text-xs font-extrabold text-emerald-950">
-                    {showSellerLoginPinField ? '2. ' : ''}Wallet Withdrawal PIN (4 Digits) *
+              {isShopWeb && (
+                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-1.5">
+                  <label className="block text-xs font-extrabold text-sky-950">
+                    1. Seller Login PIN (4 Digits — Asked After Logout / 24h) *
                   </label>
                   <input
                     type="password"
                     maxLength={4}
-                    value={walletPin}
-                    onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Enter 4-Digit Wallet PIN"
-                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
-                  />
-                  <input
-                    type="password"
-                    maxLength={4}
-                    value={confirmWalletPin}
-                    onChange={(e) => setConfirmWalletPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="Confirm 4-Digit Wallet PIN"
-                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+                    value={sellerLoginPin}
+                    onChange={(e) => setSellerLoginPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="••••"
+                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-sky-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
                   />
                 </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={handleSavePinsAndFinish}
-                  className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
-                >
-                  Save PINs &amp; Enter Account
-                </button>
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                <label className="block text-xs font-extrabold text-emerald-950">
+                  {isShopWeb ? '2. ' : ''}Wallet Withdrawal &amp; Refund PIN (4 Digits) *
+                </label>
+                <input
+                  type="password"
+                  maxLength={4}
+                  value={walletPin}
+                  onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Enter 4-Digit Wallet PIN"
+                  className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+                />
+                <input
+                  type="password"
+                  maxLength={4}
+                  value={confirmWalletPin}
+                  onChange={(e) => setConfirmWalletPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Confirm 4-Digit Wallet PIN"
+                  className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+                />
               </div>
-            );
-          })()}
+
+              <button
+                type="button"
+                onClick={handleSavePinsAndFinish}
+                className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Save PINs &amp; Enter Account
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
