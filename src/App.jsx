@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
-import AuthPortal from './auth/AuthPortal.jsx';
+import AuthPortal, { getPortalMode } from './auth/AuthPortal.jsx';
 import BuyerWorkspace from './buyer/BuyerWorkspace.jsx';
 import SellerWorkspace from './seller/SellerWorkspace.jsx';
 import CheckoutModal from './components/CheckoutModal.jsx';
@@ -20,11 +20,16 @@ const STORAGE_KEY = 'smart_trolley_production_clean_v1';
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 export default function App() {
+  const portalMode = getPortalMode();
+  const isRiderWeb = portalMode === 'rider';
+
   const [accounts, setAccounts] = useState([]);
   const [currentAccountId, setCurrentAccountId] = useState(null);
   const [activeEmail, setActiveEmail] = useState('');
   const [toast, setToast] = useState('');
   const [completionBanner, setCompletionBanner] = useState('');
+  const [riderOnline, setRiderOnline] = useState(true);
+
   const [shops, setShops] = useState([]);
   const [cart, setCart] = useState({});
   const [chats, setChats] = useState({});
@@ -55,29 +60,35 @@ export default function App() {
       if (typeof d.buyerWallet === 'number') setBuyerWallet(d.buyerWallet);
       if (typeof d.sellerLocked === 'number') setSellerLocked(d.sellerLocked);
       if (typeof d.sellerCleared === 'number') setSellerCleared(d.sellerCleared);
-    } catch {}
+    } catch {
+      // Ignore storage read errors
+    }
   }, []);
 
-  // Load & Subscribe to Live Cloud Data across ALL Devices (PC + Phones)
+  // Real-time cloud sync connecting Web 1 (Buyers & Shops) and Web 2 (Delivery Riders)
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
     const syncFromCloud = async () => {
-      const cloud = await fetchAllCloudState();
-      if (!cloud) return;
-      if (cloud.accounts.length > 0) setAccounts(cloud.accounts);
-      if (cloud.shops.length > 0) setShops(cloud.shops);
-      if (Object.keys(cloud.chats).length > 0) setChats(cloud.chats);
-      if (Object.keys(cloud.paymentRequests).length > 0) {
-        setPaymentRequests(cloud.paymentRequests);
+      try {
+        const cloud = await fetchAllCloudState();
+        if (!cloud) return;
+        if (cloud.accounts.length > 0) setAccounts(cloud.accounts);
+        if (cloud.shops.length > 0) setShops(cloud.shops);
+        if (Object.keys(cloud.chats).length > 0) setChats(cloud.chats);
+        if (Object.keys(cloud.paymentRequests).length > 0) {
+          setPaymentRequests(cloud.paymentRequests);
+        }
+        if (cloud.orders.length > 0) setOrders(cloud.orders);
+      } catch {
+        // Ignore transient sync errors
       }
-      if (cloud.orders.length > 0) setOrders(cloud.orders);
     };
 
     syncFromCloud();
 
     const channel = supabase
-      .channel('smart-trolley-global-sync')
+      .channel('smart-trolley-two-webs-sync')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_accounts' }, syncFromCloud)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_shops' }, syncFromCloud)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_chats' }, syncFromCloud)
@@ -108,7 +119,9 @@ export default function App() {
           sellerCleared
         })
       );
-    } catch {}
+    } catch {
+      // Ignore storage write errors
+    }
   }, [
     accounts,
     currentAccountId,
@@ -154,7 +167,13 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
-  const currentAccount = accounts.find((a) => a.id === currentAccountId) || null;
+  const rawAccount = accounts.find((a) => a.id === currentAccountId) || null;
+  // Enforce portal isolation: Rider Web only keeps rider accounts signed in; Marketplace Web only keeps buyer/shop accounts signed in
+  const currentAccount =
+    rawAccount &&
+    ((isRiderWeb && rawAccount.role === 'rider') || (!isRiderWeb && rawAccount.role !== 'rider'))
+      ? rawAccount
+      : null;
 
   const handleRegisterAccount = (newAcc) => {
     setAccounts((prev) => [...prev.filter((a) => a.id !== newAcc.id), newAcc]);
@@ -214,13 +233,19 @@ export default function App() {
     upsertCloudAccount(stamped);
     setActiveEmail(acc.email);
     setCurrentAccountId(acc.id);
-    notify(`Signed in as ${acc.displayName} (${acc.role === 'customer' ? 'Buyer' : 'Seller'}).`);
+    const roleLabel =
+      acc.role === 'customer'
+        ? 'Buyer'
+        : acc.role === 'rider'
+        ? 'Delivery Rider'
+        : 'Seller';
+    notify(`Signed in as ${acc.displayName} (${roleLabel}).`);
   };
 
   const handleLogOut = () => {
     setCurrentAccountId(null);
     setCheckoutModal(null);
-    notify('Logged out cleanly. Sign in to your Buyer or Seller account below.');
+    notify('Logged out cleanly.');
   };
 
   const appFooter = (
@@ -257,8 +282,7 @@ export default function App() {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
             <h2 className="text-lg font-extrabold text-slate-950">Seller 24-Hour PIN Check</h2>
             <p className="text-xs text-slate-600">
-              Enter your 4-digit Seller Login PIN for <strong>{currentAccount.displayName}</strong>{' '}
-              (required after logout or every 24 hours).
+              Enter your 4-digit Seller Login PIN for <strong>{currentAccount.displayName}</strong>.
             </p>
             <input
               type="password"
@@ -344,9 +368,7 @@ export default function App() {
       ...ownedSellerShop,
       products: [{ id: `prod-${Date.now()}`, ...prod }, ...ownedSellerShop.products]
     };
-    setShops((prev) =>
-      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
-    );
+    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
     triggerSuccessRedirect(`Completed: "${prod.name}" is now live on all devices!`);
   };
@@ -357,9 +379,7 @@ export default function App() {
       ...ownedSellerShop,
       products: ownedSellerShop.products.filter((p) => p.id !== prodId)
     };
-    setShops((prev) =>
-      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
-    );
+    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
     setCart((prev) => {
       const copy = { ...prev };
@@ -383,9 +403,7 @@ export default function App() {
         p.id === prodId ? { ...p, stock: nextStock, stockTier: nextTier } : p
       )
     };
-    setShops((prev) =>
-      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
-    );
+    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
     setAuditLogs((prev) => [
       {
@@ -415,9 +433,7 @@ export default function App() {
           : p
       )
     };
-    setShops((prev) =>
-      prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s))
-    );
+    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
     if (diff !== 0) {
       setAuditLogs((prev) => [
@@ -469,7 +485,8 @@ export default function App() {
       notify('Invalid Seller 4-Digit Login PIN.');
       return;
     }
-    const fee = targetShop.deliveryCostBearer === 'buyer' ? Number(targetShop.deliveryFeeKes || 0) : 0;
+    const fee =
+      targetShop.deliveryCostBearer === 'buyer' ? Number(targetShop.deliveryFeeKes || 0) : 0;
     const reqObj = {
       id: `REQ-${Math.floor(1000 + Math.random() * 9000)}`,
       shopId: targetShop.id,
@@ -514,7 +531,14 @@ export default function App() {
     return 0;
   })();
 
-  const handleConfirmOrder = ({ orderCode, location, phone, paymentLabel, usedWallet, breakdown }) => {
+  const handleConfirmOrder = ({
+    orderCode,
+    location,
+    phone,
+    paymentLabel,
+    usedWallet,
+    breakdown
+  }) => {
     if (!modalShop) return;
     if (usedWallet) setBuyerWallet((b) => Math.max(0, b - breakdown.buyerGrossTotal));
     const newOrd = {
@@ -546,9 +570,7 @@ export default function App() {
               : p
           )
         };
-        setShops((prev) =>
-          prev.map((s) => (s.id === modalShop.id ? updatedModalShop : s))
-        );
+        setShops((prev) => prev.map((s) => (s.id === modalShop.id ? updatedModalShop : s)));
         upsertCloudShop(updatedModalShop);
       }
     } else if (checkoutModal.type === 'cart') {
@@ -621,7 +643,100 @@ export default function App() {
         </div>
       )}
 
-      {currentAccount.role === 'customer' ? (
+      {currentAccount.role === 'rider' ? (
+        <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                  Connected Rider Web
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRiderOnline((v) => !v)}
+                  className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded cursor-pointer ${
+                    riderOnline ? 'bg-emerald-600 text-white' : 'bg-slate-300 text-slate-800'
+                  }`}
+                >
+                  {riderOnline ? 'ONLINE & ACCEPTING JOBS' : 'OFFLINE'}
+                </button>
+              </div>
+              <h2 className="text-lg font-extrabold text-slate-950 mt-1">
+                {currentAccount.displayName}
+              </h2>
+              <p className="text-xs text-slate-600">
+                Stage / Area: <strong>{currentAccount.location}</strong> • Phone:{' '}
+                <strong>{currentAccount.phone}</strong>
+                {currentAccount.vehicleInfo ? ` • ${currentAccount.vehicleInfo}` : ''}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-right">
+              <div className="text-[10px] font-bold text-emerald-800">Rider Wallet PIN</div>
+              <div className="text-sm font-mono font-extrabold text-emerald-950">
+                {currentAccount.walletPin}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+            <h3 className="text-sm font-extrabold text-slate-950">
+              Live Shop &amp; Buyer Delivery Dispatches ({orders.length})
+            </h3>
+            {!riderOnline ? (
+              <p className="text-xs text-amber-800 bg-amber-50 p-4 rounded-xl font-semibold">
+                You are currently OFFLINE. Toggle ONLINE above to receive live delivery orders from
+                Smart Trolley shops and buyers.
+              </p>
+            ) : orders.length === 0 ? (
+              <p className="text-xs text-slate-500 py-8 text-center">
+                No active delivery dispatches right now. When a buyer pays on the Marketplace Web,
+                the order appears here immediately.
+              </p>
+            ) : (
+              orders.map((ord) => (
+                <div
+                  key={ord.id}
+                  className="p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1">
+                    <div className="font-extrabold text-slate-950">
+                      {ord.id} • Pickup: {ord.shopName} → Drop-off: {ord.deliveryLocation}
+                    </div>
+                    <div className="text-slate-600">
+                      Customer: <strong>{ord.buyerName}</strong> • Arrival Phone:{' '}
+                      <strong>{ord.arrivalPhone}</strong>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(ord.status === 'NEW_PAID_ORDER' ||
+                      ord.status === 'SCHEDULED_FOR_OPENING') && (
+                      <button
+                        type="button"
+                        onClick={() => handleAdvanceOrder(ord.id, 'IN_TRANSIT')}
+                        className="px-3.5 py-2 rounded-xl bg-sky-700 text-white font-extrabold cursor-pointer"
+                      >
+                        Accept &amp; Pick Up Order
+                      </button>
+                    )}
+                    {ord.status === 'IN_TRANSIT' && (
+                      <button
+                        type="button"
+                        onClick={() => handleAdvanceOrder(ord.id, 'ARRIVED_AWAITING_RECEIPT')}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer"
+                      >
+                        Mark Arrived at Buyer ({ord.arrivalPhone})
+                      </button>
+                    )}
+                    <span className="px-3 py-1.5 rounded-xl bg-slate-100 font-extrabold">
+                      {ord.status.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </main>
+      ) : currentAccount.role === 'customer' ? (
         <BuyerWorkspace
           buyerName={currentAccount.displayName}
           shops={shops}
