@@ -71,7 +71,6 @@ export default function AuthPortal({
   const normalizedLoginDigits = normalizedLoginEmail.replace(/\D/g, '');
 
   const accountMatchesIdentifier = (acc) => {
-    // Strictly isolate Buyer Web ('customer') from Shop Web ('merchant')
     if (isShopWeb && acc?.role !== 'merchant') return false;
     if (!isShopWeb && acc?.role !== 'customer') return false;
 
@@ -136,7 +135,7 @@ export default function AuthPortal({
     const reader = new FileReader();
     reader.onload = () => {
       setRegAvatar(String(reader.result || ''));
-      setStatusMsg('Business profile photo / logo attached.');
+      setStatusMsg('Business profile photo attached.');
     };
     reader.readAsDataURL(file);
   };
@@ -144,7 +143,7 @@ export default function AuthPortal({
   const runKycDocumentVerification = async (file) => {
     setScanningKyc(true);
     setKycScanResult(null);
-    setStatusMsg('Checking uploaded document for authenticity...');
+    setStatusMsg('Verifying uploaded document...');
     setTimeout(() => {
       const looksFake =
         Number(file?.size || 0) < 12000 ||
@@ -154,12 +153,12 @@ export default function AuthPortal({
             verdict: 'SUSPICIOUS_FAKE',
             confidence: 90,
             summary:
-              'Flagged as Fake/Invalid: Upload a clear photo of the original physical document or official eCitizen PDF.'
+              'Flagged as invalid: Upload a clear photo of the original physical document or official eCitizen PDF.'
           }
         : {
             verdict: 'VERIFIED_REAL',
             confidence: 95,
-            summary: 'Verified Real Document: Passed authenticity checks.'
+            summary: 'Document verified.'
           };
       setKycScanResult(res);
       setStatusMsg(res.summary);
@@ -182,13 +181,12 @@ export default function AuthPortal({
     const roleToRegister = isShopWeb ? 'merchant' : 'customer';
 
     if (purpose === 'register') {
-      const cleanEmail = String(regEmail || '').trim().toLowerCase();
-      if (!cleanEmail || !cleanEmail.includes('@')) {
-        setStatusMsg('Please enter a valid email address so we can send your verification code.');
+      if (!regName.trim() || !regPhone.trim()) {
+        setStatusMsg('Please enter your full name and phone number.');
         return;
       }
-      if (!regName.trim() || !regPhone.trim() || !regLocation.trim()) {
-        setStatusMsg('Please enter your name, phone number, and location.');
+      if (isShopWeb && !regLocation.trim()) {
+        setStatusMsg('Please enter your shop location.');
         return;
       }
       if (isShopWeb) {
@@ -197,11 +195,11 @@ export default function AuthPortal({
           return;
         }
         if (!regDocFront) {
-          setStatusMsg('Please upload your Shop KYC document so we can verify it.');
+          setStatusMsg('Please upload your Shop KYC document.');
           return;
         }
         if (kycScanResult && kycScanResult.verdict === 'SUSPICIOUS_FAKE') {
-          setStatusMsg('Document flagged as invalid. Upload a real original document.');
+          setStatusMsg('Document flagged as invalid. Upload an original document.');
           return;
         }
       }
@@ -315,7 +313,7 @@ export default function AuthPortal({
       role: isShopWeb ? 'merchant' : 'customer',
       displayName: regName.trim(),
       phone: regPhone.trim(),
-      location: regLocation.trim(),
+      location: isShopWeb ? regLocation.trim() : '',
       category: isShopWeb ? regCategory.trim() : '',
       description: isShopWeb ? regDescription.trim() : '',
       avatar: isShopWeb ? regAvatar : '',
@@ -397,22 +395,22 @@ export default function AuthPortal({
       >
         <div className="space-y-6">
           <div className="flex items-center gap-3">
-            <BrandLogo size="lg" />
+            <BrandLogo size="lg"/>
             <div>
               <h1 className="font-extrabold text-lg">
                 {isShopWeb ? 'SMART TROLLEY SELLER STUDIO' : 'SMART TROLLEY KENYA'}
               </h1>
               <p className="text-xs text-slate-300">
                 {isShopWeb
-                  ? 'Connected Shop & Merchant Portal'
-                  : 'Connected Buyer Escrow Marketplace'}
+                  ? 'Shop & Merchant Portal'
+                  : 'Escrow-Protected Marketplace'}
               </p>
             </div>
           </div>
 
           <div className="space-y-3 pt-4">
             <span className="inline-block text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-              {isSupabaseConfigured ? 'Connected Live Cloud Sync Active' : 'Cloud Ready'}
+              {isSupabaseConfigured ? 'Live Cloud Sync Active' : 'Cloud Ready'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
               {isShopWeb
@@ -421,8 +419,8 @@ export default function AuthPortal({
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
               {isShopWeb
-                ? 'Dedicated Shop Portal connected in real time to Smart Trolley Buyers. Upload verified business documents, set custom hours, and send payment links in chat.'
-                : 'Dedicated Buyer Portal connected in real time to verified Smart Trolley Shops. Sign in with your email (no login PIN needed) and shop with 6-hour escrow protection.'}
+                ? 'Manage your shop inventory, negotiate directly with buyers in chat, and receive escrow-protected M-Pesa payouts.'
+                : 'Shop from verified local stores, chat directly with shop owners, and pay safely with 6-hour buyer inspection protection.'}
             </p>
           </div>
         </div>
@@ -461,7 +459,7 @@ export default function AuthPortal({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Registered Email Address * {lookingUpCloud ? '(Checking Cloud...)' : ''}
+                  Email Address * {lookingUpCloud ? '(Checking...)' : ''}
                 </label>
                 <input
                   type="email"
@@ -687,29 +685,27 @@ export default function AuthPortal({
                   required
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
-                  placeholder="Real Email (For OTP Verification) *"
+                  placeholder="Email Address *"
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-medium"
                 />
                 <input
                   required
                   value={regPhone}
                   onChange={(e) => setRegPhone(e.target.value)}
-                  placeholder="Phone (+254...) *"
+                  placeholder="Phone Number (+254...) *"
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold"
                 />
               </div>
 
-              <input
-                required
-                value={regLocation}
-                onChange={(e) => setRegLocation(e.target.value)}
-                placeholder={
-                  isShopWeb
-                    ? 'Shop Location / Street / Town *'
-                    : 'Default Delivery Area / Estate *'
-                }
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
-              />
+              {isShopWeb && (
+                <input
+                  required
+                  value={regLocation}
+                  onChange={(e) => setRegLocation(e.target.value)}
+                  placeholder="Shop Location / Street / Town *"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
+                />
+              )}
 
               {isShopWeb && (
                 <>
