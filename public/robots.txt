@@ -1,3 +1,4 @@
 User-agent: *
 Allow: /
-Sitemap: https://smart-trolley-shops.vercel.app/sitemap.xml
+
+Sitemap: https://smart-trolley-shops.vercel.app/smart-trolley-sitemap.xml
