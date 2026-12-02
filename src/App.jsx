@@ -7,13 +7,19 @@ import SellerWorkspace from './seller/SellerWorkspace.jsx';
 import CheckoutModal from './components/CheckoutModal.jsx';
 import { formatKES } from './lib/formatters.js';
 import {
+  verifyPin,
+  generateTransactionCode,
+  createTransactionRecord
+} from './lib/securityStorage.js';
+import {
   supabase,
   isSupabaseConfigured,
   fetchAllCloudState,
   upsertCloudAccount,
   upsertCloudShop,
   insertCloudChat,
-  upsertCloudOrder
+  upsertCloudOrder,
+  insertCloudTransaction
 } from './lib/supabaseClient.js';
 
 const STORAGE_KEY = 'smart_trolley_production_clean_v1';
@@ -34,6 +40,7 @@ export default function App() {
   const [chats, setChats] = useState({});
   const [paymentRequests, setPaymentRequests] = useState({});
   const [orders, setOrders] = useState([]);
+  const [transactions, setTransactions] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
 
   const [buyerWallet, setBuyerWallet] = useState(0);
@@ -55,6 +62,7 @@ export default function App() {
       if (d.chats) setChats(d.chats);
       if (d.paymentRequests) setPaymentRequests(d.paymentRequests);
       if (Array.isArray(d.orders)) setOrders(d.orders);
+      if (Array.isArray(d.transactions)) setTransactions(d.transactions);
       if (Array.isArray(d.auditLogs)) setAuditLogs(d.auditLogs);
       if (typeof d.buyerWallet === 'number') setBuyerWallet(d.buyerWallet);
       if (typeof d.sellerLocked === 'number') setSellerLocked(d.sellerLocked);
@@ -64,7 +72,6 @@ export default function App() {
     }
   }, []);
 
-  // Real-time cloud sync connecting Buyer Portal Web and Shop Portal Web
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
@@ -79,6 +86,7 @@ export default function App() {
           setPaymentRequests(cloud.paymentRequests);
         }
         if (cloud.orders.length > 0) setOrders(cloud.orders);
+        if (cloud.transactions?.length > 0) setTransactions(cloud.transactions);
       } catch {
         // Ignore transient sync errors
       }
@@ -92,6 +100,11 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_shops' }, syncFromCloud)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_chats' }, syncFromCloud)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_orders' }, syncFromCloud)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'st_transactions' },
+        syncFromCloud
+      )
       .subscribe();
 
     return () => {
@@ -112,6 +125,7 @@ export default function App() {
           chats,
           paymentRequests,
           orders,
+          transactions,
           auditLogs,
           buyerWallet,
           sellerLocked,
@@ -130,6 +144,7 @@ export default function App() {
     chats,
     paymentRequests,
     orders,
+    transactions,
     auditLogs,
     buyerWallet,
     sellerLocked,
@@ -138,7 +153,14 @@ export default function App() {
 
   const notify = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast((p) => (p === msg ? '' : p)), 4500);
+    setTimeout(() => setToast((p) => (p === msg ? '' : p)), 5000);
+  };
+
+  const recordTransaction = (txnPayload) => {
+    const record = createTransactionRecord(txnPayload);
+    setTransactions((prev) => [record, ...prev]);
+    insertCloudTransaction(record);
+    return record;
   };
 
   const triggerSuccessRedirect = (label, returnHomeFn) => {
@@ -146,7 +168,7 @@ export default function App() {
     setTimeout(() => {
       setCompletionBanner('');
       if (typeof returnHomeFn === 'function') returnHomeFn();
-    }, 1800);
+    }, 2200);
   };
 
   useEffect(() => {
@@ -157,6 +179,14 @@ export default function App() {
           if (o.remainingSeconds <= 1) {
             setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
             setSellerCleared((b) => b + o.sellerNetPayout);
+            recordTransaction({
+              type: 'ESCROW_RELEASE',
+              orderId: o.id,
+              shopId: o.shopId,
+              shopName: o.shopName,
+              amountKes: o.sellerNetPayout,
+              paymentMethod: 'Auto-Release After 6h Inspection'
+            });
             return { ...o, remainingSeconds: 0, status: 'RELEASED' };
           }
           return { ...o, remainingSeconds: o.remainingSeconds - 1 };
@@ -167,7 +197,6 @@ export default function App() {
   }, []);
 
   const rawAccount = accounts.find((a) => a.id === currentAccountId) || null;
-  // Strictly enforce Buyer Web vs Shop Web isolation
   const currentAccount =
     rawAccount &&
     ((isShopWeb && rawAccount.role === 'merchant') || (!isShopWeb && rawAccount.role === 'customer'))
@@ -253,13 +282,7 @@ export default function App() {
     return (
       <div className="min-h-screen flex flex-col pb-10">
         <div className="flex-1 flex flex-col">
-          <AuthPortal
-            accounts={accounts}
-            activeEmail={activeEmail}
-            onRegisterAccount={handleRegisterAccount}
-            onResetPinForEmail={handleResetPinForEmail}
-            onLoginSuccess={handleLoginSuccess}
-          />
+          <AuthPortal accounts="{accounts}" activeEmail="{activeEmail}" onLoginSuccess="{handleLoginSuccess}" onRegisterAccount="{handleRegisterAccount}" onResetPinForEmail="{handleResetPinForEmail}"/>
         </div>
         {appFooter}
       </div>
@@ -297,8 +320,13 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (sellerSessionPinInput !== currentAccount.pin) {
+                onClick={async () => {
+                  const ok = await verifyPin(
+                    sellerSessionPinInput,
+                    currentAccount.pin,
+                    currentAccount.email
+                  );
+                  if (!ok) {
                     notify('Incorrect Seller 4-Digit Login PIN.');
                     setSellerSessionPinInput('');
                     return;
@@ -473,17 +501,24 @@ export default function App() {
     insertCloudChat(targetShopId, msgObj);
   };
 
-  const handlePushRequest = (shopId, selectedItems, agreedTotal, sellerPinInput) => {
+  const handlePushRequest = async (shopId, selectedItems, agreedTotal, sellerPinInput) => {
     const targetShop = shops.find((s) => s.id === shopId) || ownedSellerShop;
     if (!targetShop) return;
-    if (sellerPinInput !== currentAccount.pin) {
+    const isValidSellerPin = await verifyPin(
+      sellerPinInput,
+      currentAccount.pin,
+      currentAccount.email
+    );
+    if (!isValidSellerPin) {
       notify('Invalid Seller 4-Digit Login PIN.');
       return;
     }
     const fee =
       targetShop.deliveryCostBearer === 'buyer' ? Number(targetShop.deliveryFeeKes || 0) : 0;
+    const txCode = generateTransactionCode('STL');
     const reqObj = {
       id: `REQ-${Math.floor(1000 + Math.random() * 9000)}`,
+      txCode,
       shopId: targetShop.id,
       shopName: targetShop.name,
       buyerName: 'Buyer',
@@ -499,11 +534,11 @@ export default function App() {
     handleSendChat(targetShop.id, 'seller', {
       type: 'payment_link',
       request: reqObj,
-      text: `Payment Link Ready (${formatKES(agreedTotal + fee)}): ${selectedItems
+      text: `Payment Link [${txCode}] Ready (${formatKES(agreedTotal + fee)}): ${selectedItems
         .map((i) => `${i.qty}x ${i.name}`)
         .join(', ')} — Pay via M-Pesa or Buyer Wallet.`
     });
-    notify('Payment link pushed to Buyer chat!');
+    notify(`Payment link [${txCode}] pushed to Buyer chat!`);
   };
 
   const modalShop =
@@ -536,14 +571,28 @@ export default function App() {
   }) => {
     if (!modalShop) return;
     if (usedWallet) setBuyerWallet((b) => Math.max(0, b - breakdown.buyerGrossTotal));
-    const newOrd = {
-      id: orderCode,
+
+    const txn = recordTransaction({
+      type: 'ESCROW_PAYMENT',
+      orderId: orderCode,
+      accountId: currentAccount.id,
+      accountName: currentAccount.displayName,
       shopId: modalShop.id,
       shopName: modalShop.name,
+      amountKes: breakdown.buyerGrossTotal,
+      paymentMethod: paymentLabel
+    });
+
+    const newOrd = {
+      id: orderCode,
+      txCode: txn.txCode,
+      shopId: modalShop.id,
+      shopName: modalShop.name,
+      buyerId: currentAccount.id,
       buyerName: currentAccount.displayName,
       deliveryLocation: location,
       arrivalPhone: phone,
-      paymentMethod: paymentLabel,
+      paymentMethod: `${paymentLabel} • Ref: ${txn.txCode}`,
       buyerPaidTotal: breakdown.buyerGrossTotal,
       sellerNetPayout: breakdown.sellerNetTarget,
       status: modalShop.isOpen ? 'NEW_PAID_ORDER' : 'SCHEDULED_FOR_OPENING',
@@ -578,7 +627,9 @@ export default function App() {
     }
 
     setCheckoutModal(null);
-    triggerSuccessRedirect(`Completed: Escrow Order ${orderCode} Confirmed!`);
+    triggerSuccessRedirect(
+      `Escrow Order ${orderCode} Confirmed • Transaction Code: ${txn.txCode}`
+    );
   };
 
   const handleAdvanceOrder = (orderId, nextStatus) => {
@@ -588,9 +639,31 @@ export default function App() {
         if (nextStatus === 'RELEASED') {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setSellerCleared((b) => b + o.sellerNetPayout);
+          const relTxn = recordTransaction({
+            type: 'ESCROW_RELEASE',
+            orderId: o.id,
+            shopId: o.shopId,
+            shopName: o.shopName,
+            amountKes: o.sellerNetPayout,
+            paymentMethod: 'Buyer Confirmed Receipt'
+          });
+          notify(`Escrow Released! Payout Ref: ${relTxn.txCode}`);
         } else if (nextStatus === 'REFUNDED_TO_WALLET') {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setBuyerWallet((b) => b + o.buyerPaidTotal);
+          const refTxn = recordTransaction({
+            type: 'REFUND_TO_WALLET',
+            orderId: o.id,
+            accountId: o.buyerId,
+            accountName: o.buyerName,
+            shopId: o.shopId,
+            shopName: o.shopName,
+            amountKes: o.buyerPaidTotal,
+            paymentMethod: 'Escrow Refund to Wallet'
+          });
+          notify(`Refunded to Wallet! Ref: ${refTxn.txCode}`);
+        } else {
+          notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
         }
         const updatedOrd = {
           ...o,
@@ -601,29 +674,11 @@ export default function App() {
         return updatedOrd;
       })
     );
-    notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
   };
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col pb-10">
-      <Navbar
-        currentAccount={currentAccount}
-        shopName={ownedSellerShop?.name}
-        onLogOut={handleLogOut}
-        onClearAll={() => {
-          localStorage.removeItem(STORAGE_KEY);
-          setAccounts([]);
-          setCurrentAccountId(null);
-          setShops([]);
-          setOrders([]);
-          setChats({});
-          setAuditLogs([]);
-          setBuyerWallet(0);
-          setSellerLocked(0);
-          setSellerCleared(0);
-          notify('Workspace reset to clean empty state.');
-        }}
-      />
+      <Navbar currentAccount="{currentAccount}" onLogOut="{handleLogOut}" shopName="{ownedSellerShop?.name}"/>
 
       {toast && (
         <div className="bg-slate-900 text-emerald-300 text-xs font-semibold px-4 py-2.5 text-center border-b border-slate-800">
@@ -633,17 +688,13 @@ export default function App() {
 
       {completionBanner && (
         <div className="bg-emerald-700 text-white text-xs font-extrabold px-4 py-2.5 flex items-center justify-center gap-2 border-b border-emerald-500 shadow-sm">
-          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0"/>
           <span>{completionBanner} — Returning to Dashboard Home...</span>
         </div>
       )}
 
       {currentAccount.role === 'customer' ? (
-        <BuyerWorkspace
-          buyerName={currentAccount.displayName}
-          shops={shops}
-          cart={cart}
-          onUpdateCart={(pid, delta) =>
+        <BuyerWorkspace buyerName="{currentAccount.displayName}" cart="{cart}" onUpdateCart="{(pid," shops="{shops}">
             setCart((prev) => {
               const next = Math.max(0, (prev[pid] || 0) + delta);
               const copy = { ...prev };
@@ -653,18 +704,31 @@ export default function App() {
             })
           }
           orders={orders}
+          transactions={transactions}
           chats={chats}
           onSendChat={(shopId, payload) => handleSendChat(shopId, 'buyer', payload)}
           paymentRequests={paymentRequests}
           walletBalance={buyerWallet}
           walletPin={currentAccount.walletPin}
-          onWithdrawWallet={(amt, pin) => {
-            if (pin !== currentAccount.walletPin || amt <= 0 || amt > buyerWallet) {
+          onWithdrawWallet={async (amt, pin) => {
+            const validPin = await verifyPin(
+              pin,
+              currentAccount.walletPin,
+              currentAccount.email
+            );
+            if (!validPin || amt <= 0 || amt > buyerWallet) {
               notify('Check amount or your 4-Digit Wallet PIN.');
               return;
             }
             setBuyerWallet((b) => b - amt);
-            notify(`${formatKES(amt)} withdrawn to M-Pesa!`);
+            const wdTxn = recordTransaction({
+              type: 'WALLET_WITHDRAWAL',
+              accountId: currentAccount.id,
+              accountName: currentAccount.displayName,
+              amountKes: amt,
+              paymentMethod: `M-Pesa B2C (${currentAccount.phone})`
+            });
+            notify(`${formatKES(amt)} withdrawn to M-Pesa! Ref: ${wdTxn.txCode}`);
           }}
           onOpenCheckout={(m) => setCheckoutModal(m)}
           onAdvanceOrder={handleAdvanceOrder}
@@ -676,10 +740,7 @@ export default function App() {
           notify={notify}
         />
       ) : (
-        <SellerWorkspace
-          shop={ownedSellerShop}
-          sellerAccount={currentAccount}
-          onSaveShop={(patch) => {
+        <SellerWorkspace onSaveShop="{(patch)" sellerAccount="{currentAccount}" shop="{ownedSellerShop}"> {
             handleSaveShop(patch);
             triggerSuccessRedirect('Completed: Shop Profile & Hours Saved!');
           }}
@@ -691,33 +752,42 @@ export default function App() {
           onSendChat={(shopId, payload) => handleSendChat(shopId, 'seller', payload)}
           onPushPaymentRequest={handlePushRequest}
           orders={orders}
+          transactions={transactions}
           onAdvanceOrder={handleAdvanceOrder}
           auditLogs={auditLogs}
           lockedBalance={sellerLocked}
           clearedBalance={sellerCleared}
           sellerLoginPin={currentAccount.pin}
           walletPin={currentAccount.walletPin}
-          onWithdrawCleared={(amt, pin) => {
-            if (pin !== currentAccount.walletPin || amt <= 0 || amt > sellerCleared) {
+          onWithdrawCleared={async (amt, pin) => {
+            const validPin = await verifyPin(
+              pin,
+              currentAccount.walletPin,
+              currentAccount.email
+            );
+            if (!validPin || amt <= 0 || amt > sellerCleared) {
               notify('Check cleared amount or your 4-Digit Wallet PIN.');
               return;
             }
             setSellerCleared((b) => b - amt);
-            triggerSuccessRedirect(`Completed: ${formatKES(amt)} Withdrawn!`);
+            const wdTxn = recordTransaction({
+              type: 'WALLET_WITHDRAWAL',
+              accountId: currentAccount.id,
+              accountName: currentAccount.displayName,
+              shopId: ownedSellerShop?.id || '',
+              shopName: ownedSellerShop?.name || '',
+              amountKes: amt,
+              paymentMethod: `M-Pesa Payout (${currentAccount.phone})`
+            });
+            triggerSuccessRedirect(
+              `${formatKES(amt)} Withdrawn! Transaction Code: ${wdTxn.txCode}`
+            );
           }}
           onTriggerSuccessRedirect={triggerSuccessRedirect}
         />
       )}
 
-      <CheckoutModal
-        modal={checkoutModal}
-        shop={modalShop}
-        itemsSubtotal={modalSubtotal}
-        walletBalance={buyerWallet}
-        securityPin={currentAccount.walletPin}
-        defaultLocation={currentAccount.location}
-        defaultPhone={currentAccount.phone}
-        onClose={() => setCheckoutModal(null)}
+      <CheckoutModal defaultLocation="{currentAccount.location}" defaultPhone="{currentAccount.phone}" itemsSubtotal="{modalSubtotal}" modal="{checkoutModal}" onClose="{()" securityPin="{currentAccount.walletPin}" securityScope="{currentAccount.email}" shop="{modalShop}" walletBalance="{buyerWallet}"> setCheckoutModal(null)}
         onConfirmOrder={handleConfirmOrder}
         notify={notify}
       />
