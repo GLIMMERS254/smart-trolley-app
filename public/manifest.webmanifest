@@ -1,18 +1,78 @@
 {
+  "id": "/",
   "name": "Smart Trolley Kenya",
   "short_name": "Smart Trolley",
-  "description": "Escrow-Protected Marketplace & Wholesale Network for Kenya",
+  "description": "Escrow-Protected Marketplace & Wholesale Network for Kenya. Browse verified shops, bargain live in chat, and pay safely with 6-hour M-Pesa escrow protection.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "portrait",
+  "dir": "ltr",
+  "lang": "en-KE",
   "background_color": "#020617",
   "theme_color": "#020617",
-  "orientation": "portrait-primary",
+  "categories": ["shopping", "business", "finance"],
   "icons": [
     {
-      "src": "/icon-smart-trolley.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "/favicon-48x48.png",
+      "sizes": "48x48",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-96x96.png",
+      "sizes": "96x96",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshot-mobile.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Smart Trolley Kenya Buyer & Shop Escrow Marketplace"
+    },
+    {
+      "src": "/screenshot-desktop.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Smart Trolley Seller Studio & Live Negotiation Chat"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Buyer Marketplace",
+      "short_name": "Buy",
+      "url": "/?portal=buyer",
+      "icons": [{ "src": "/favicon-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Shop Seller Studio",
+      "short_name": "Sell",
+      "url": "/?portal=seller",
+      "icons": [{ "src": "/favicon-192x192.png", "sizes": "192x192" }]
     }
   ]
 }

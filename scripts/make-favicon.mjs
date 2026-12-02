@@ -1,41 +1,44 @@
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
-// Creates crisp square PNG favicons (48x48, 96x96, 192x192) in public/ for Google Search results
-function createPng(size) {
-  const width = size;
-  const height = size;
+function createPng(width, height) {
   const raw = Buffer.alloc((width * 4 + 1) * height);
+  const s = Math.min(width, height);
+  const ox = (width - s) / 2;
+  const oy = (height - s) / 2;
 
   for (let y = 0; y < height; y++) {
     const rowStart = y * (width * 4 + 1);
-    raw[rowStart] = 0; // filter None
+    raw[rowStart] = 0;
     for (let x = 0; x < width; x++) {
       const px = rowStart + 1 + x * 4;
-      const nx = x / width;
-      const ny = y / height;
+      const nx = (x - ox) / s;
+      const ny = (y - oy) / s;
 
-      // Default background: Slate 950 (#0F172A)
+      // Slate-950 background (#0F172A)
       let r = 15, g = 23, b = 42, a = 255;
 
-      // Lime-green trolley basket & shield (#84CC16)
       const inBasket =
         nx >= 0.28 && nx <= 0.78 && ny >= 0.36 && ny <= 0.64 &&
         nx - 0.28 >= (ny - 0.36) * 0.25;
       const inHandle = nx >= 0.18 && nx <= 0.31 && ny >= 0.27 && ny <= 0.33;
       const dWheel1 = Math.hypot(nx - 0.42, ny - 0.76);
       const dWheel2 = Math.hypot(nx - 0.68, ny - 0.76);
-      const inWheel = (dWheel1 >= 0.04 && dWheel1 <= 0.085) || (dWheel2 >= 0.04 && dWheel2 <= 0.085);
+      const inWheel =
+        (dWheel1 >= 0.04 && dWheel1 <= 0.085) ||
+        (dWheel2 >= 0.04 && dWheel2 <= 0.085);
       const inShield = Math.hypot(nx - 0.60, ny - 0.44) <= 0.15;
 
       if (inBasket || inHandle || inWheel || inShield) {
         r = 132; g = 204; b = 22;
       }
-      // Dark cutout lines inside basket for contrast
-      if (nx >= 0.36 && nx <= 0.72 && (Math.abs(ny - 0.46) < 0.018 || Math.abs(ny - 0.55) < 0.018)) {
+      if (
+        nx >= 0.36 &&
+        nx <= 0.72 &&
+        (Math.abs(ny - 0.46) < 0.018 || Math.abs(ny - 0.55) < 0.018)
+      ) {
         r = 15; g = 23; b = 42;
       }
-      // White shield border & keyhole
       if (Math.abs(Math.hypot(nx - 0.60, ny - 0.44) - 0.145) < 0.018) {
         r = 248; g = 250; b = 252;
       }
@@ -73,8 +76,8 @@ function createPng(size) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
 
   const compressed = zlib.deflateSync(raw);
   return Buffer.concat([
@@ -86,7 +89,10 @@ function createPng(size) {
 }
 
 fs.mkdirSync('public', { recursive: true });
-fs.writeFileSync('public/favicon-48x48.png', createPng(48));
-fs.writeFileSync('public/favicon-96x96.png', createPng(96));
-fs.writeFileSync('public/favicon-192x192.png', createPng(192));
-console.log('Created public/favicon-48x48.png, favicon-96x96.png, and favicon-192x192.png');
+fs.writeFileSync('public/favicon-48x48.png', createPng(48, 48));
+fs.writeFileSync('public/favicon-96x96.png', createPng(96, 96));
+fs.writeFileSync('public/favicon-192x192.png', createPng(192, 192));
+fs.writeFileSync('public/favicon-512x512.png', createPng(512, 512));
+fs.writeFileSync('public/screenshot-mobile.png', createPng(540, 960));
+fs.writeFileSync('public/screenshot-desktop.png', createPng(1280, 720));
+console.log('Generated 48, 96, 192, 512 PNG icons + mobile/desktop screenshots!');
