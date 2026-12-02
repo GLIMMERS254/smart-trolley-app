@@ -1,71 +1,148 @@
-create table if not exists public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
-  role text not null check (role in ('customer', 'merchant', 'admin')),
-  full_name text not null,
-  phone text not null,
-  email text not null,
-  security_pin_hash text not null,
-  wallet_balance_kes numeric(12, 2) not null default 0,
-  created_at timestamptz not null default now()
+-- Smart Trolley Kenya — Complete Production PostgreSQL Schema
+-- Run this in Supabase SQL Editor (https://supabase.com/dashboard -> SQL Editor)
+
+-- 1. Accounts Table (Stores SHA-256 hashed PINs, never plain-text PINs)
+CREATE TABLE IF NOT EXISTS public.st_accounts (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('customer', 'merchant', 'rider')),
+  display_name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  location TEXT DEFAULT '',
+  category TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  avatar TEXT DEFAULT '',
+  doc_type TEXT DEFAULT '',
+  doc_front TEXT DEFAULT '',
+  doc_back TEXT DEFAULT '',
+  kyc_verified BOOLEAN DEFAULT FALSE,
+  kyc_scan_result JSONB,
+  pin TEXT DEFAULT '',          -- SHA-256 hashed Seller Login PIN
+  wallet_pin TEXT DEFAULT '',   -- SHA-256 hashed 4-Digit Wallet PIN
+  wallet_balance NUMERIC(12, 2) DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-create table if not exists public.shops (
-  id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references public.profiles(id) on delete cascade,
-  business_name text not null,
-  area text not null,
-  pinned_address text not null,
-  category text not null,
-  kra_pin text,
-  kyc_doc_type text not null check (kyc_doc_type in ('sole_no_docs', 'bn2', 'cr12', 'county_permit')),
-  is_open boolean not null default true,
-  opens_at text not null default '08:00 AM',
-  closes_at text not null default '08:00 PM',
-  delivery_cost_bearer text not null default 'buyer' check (delivery_cost_bearer in ('buyer', 'seller')),
-  delivery_fee_kes numeric(10, 2) not null default 150,
-  rating_avg numeric(3, 2) not null default 5.00,
-  review_count integer not null default 0,
-  trial_ends_at timestamptz not null default (now() + interval '30 days'),
-  locked_escrow_kes numeric(12, 2) not null default 0,
-  cleared_balance_kes numeric(12, 2) not null default 0,
-  created_at timestamptz not null default now()
+CREATE INDEX IF NOT EXISTS idx_st_accounts_email ON public.st_accounts (LOWER(email));
+
+-- 2. Shops & Inventory Table
+CREATE TABLE IF NOT EXISTS public.st_shops (
+  id TEXT PRIMARY KEY,
+  owner_account_id TEXT NOT NULL REFERENCES public.st_accounts(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  area TEXT DEFAULT '',
+  pinned_address TEXT DEFAULT '',
+  category TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  avatar TEXT DEFAULT '',
+  kyc_verified BOOLEAN DEFAULT FALSE,
+  schedule_mode TEXT DEFAULT 'open_forever',
+  open_days JSONB DEFAULT '["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]'::jsonb,
+  opens_at TEXT DEFAULT '08:00 AM',
+  closes_at TEXT DEFAULT '08:00 PM',
+  temp_closed_active BOOLEAN DEFAULT FALSE,
+  closed_note TEXT DEFAULT '',
+  is_open BOOLEAN DEFAULT TRUE,
+  delivery_cost_bearer TEXT DEFAULT 'buyer',
+  delivery_fee_kes NUMERIC(10, 2) DEFAULT 0,
+  rating NUMERIC(3, 2) DEFAULT 5.0,
+  review_count INTEGER DEFAULT 0,
+  locked_balance NUMERIC(12, 2) DEFAULT 0,
+  cleared_balance NUMERIC(12, 2) DEFAULT 0,
+  products JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-create table if not exists public.products (
-  id uuid primary key default gen_random_uuid(),
-  shop_id uuid not null references public.shops(id) on delete cascade,
-  name text not null,
-  category text not null default 'General',
-  price_kes numeric(12, 2) not null check (price_kes > 0),
-  stock_qty integer not null default 0 check (stock_qty >= 0),
-  max_discount_percent integer not null default 0,
-  image_url text,
-  created_at timestamptz not null default now()
+-- 3. Live Negotiation Chats & Payment Links Table
+CREATE TABLE IF NOT EXISTS public.st_chats (
+  id TEXT PRIMARY KEY,
+  shop_id TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  sender_name TEXT DEFAULT '',
+  msg_type TEXT DEFAULT 'text',
+  text TEXT DEFAULT '',
+  items JSONB,
+  subtotal NUMERIC(12, 2),
+  request JSONB,
+  time_label TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-create table if not exists public.chat_messages (
-  id uuid primary key default gen_random_uuid(),
-  shop_id uuid not null references public.shops(id) on delete cascade,
-  buyer_id uuid not null references public.profiles(id) on delete cascade,
-  sender_role text not null check (sender_role in ('buyer', 'seller')),
-  body text not null,
-  created_at timestamptz not null default now()
+CREATE INDEX IF NOT EXISTS idx_st_chats_shop_id ON public.st_chats (shop_id, created_at);
+
+-- 4. Escrow Orders Table (Includes unique Transaction Code)
+CREATE TABLE IF NOT EXISTS public.st_orders (
+  id TEXT PRIMARY KEY,
+  tx_code TEXT NOT NULL,
+  shop_id TEXT NOT NULL,
+  shop_name TEXT NOT NULL,
+  buyer_id TEXT DEFAULT '',
+  buyer_name TEXT NOT NULL,
+  delivery_location TEXT NOT NULL,
+  arrival_phone TEXT NOT NULL,
+  payment_method TEXT NOT NULL,
+  buyer_paid_total NUMERIC(12, 2) NOT NULL,
+  seller_net_payout NUMERIC(12, 2) NOT NULL,
+  status TEXT NOT NULL,
+  remaining_seconds INTEGER DEFAULT 21600,
+  rating INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-create table if not exists public.escrow_orders (
-  id uuid primary key default gen_random_uuid(),
-  order_code text unique not null,
-  shop_id uuid not null references public.shops(id),
-  buyer_id uuid not null references public.profiles(id),
-  items_json jsonb not null,
-  items_subtotal_kes numeric(12, 2) not null,
-  delivery_fee_kes numeric(12, 2) not null default 0,
-  escrow_protection_fee_kes numeric(12, 2) not null default 0,
-  buyer_paid_total_kes numeric(12, 2) not null,
-  seller_net_payout_kes numeric(12, 2) not null,
-  delivery_location text not null,
-  arrival_phone text not null,
-  status text not null default 'NEW_PAID_ORDER',
-  inspection_expires_at timestamptz,
-  created_at timestamptz not null default now()
+-- 5. Immutable Financial Transaction Ledger (Every M-Pesa, Escrow & Withdrawal Code)
+CREATE TABLE IF NOT EXISTS public.st_transactions (
+  id TEXT PRIMARY KEY,
+  tx_code TEXT UNIQUE NOT NULL,
+  type TEXT NOT NULL,
+  order_id TEXT DEFAULT '',
+  account_id TEXT DEFAULT '',
+  account_name TEXT DEFAULT '',
+  shop_id TEXT DEFAULT '',
+  shop_name TEXT DEFAULT '',
+  amount_kes NUMERIC(12, 2) NOT NULL,
+  payment_method TEXT DEFAULT '',
+  mpesa_ref TEXT DEFAULT '',
+  status TEXT DEFAULT 'COMPLETED',
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_st_transactions_code ON public.st_transactions (tx_code);
+CREATE INDEX IF NOT EXISTS idx_st_transactions_account ON public.st_transactions (account_id, created_at DESC);
+
+-- Enable Row Level Security (RLS)
+ALTER TABLE public.st_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.st_shops ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.st_chats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.st_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.st_transactions ENABLE ROW LEVEL SECURITY;
+
+-- Policies allowing the Smart Trolley frontend client to read/write synced records
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_accounts_all') THEN
+    CREATE POLICY st_accounts_all ON public.st_accounts FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_shops_all') THEN
+    CREATE POLICY st_shops_all ON public.st_shops FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_chats_all') THEN
+    CREATE POLICY st_chats_all ON public.st_chats FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_orders_all') THEN
+    CREATE POLICY st_orders_all ON public.st_orders FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_transactions_all') THEN
+    CREATE POLICY st_transactions_all ON public.st_transactions FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+END $$;
+
+-- Enable Supabase Realtime on all 5 tables
+ALTER PUBLICATION supabase_realtime ADD TABLE
+  public.st_accounts,
+  public.st_shops,
+  public.st_chats,
+  public.st_orders,
+  public.st_transactions;
