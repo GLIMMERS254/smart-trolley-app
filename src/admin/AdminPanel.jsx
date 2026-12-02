@@ -549,7 +549,7 @@ export default function AdminPanel({
                         logAdminAction(
                           s.isOpen !== false ? 'SUSPEND_SHOP' : 'ACTIVATE_SHOP',
                           s.name,
-                          `Toggled shop active state`
+                          'Toggled shop active state'
                         );
                       }}
                       className="px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-1 cursor-pointer"
@@ -667,7 +667,10 @@ export default function AdminPanel({
               <p className="text-slate-500">No admin actions logged in this session yet.</p>
             ) : (
               adminAuditLog.map((entry) => (
-                <div key={entry.id} className="p-3 rounded-xl bg-slate-50 border flex justify-between">
+                <div
+                  key={entry.id}
+                  className="p-3 rounded-xl bg-slate-50 border flex justify-between"
+                >
                   <div>
                     <strong className="text-slate-900">{entry.action}</strong> →{' '}
                     <span className="font-bold text-emerald-800">{entry.target}</span>
