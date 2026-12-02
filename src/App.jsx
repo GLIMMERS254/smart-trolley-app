@@ -52,6 +52,10 @@ export default function App() {
   const [sellerCleared, setSellerCleared] = useState(0);
   const [checkoutModal, setCheckoutModal] = useState(null);
   const [sellerSessionPinInput, setSellerSessionPinInput] = useState('');
+  const [platformSettings, setPlatformSettings] = useState({
+    feePercent: 2,
+    broadcastBanner: ''
+  });
 
   useEffect(() => {
     try {
@@ -71,6 +75,7 @@ export default function App() {
       if (typeof d.buyerWallet === 'number') setBuyerWallet(d.buyerWallet);
       if (typeof d.sellerLocked === 'number') setSellerLocked(d.sellerLocked);
       if (typeof d.sellerCleared === 'number') setSellerCleared(d.sellerCleared);
+      if (d.platformSettings) setPlatformSettings(d.platformSettings);
     } catch {
       // Ignore storage read errors
     }
@@ -133,7 +138,8 @@ export default function App() {
           auditLogs,
           buyerWallet,
           sellerLocked,
-          sellerCleared
+          sellerCleared,
+          platformSettings
         })
       );
     } catch {
@@ -152,7 +158,8 @@ export default function App() {
     auditLogs,
     buyerWallet,
     sellerLocked,
-    sellerCleared
+    sellerCleared,
+    platformSettings
   ]);
 
   const notify = (msg) => {
@@ -260,6 +267,10 @@ export default function App() {
   };
 
   const handleLoginSuccess = (acc) => {
+    if (acc?.isBanned) {
+      notify('This account has been suspended by Smart Trolley Compliance.');
+      return;
+    }
     const stamped = { ...acc, lastAuthenticatedAt: Date.now() };
     setAccounts((prev) => [...prev.filter((item) => item.id !== acc.id), stamped]);
     upsertCloudAccount(stamped);
@@ -334,6 +345,9 @@ export default function App() {
           shops={shops}
           orders={orders}
           transactions={transactions}
+          chats={chats}
+          platformSettings={platformSettings}
+          onUpdatePlatformSettings={(nextSettings) => setPlatformSettings(nextSettings)}
           onVerifyShop={(shopId, verified) => {
             setShops((prev) =>
               prev.map((s) => {
@@ -355,6 +369,31 @@ export default function App() {
               })
             );
             notify('Shop availability updated.');
+          }}
+          onDeleteShopProduct={(shopId, prodId) => {
+            setShops((prev) =>
+              prev.map((s) => {
+                if (s.id !== shopId) return s;
+                const updated = {
+                  ...s,
+                  products: (s.products || []).filter((p) => p.id !== prodId)
+                };
+                upsertCloudShop(updated);
+                return updated;
+              })
+            );
+            notify('Prohibited listing removed by Admin.');
+          }}
+          onToggleAccountBan={(accId, banned) => {
+            setAccounts((prev) =>
+              prev.map((a) => {
+                if (a.id !== accId) return a;
+                const updated = { ...a, isBanned: banned };
+                upsertCloudAccount(updated);
+                return updated;
+              })
+            );
+            notify(banned ? 'User account suspended.' : 'User account restored.');
           }}
           onReleaseOrder={(ordId) => handleAdvanceOrder(ordId, 'RELEASED')}
           onRefundOrder={(ordId) => handleAdvanceOrder(ordId, 'REFUNDED_TO_WALLET')}
@@ -727,6 +766,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col pb-10">
+      {platformSettings?.broadcastBanner && (
+        <div className="bg-amber-500 text-slate-950 text-xs font-extrabold px-4 py-2 text-center border-b border-amber-600">
+          📢 {platformSettings.broadcastBanner}
+        </div>
+      )}
+
       <Navbar
         currentAccount={currentAccount}
         shopName={ownedSellerShop?.name}
