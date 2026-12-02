@@ -35,12 +35,15 @@ export default function SellerWorkspace({
   onTriggerSuccessRedirect
 }) {
   const [tab, setTab] = useState('studio');
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
 
   // Shop Profile, Photo, Description & Flexible Operating Schedule State
   const [name, setName] = useState(shop?.name || sellerAccount?.displayName || '');
   const [area, setArea] = useState(shop?.area || sellerAccount?.location || '');
   const [address, setAddress] = useState(shop?.pinnedAddress || sellerAccount?.location || '');
-  const [description, setDescription] = useState(shop?.description || sellerAccount?.description || '');
+  const [description, setDescription] = useState(
+    shop?.description || sellerAccount?.description || ''
+  );
   const [avatar, setAvatar] = useState(shop?.avatar || sellerAccount?.avatar || '');
   const [scheduleMode, setScheduleMode] = useState(shop?.scheduleMode || 'open_forever');
   const [openDays, setOpenDays] = useState(shop?.openDays || ALL_DAYS);
@@ -51,7 +54,7 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Product Creation State + Voice Recognition State
+  // Real Product Creation State + Voice Recognition State
   const [entryMode, setEntryMode] = useState('voice');
   const [prodName, setProdName] = useState('');
   const [prodDescriptionText, setProdDescriptionText] = useState('');
@@ -70,15 +73,8 @@ export default function SellerWorkspace({
   const [deliveryVoiceStatus, setDeliveryVoiceStatus] = useState('');
   const [pinningShopLocation, setPinningShopLocation] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState(shop?.id || '');
-  const recognitionRef = useRef(null);
-  const deliveryRecognitionRef = useRef(null);
 
-  const shopLogoCamRef = useRef(null);
-  const shopLogoGalRef = useRef(null);
-  const prodCamRef = useRef(null);
-  const prodGalRef = useRef(null);
-
-  // Chat & 3-Dot Menu Payment Link Modal State
+  // Chat & Payment Link Modal State
   const [replyText, setReplyText] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -90,20 +86,25 @@ export default function SellerWorkspace({
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
+  const shopLogoCamRef = useRef(null);
+  const shopLogoGalRef = useRef(null);
+  const prodCamRef = useRef(null);
+  const prodGalRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const deliveryRecognitionRef = useRef(null);
+
+  const shopMessages = chats[activeThreadId || shop?.id] || [];
+
   const handleFileToDataUrl = (file, setter) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setter(reader.result);
+    reader.onload = () => setter(String(reader.result || ''));
     reader.readAsDataURL(file);
   };
 
-  const toggleDay = (day) => {
-    setOpenDays((prev) =>
-      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
-    );
+  const toggleDay = (d) => {
+    setOpenDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
   };
-
-  const shopMessages = chats[activeThreadId || shop?.id] || [];
 
   const chatThreadList = (() => {
     const keys = new Set([shop?.id, ...Object.keys(chats || {})].filter(Boolean));
@@ -123,7 +124,6 @@ export default function SellerWorkspace({
     });
   })();
 
-  // Convert GPS coordinates to a human-readable street/area/town name (no raw coordinates)
   const handlePinRealShopLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setDeliveryVoiceStatus('Location services unavailable on this browser.');
@@ -160,7 +160,6 @@ export default function SellerWorkspace({
     );
   };
 
-  // Voice-to-Text for Shop Delivery Message & Charges (can also edit/type manually)
   const handleToggleDeliveryVoice = () => {
     if (isRecordingDeliveryVoice) {
       try {
@@ -233,7 +232,6 @@ export default function SellerWorkspace({
     }
   };
 
-  // Parse spoken transcript into Product Name, Sizes & Prices, and Delivery Rule
   const applyVoiceTranscriptToProduct = (spokenRaw) => {
     const clean = String(spokenRaw || '').trim();
     if (!clean) return;
@@ -299,7 +297,7 @@ export default function SellerWorkspace({
 
     if (!SpeechRecognition) {
       setVoiceStatus(
-        'Voice typing is not supported in this browser. Switch to Type Manually or use Google Chrome.'
+        'Voice typing is not supported in this browser. Please use Google Chrome or type below.'
       );
       return;
     }
@@ -427,7 +425,8 @@ export default function SellerWorkspace({
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
           {[
-            ['studio', 'Shop Studio & Schedule'],
+            ['studio', 'Products & Inventory'],
+            ['profile', 'Shop Profile'],
             ['inbox', 'Customer Chat'],
             ['orders', `Paid Orders (${orders.length})`],
             ['audit', 'Sales & Stock Audit'],
@@ -436,7 +435,10 @@ export default function SellerWorkspace({
             <button
               key={id}
               type="button"
-              onClick={() => setTab(id)}
+              onClick={() => {
+                setTab(id);
+                if (id !== 'profile') setIsEditingProfile(false);
+              }}
               className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${
                 tab === id ? 'bg-sky-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
@@ -445,13 +447,108 @@ export default function SellerWorkspace({
             </button>
           ))}
         </div>
+        <span className="text-[11px] font-bold text-emerald-700 px-2">
+          First 30 Days Free Trial Active
+        </span>
       </div>
 
-      {/* TAB 1: SHOP STUDIO, PROFILE PHOTO/DESCRIPTION, FLEXIBLE SCHEDULE & VOICE/TEXT PRODUCTS */}
-      {tab === 'studio' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-5 space-y-5">
-            {/* 1. Shop Profile, Photo, Description & Operating Schedule */}
+      {/* TAB: STANDALONE SHOP PROFILE (READ-ONLY UNLESS "EDIT PROFILE" IS CLICKED) */}
+      {tab === 'profile' && (
+        <div className="max-w-3xl mx-auto">
+          {!isEditingProfile ? (
+            <div className="bg-white rounded-2xl border p-6 space-y-5 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-4">
+                <div className="flex items-center gap-4">
+                  {avatar ? (
+                    <img
+                      src={avatar}
+                      alt={name}
+                      className="w-16 h-16 rounded-2xl object-cover border-2 border-slate-200 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-2xl bg-slate-900 text-white flex items-center justify-center text-lg font-extrabold shrink-0">
+                      {(name || 'SH').slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-extrabold text-slate-950">
+                        {name || 'Unnamed Shop'}
+                      </h2>
+                      {sellerAccount?.kycVerified ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                          <FileCheck2 className="w-3 h-3" /> Verified Shop
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                          <ShieldAlert className="w-3 h-3" /> Verification Pending
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {address || 'No street pinned'} • {area || 'No area set'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsEditingProfile(true)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Edit Profile
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-50 border">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Business Description
+                  </div>
+                  <div className="font-semibold text-slate-800 mt-1">
+                    {description || 'No description added yet.'}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Operating Status &amp; Hours
+                  </div>
+                  <div className="font-extrabold text-slate-900 mt-1">
+                    {tempClosedActive
+                      ? `Temporarily Closed (${closedNote})`
+                      : scheduleMode === 'open_forever'
+                      ? 'Open 24/7 (Open Forever)'
+                      : `${openDays.join(', ')} • ${opensAt} - ${closesAt}`}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Delivery Policy &amp; Charges
+                  </div>
+                  <div className="font-extrabold text-slate-900 mt-1">
+                    {bearer === 'seller'
+                      ? 'Free Delivery (Seller Covers Cost)'
+                      : `Buyer Pays Delivery (${formatKES(fee)})`}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">{prodDeliveryText}</div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Owner Contact &amp; Security
+                  </div>
+                  <div className="font-bold text-slate-900 mt-1">
+                    {sellerAccount?.email} • {sellerAccount?.phone}
+                  </div>
+                  <div className="text-[10px] text-emerald-700 font-bold mt-0.5">
+                    SHA-256 Seller &amp; Wallet PINs Active
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -471,20 +568,19 @@ export default function SellerWorkspace({
                   deliveryCostBearer: bearer,
                   deliveryFeeKes: Number(fee)
                 });
+                setIsEditingProfile(false);
               }}
-              className="bg-white rounded-2xl border p-5 space-y-3.5"
+              className="bg-white rounded-2xl border p-6 space-y-4 shadow-sm"
             >
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold">1. Business Profile, Photo &amp; Hours</h3>
-                {sellerAccount?.kycVerified ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                    <FileCheck2 className="w-3 h-3"/> Verified Shop
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                    <ShieldAlert className="w-3 h-3"/> Verification Pending
-                  </span>
-                )}
+              <div className="flex items-center justify-between border-b pb-3">
+                <h3 className="text-base font-extrabold">Edit Shop Profile, Hours &amp; Delivery</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingProfile(false)}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
               </div>
 
               <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border">
@@ -515,7 +611,7 @@ export default function SellerWorkspace({
                       onClick={() => shopLogoCamRef.current?.click()}
                       className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                     >
-                      <Camera className="w-3 h-3"/> Camera
+                      <Camera className="w-3 h-3" /> Camera
                     </button>
                     <input
                       ref={shopLogoGalRef}
@@ -529,7 +625,7 @@ export default function SellerWorkspace({
                       onClick={() => shopLogoGalRef.current?.click()}
                       className="px-2.5 py-1 rounded-lg border bg-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
                     >
-                      <ImageIcon className="w-3 h-3"/> Media
+                      <ImageIcon className="w-3 h-3" /> Media
                     </button>
                   </div>
                 </div>
@@ -576,10 +672,8 @@ export default function SellerWorkspace({
                   : 'Pin My Real Shop Location (Auto-Fills Street & Town)'}
               </button>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 border space-y-3">
-                <label className="block text-xs font-extrabold text-slate-900">
-                  1. Regular Operating Hours
-                </label>
+              <div className="p-3 rounded-xl bg-slate-50 border space-y-2">
+                <div className="text-xs font-extrabold text-slate-900">Operating Schedule</div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -646,10 +740,10 @@ export default function SellerWorkspace({
                   </div>
                 )}
 
-                <div className="pt-2.5 border-t border-slate-200 space-y-2">
+                <div className="pt-2 border-t border-slate-200 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-extrabold text-slate-900">
-                      2. Temporary Closure / Commitment Override
+                      Temporary Closure Override
                     </span>
                     <button
                       type="button"
@@ -663,33 +757,13 @@ export default function SellerWorkspace({
                       {tempClosedActive ? 'CLOSED OVERRIDE ON' : 'Shop Open (Click to Close)'}
                     </button>
                   </div>
-
                   {tempClosedActive && (
-                    <div className="space-y-1.5">
-                      <input
-                        value={closedNote}
-                        onChange={(e) => setClosedNote(e.target.value)}
-                        placeholder="Type closure time e.g. Closed tomorrow from 9:00 AM to 2:00 PM..."
-                        className="w-full px-2.5 py-1.5 text-xs border border-rose-300 rounded-lg bg-white font-semibold"
-                      />
-                      <div className="flex flex-wrap gap-1">
-                        {[
-                          'Closed now until 4:00 PM',
-                          'Closed tomorrow from 9:00 AM to 2:00 PM',
-                          'Closed the whole day tomorrow',
-                          'Closed until further notice'
-                        ].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setClosedNote(preset)}
-                            className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 text-[10px] font-bold cursor-pointer"
-                          >
-                            {preset}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    <input
+                      value={closedNote}
+                      onChange={(e) => setClosedNote(e.target.value)}
+                      placeholder="Reason / Reopening time e.g. Closed now until 4:00 PM"
+                      className="w-full px-3 py-1.5 text-xs border border-rose-300 rounded-lg bg-rose-50 font-semibold"
+                    />
                   )}
                 </div>
               </div>
@@ -708,7 +782,7 @@ export default function SellerWorkspace({
                         : 'bg-sky-700 text-white'
                     }`}
                   >
-                    <Mic className="w-3 h-3"/>
+                    <Mic className="w-3 h-3" />
                     {isRecordingDeliveryVoice ? 'Stop Voice' : 'Speak Delivery Rule'}
                   </button>
                 </div>
@@ -742,15 +816,30 @@ export default function SellerWorkspace({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
-              >
-                Save Shop Profile &amp; Schedule
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingProfile(false)}
+                  className="flex-1 py-2.5 rounded-xl border text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Save Profile Changes
+                </button>
+              </div>
             </form>
+          )}
+        </div>
+      )}
 
-            {/* 2. Add New Product — VOICE NOTE OR TYPE */}
+      {/* TAB 1: PRODUCTS & INVENTORY ONLY */}
+      {tab === 'studio' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-5">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -781,6 +870,7 @@ export default function SellerWorkspace({
                 });
                 setProdName('');
                 setProdDescriptionText('');
+                setProdDeliveryText('Free delivery within town, Buyer caters outside');
                 setProdStockTier('large');
                 setProdStock('40');
                 setProdImage('');
@@ -794,40 +884,26 @@ export default function SellerWorkspace({
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold">2. Add New Product</h3>
-                <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold">Add New Product</h3>
+                <div className="flex rounded-xl bg-slate-100 p-0.5 border">
                   <button
                     type="button"
                     onClick={() => setEntryMode('voice')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition ${
-                      entryMode === 'voice'
-                        ? 'bg-sky-700 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                      entryMode === 'voice' ? 'bg-sky-700 text-white' : 'text-slate-600'
                     }`}
                   >
-                    <Mic className="w-3.5 h-3.5"/> Speak (Voice)
+                    Voice Note
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (isRecordingVoice) {
-                        try {
-                          recognitionRef.current?.stop();
-                        } catch {
-                          // Ignore stop errors
-                        }
-                        setIsRecordingVoice(false);
-                      }
-                      setEntryMode('type');
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer transition ${
-                      entryMode === 'type'
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                    onClick={() => setEntryMode('type')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                      entryMode === 'type' ? 'bg-slate-900 text-white' : 'text-slate-600'
                     }`}
                   >
-                    Type Manually
+                    Type Text
                   </button>
                 </div>
               </div>
@@ -849,11 +925,11 @@ export default function SellerWorkspace({
                     >
                       {isRecordingVoice ? (
                         <>
-                          <Square className="w-3.5 h-3.5"/> Stop Voice
+                          <Square className="w-3.5 h-3.5" /> Stop Voice
                         </>
                       ) : (
                         <>
-                          <Mic className="w-3.5 h-3.5"/> Record Voice
+                          <Mic className="w-3.5 h-3.5" /> Record Voice
                         </>
                       )}
                     </button>
@@ -956,7 +1032,7 @@ export default function SellerWorkspace({
                   onClick={() => prodCamRef.current?.click()}
                   className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <Camera className="w-3.5 h-3.5"/> Take Photo
+                  <Camera className="w-3.5 h-3.5" /> Take Photo
                 </button>
                 <input
                   ref={prodGalRef}
@@ -970,7 +1046,7 @@ export default function SellerWorkspace({
                   onClick={() => prodGalRef.current?.click()}
                   className="px-3 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <ImageIcon className="w-3.5 h-3.5"/> Upload Image
+                  <ImageIcon className="w-3.5 h-3.5" /> Upload Image
                 </button>
                 {prodImage && (
                   <img
@@ -989,15 +1065,13 @@ export default function SellerWorkspace({
             </form>
           </div>
 
-          {/* Right Column: Live Inventory, 4 Stock Levels & Delete Product */}
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
             <h3 className="text-sm font-extrabold">
-              Your Products &amp; Stock Levels ({shop?.products?.length || 0})
+              Your Real Products &amp; Stock Levels ({shop?.products?.length || 0})
             </h3>
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Choose <strong>Speak (Voice)</strong> or{' '}
-                <strong>Type Manually</strong> on the left!
+                No products added yet. Tap <strong>Record Voice</strong> or type on the left!
               </div>
             ) : (
               shop.products.map((p) => {
@@ -1035,7 +1109,7 @@ export default function SellerWorkspace({
                           className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
                           title="Remove Product Completely"
                         >
-                          <Trash2 className="w-3 h-3"/> Remove
+                          <Trash2 className="w-3 h-3" /> Remove
                         </button>
                       </div>
                     </div>
@@ -1176,7 +1250,7 @@ export default function SellerWorkspace({
                   className="p-2 rounded-xl bg-sky-900 hover:bg-sky-800 text-white cursor-pointer"
                   title="Process Payment of Product or Cart Catalogue"
                 >
-                  <MoreVertical className="w-4 h-4"/>
+                  <MoreVertical className="w-4 h-4" />
                 </button>
 
                 {menuOpen && (
@@ -1287,12 +1361,12 @@ export default function SellerWorkspace({
           </div>
 
           {paymentModalOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-base font-extrabold">
+            <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
+                <div className="flex justify-between items-center border-b pb-2">
+                  <h4 className="text-sm font-extrabold">
                     Process Payment of Product / Cart Catalogue
-                  </h3>
+                  </h4>
                   <button
                     type="button"
                     onClick={() => setPaymentModalOpen(false)}
@@ -1301,10 +1375,6 @@ export default function SellerWorkspace({
                     Close
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  Select the products from the buyer&apos;s cart/catalogue, enter the agreed
-                  price, and send the payment link so the buyer can pay via M-Pesa or Wallet.
-                </p>
 
                 <div className="max-h-36 overflow-y-auto border rounded-xl divide-y">
                   {(shop?.products || []).map((p) => {
@@ -1346,7 +1416,7 @@ export default function SellerWorkspace({
                   maxLength={4}
                   value={reqPinInput}
                   onChange={(e) => setReqPinInput(e.target.value.replace(/\D/g, ''))}
-                  placeholder={`Seller 4-Digit Login PIN (${sellerLoginPin})`}
+                  placeholder="Enter Your 4-Digit Seller Login PIN *"
                   className="w-full px-3 py-2 text-xs border rounded-lg font-mono"
                 />
                 <button

@@ -4,6 +4,7 @@ import Navbar from './components/Navbar.jsx';
 import AuthPortal, { getPortalMode } from './auth/AuthPortal.jsx';
 import BuyerWorkspace from './buyer/BuyerWorkspace.jsx';
 import SellerWorkspace from './seller/SellerWorkspace.jsx';
+import AdminPanel from './admin/AdminPanel.jsx';
 import CheckoutModal from './components/CheckoutModal.jsx';
 import { formatKES } from './lib/formatters.js';
 import {
@@ -28,6 +29,9 @@ const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 export default function App() {
   const portalMode = getPortalMode();
   const isShopWeb = portalMode === 'seller';
+  const isAdminWeb =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('portal') === 'admin';
 
   const [accounts, setAccounts] = useState([]);
   const [currentAccountId, setCurrentAccountId] = useState(null);
@@ -272,17 +276,106 @@ export default function App() {
     notify('Logged out cleanly.');
   };
 
+  const handleAdvanceOrder = (orderId, nextStatus) => {
+    setOrders((prev) =>
+      prev.map((o) => {
+        if (o.id !== orderId) return o;
+        if (nextStatus === 'RELEASED') {
+          setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
+          setSellerCleared((b) => b + o.sellerNetPayout);
+          const relTxn = recordTransaction({
+            type: 'ESCROW_RELEASE',
+            orderId: o.id,
+            shopId: o.shopId,
+            shopName: o.shopName,
+            amountKes: o.sellerNetPayout,
+            paymentMethod: 'Buyer / Admin Confirmed Receipt'
+          });
+          notify(`Escrow Released! Payout Ref: ${relTxn.txCode}`);
+        } else if (nextStatus === 'REFUNDED_TO_WALLET') {
+          setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
+          setBuyerWallet((b) => b + o.buyerPaidTotal);
+          const refTxn = recordTransaction({
+            type: 'REFUND_TO_WALLET',
+            orderId: o.id,
+            accountId: o.buyerId,
+            accountName: o.buyerName,
+            shopId: o.shopId,
+            shopName: o.shopName,
+            amountKes: o.buyerPaidTotal,
+            paymentMethod: 'Escrow Refund to Wallet'
+          });
+          notify(`Refunded to Wallet! Ref: ${refTxn.txCode}`);
+        } else {
+          notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
+        }
+        const updatedOrd = {
+          ...o,
+          status: nextStatus,
+          remainingSeconds: nextStatus === 'INSPECTION_WINDOW' ? 6 * 3600 : 0
+        };
+        upsertCloudOrder(updatedOrd);
+        return updatedOrd;
+      })
+    );
+  };
+
   const appFooter = (
     <footer className="fixed bottom-0 left-0 right-0 z-40 py-2.5 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm">
       @right reserved Raymond Mutua
     </footer>
   );
 
+  if (isAdminWeb) {
+    return (
+      <div className="min-h-screen flex flex-col pb-10">
+        <AdminPanel
+          accounts={accounts}
+          shops={shops}
+          orders={orders}
+          transactions={transactions}
+          onVerifyShop={(shopId, verified) => {
+            setShops((prev) =>
+              prev.map((s) => {
+                if (s.id !== shopId) return s;
+                const updated = { ...s, kycVerified: verified };
+                upsertCloudShop(updated);
+                return updated;
+              })
+            );
+            notify('Shop KYC status updated.');
+          }}
+          onToggleShopOpen={(shopId, openState) => {
+            setShops((prev) =>
+              prev.map((s) => {
+                if (s.id !== shopId) return s;
+                const updated = { ...s, isOpen: openState, tempClosedActive: !openState };
+                upsertCloudShop(updated);
+                return updated;
+              })
+            );
+            notify('Shop availability updated.');
+          }}
+          onReleaseOrder={(ordId) => handleAdvanceOrder(ordId, 'RELEASED')}
+          onRefundOrder={(ordId) => handleAdvanceOrder(ordId, 'REFUNDED_TO_WALLET')}
+          notify={notify}
+        />
+        {appFooter}
+      </div>
+    );
+  }
+
   if (!currentAccount) {
     return (
       <div className="min-h-screen flex flex-col pb-10">
         <div className="flex-1 flex flex-col">
-          <AuthPortal accounts="{accounts}" activeEmail="{activeEmail}" onLoginSuccess="{handleLoginSuccess}" onRegisterAccount="{handleRegisterAccount}" onResetPinForEmail="{handleResetPinForEmail}"/>
+          <AuthPortal
+            accounts={accounts}
+            activeEmail={activeEmail}
+            onRegisterAccount={handleRegisterAccount}
+            onResetPinForEmail={handleResetPinForEmail}
+            onLoginSuccess={handleLoginSuccess}
+          />
         </div>
         {appFooter}
       </div>
@@ -632,53 +725,13 @@ export default function App() {
     );
   };
 
-  const handleAdvanceOrder = (orderId, nextStatus) => {
-    setOrders((prev) =>
-      prev.map((o) => {
-        if (o.id !== orderId) return o;
-        if (nextStatus === 'RELEASED') {
-          setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
-          setSellerCleared((b) => b + o.sellerNetPayout);
-          const relTxn = recordTransaction({
-            type: 'ESCROW_RELEASE',
-            orderId: o.id,
-            shopId: o.shopId,
-            shopName: o.shopName,
-            amountKes: o.sellerNetPayout,
-            paymentMethod: 'Buyer Confirmed Receipt'
-          });
-          notify(`Escrow Released! Payout Ref: ${relTxn.txCode}`);
-        } else if (nextStatus === 'REFUNDED_TO_WALLET') {
-          setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
-          setBuyerWallet((b) => b + o.buyerPaidTotal);
-          const refTxn = recordTransaction({
-            type: 'REFUND_TO_WALLET',
-            orderId: o.id,
-            accountId: o.buyerId,
-            accountName: o.buyerName,
-            shopId: o.shopId,
-            shopName: o.shopName,
-            amountKes: o.buyerPaidTotal,
-            paymentMethod: 'Escrow Refund to Wallet'
-          });
-          notify(`Refunded to Wallet! Ref: ${refTxn.txCode}`);
-        } else {
-          notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
-        }
-        const updatedOrd = {
-          ...o,
-          status: nextStatus,
-          remainingSeconds: nextStatus === 'INSPECTION_WINDOW' ? 6 * 3600 : 0
-        };
-        upsertCloudOrder(updatedOrd);
-        return updatedOrd;
-      })
-    );
-  };
-
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col pb-10">
-      <Navbar currentAccount="{currentAccount}" onLogOut="{handleLogOut}" shopName="{ownedSellerShop?.name}"/>
+      <Navbar
+        currentAccount={currentAccount}
+        shopName={ownedSellerShop?.name}
+        onLogOut={handleLogOut}
+      />
 
       {toast && (
         <div className="bg-slate-900 text-emerald-300 text-xs font-semibold px-4 py-2.5 text-center border-b border-slate-800">
@@ -688,13 +741,17 @@ export default function App() {
 
       {completionBanner && (
         <div className="bg-emerald-700 text-white text-xs font-extrabold px-4 py-2.5 flex items-center justify-center gap-2 border-b border-emerald-500 shadow-sm">
-          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0"/>
+          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
           <span>{completionBanner} — Returning to Dashboard Home...</span>
         </div>
       )}
 
       {currentAccount.role === 'customer' ? (
-        <BuyerWorkspace buyerName="{currentAccount.displayName}" cart="{cart}" onUpdateCart="{(pid," shops="{shops}">
+        <BuyerWorkspace
+          buyerName={currentAccount.displayName}
+          shops={shops}
+          cart={cart}
+          onUpdateCart={(pid, delta) =>
             setCart((prev) => {
               const next = Math.max(0, (prev[pid] || 0) + delta);
               const copy = { ...prev };
@@ -740,7 +797,10 @@ export default function App() {
           notify={notify}
         />
       ) : (
-        <SellerWorkspace onSaveShop="{(patch)" sellerAccount="{currentAccount}" shop="{ownedSellerShop}"> {
+        <SellerWorkspace
+          shop={ownedSellerShop}
+          sellerAccount={currentAccount}
+          onSaveShop={(patch) => {
             handleSaveShop(patch);
             triggerSuccessRedirect('Completed: Shop Profile & Hours Saved!');
           }}
@@ -787,7 +847,16 @@ export default function App() {
         />
       )}
 
-      <CheckoutModal defaultLocation="{currentAccount.location}" defaultPhone="{currentAccount.phone}" itemsSubtotal="{modalSubtotal}" modal="{checkoutModal}" onClose="{()" securityPin="{currentAccount.walletPin}" securityScope="{currentAccount.email}" shop="{modalShop}" walletBalance="{buyerWallet}"> setCheckoutModal(null)}
+      <CheckoutModal
+        modal={checkoutModal}
+        shop={modalShop}
+        itemsSubtotal={modalSubtotal}
+        walletBalance={buyerWallet}
+        securityPin={currentAccount.walletPin}
+        securityScope={currentAccount.email}
+        defaultLocation={currentAccount.location}
+        defaultPhone={currentAccount.phone}
+        onClose={() => setCheckoutModal(null)}
         onConfirmOrder={handleConfirmOrder}
         notify={notify}
       />
