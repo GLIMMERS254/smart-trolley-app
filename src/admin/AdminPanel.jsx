@@ -17,7 +17,6 @@ import { formatKES } from '../lib/formatters.js';
 import { hashPin } from '../lib/securityStorage.js';
 import { sendRealEmailOtp, verifyRealEmailOtp } from '../lib/supabaseClient.js';
 
-// Authorized Super-Admin Email (override via VITE_ADMIN_EMAIL in Vercel)
 const AUTHORIZED_ADMIN_EMAIL = (
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_EMAIL) ||
   'raymondpolycarp383@gmail.com'
@@ -25,12 +24,11 @@ const AUTHORIZED_ADMIN_EMAIL = (
   .trim()
   .toLowerCase();
 
-// Salted SHA-256 hash for Master Admin PIN (default '2540' if VITE_ADMIN_PIN_HASH is unset)
 const ENV_ADMIN_HASH =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_PIN_HASH) || '';
 
 const LOCKOUT_STORAGE_KEY = 'st_admin_lockout_v1';
-const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15-minute idle auto-lock
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 
 export default function AdminPanel({
   accounts = [],
@@ -43,25 +41,21 @@ export default function AdminPanel({
   onRefundOrder,
   notify
 }) {
-  // 2-Factor Auth Stages: 'pin' -> 'otp' -> 'unlocked'
   const [authStage, setAuthStage] = useState('pin');
   const [passcodeInput, setPasscodeInput] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [fallbackOtpHint, setFallbackOtpHint] = useState('');
   const [verifying, setVerifying] = useState(false);
 
-  // Brute-force protection state
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
 
-  // Admin Workspace State
   const [adminTab, setAdminTab] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [adminAuditLog, setAdminAuditLog] = useState([]);
   const [lastActivityAt, setLastActivityAt] = useState(Date.now());
 
-  // Restore any active brute-force lockout across page reloads
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(LOCKOUT_STORAGE_KEY) || '{}');
@@ -74,7 +68,6 @@ export default function AdminPanel({
     }
   }, []);
 
-  // Countdown timer during brute-force lockout
   useEffect(() => {
     if (!lockoutUntil || lockoutUntil <= Date.now()) {
       setLockoutSecondsLeft(0);
@@ -92,7 +85,6 @@ export default function AdminPanel({
     return () => clearInterval(timer);
   }, [lockoutUntil]);
 
-  // 15-Minute Idle Auto-Lock (Fintech Standard)
   useEffect(() => {
     if (authStage !== 'unlocked') return undefined;
     const touch = () => setLastActivityAt(Date.now());
@@ -147,7 +139,7 @@ export default function AdminPanel({
         setPasscodeInput('');
 
         if (nextFails >= 3) {
-          const until = Date.now() + 5 * 60 * 1000; // 5-minute security lockout
+          const until = Date.now() + 5 * 60 * 1000;
           setLockoutUntil(until);
           localStorage.setItem(
             LOCKOUT_STORAGE_KEY,
@@ -160,7 +152,6 @@ export default function AdminPanel({
         return;
       }
 
-      // Step 1 Passed -> Trigger Step 2 Email 2FA OTP
       setFailedAttempts(0);
       localStorage.removeItem(LOCKOUT_STORAGE_KEY);
       const otpRes = await sendRealEmailOtp(AUTHORIZED_ADMIN_EMAIL, {
