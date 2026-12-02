@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
+import InstallAppBanner from './components/InstallAppBanner.jsx';
 import AuthPortal, { getPortalMode } from './auth/AuthPortal.jsx';
 import BuyerWorkspace from './buyer/BuyerWorkspace.jsx';
 import SellerWorkspace from './seller/SellerWorkspace.jsx';
@@ -332,8 +333,15 @@ export default function App() {
   };
 
   const appFooter = (
-    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2.5 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm">
-      @right reserved Raymond Mutua
+    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm flex items-center justify-center gap-3">
+      <span>@right reserved Raymond Mutua</span>
+      <span>•</span>
+      <a
+        href="?install=1"
+        className="text-emerald-700 hover:underline font-extrabold"
+      >
+        Download Smart Trolley App
+      </a>
     </footer>
   );
 
@@ -407,6 +415,7 @@ export default function App() {
   if (!currentAccount) {
     return (
       <div className="min-h-screen flex flex-col pb-10">
+        <InstallAppBanner />
         <div className="flex-1 flex flex-col">
           <AuthPortal
             accounts={accounts}
@@ -741,7 +750,6 @@ export default function App() {
     upsertCloudOrder(newOrd);
     setSellerLocked((b) => b + breakdown.sellerNetTarget);
 
-    // Send delivery note + arrival phone directly into chat so seller sees it immediately
     handleSendChat(modalShop.id, 'buyer', {
       type: 'order_paid_notice',
       arrivalPhone: phone,
@@ -783,6 +791,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col pb-10">
+      <InstallAppBanner />
+
       {platformSettings?.broadcastBanner && (
         <div className="bg-amber-500 text-slate-950 text-xs font-extrabold px-4 py-2 text-center border-b border-amber-600">
           📢 {platformSettings.broadcastBanner}
