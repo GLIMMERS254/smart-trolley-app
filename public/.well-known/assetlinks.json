@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.smart_trolley_shops.twa",
+        "sha256_cert_fingerprints": ["EA:72:89:28:DF:4E:C1:D7:0D:11:85:C9:D3:CF:E2:6D:B8:AB:F1:5C:E4:09:68:A0:83:06:72:CB:04:F8:8A:20"]
+      }
+    }]
