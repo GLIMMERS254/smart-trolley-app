@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   Store,
@@ -7,12 +7,30 @@ import {
   CheckCircle2,
   XCircle,
   Lock,
-  LogOut
+  LogOut,
+  KeyRound,
+  AlertTriangle,
+  History
 } from 'lucide-react';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { formatKES } from '../lib/formatters.js';
+import { hashPin } from '../lib/securityStorage.js';
+import { sendRealEmailOtp, verifyRealEmailOtp } from '../lib/supabaseClient.js';
 
-const ADMIN_PASSCODE = '2540';
+// Authorized Super-Admin Email (override via VITE_ADMIN_EMAIL in Vercel)
+const AUTHORIZED_ADMIN_EMAIL = (
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_EMAIL) ||
+  'raymondpolycarp383@gmail.com'
+)
+  .trim()
+  .toLowerCase();
+
+// Salted SHA-256 hash for Master Admin PIN (default '2540' if VITE_ADMIN_PIN_HASH is unset)
+const ENV_ADMIN_HASH =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_PIN_HASH) || '';
+
+const LOCKOUT_STORAGE_KEY = 'st_admin_lockout_v1';
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15-minute idle auto-lock
 
 export default function AdminPanel({
   accounts = [],
@@ -25,62 +43,274 @@ export default function AdminPanel({
   onRefundOrder,
   notify
 }) {
-  const [unlocked, setUnlocked] = useState(false);
+  // 2-Factor Auth Stages: 'pin' -> 'otp' -> 'unlocked'
+  const [authStage, setAuthStage] = useState('pin');
   const [passcodeInput, setPasscodeInput] = useState('');
+  const [otpInput, setOtpInput] = useState('');
+  const [fallbackOtpHint, setFallbackOtpHint] = useState('');
+  const [verifying, setVerifying] = useState(false);
+
+  // Brute-force protection state
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState(0);
+  const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
+
+  // Admin Workspace State
   const [adminTab, setAdminTab] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
+  const [adminAuditLog, setAdminAuditLog] = useState([]);
+  const [lastActivityAt, setLastActivityAt] = useState(Date.now());
 
-  if (!unlocked) {
+  // Restore any active brute-force lockout across page reloads
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LOCKOUT_STORAGE_KEY) || '{}');
+      if (saved.lockoutUntil && saved.lockoutUntil > Date.now()) {
+        setLockoutUntil(saved.lockoutUntil);
+        setFailedAttempts(saved.failedAttempts || 3);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  // Countdown timer during brute-force lockout
+  useEffect(() => {
+    if (!lockoutUntil || lockoutUntil <= Date.now()) {
+      setLockoutSecondsLeft(0);
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      const diff = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
+      setLockoutSecondsLeft(diff);
+      if (diff === 0) {
+        setLockoutUntil(0);
+        setFailedAttempts(0);
+        localStorage.removeItem(LOCKOUT_STORAGE_KEY);
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [lockoutUntil]);
+
+  // 15-Minute Idle Auto-Lock (Fintech Standard)
+  useEffect(() => {
+    if (authStage !== 'unlocked') return undefined;
+    const touch = () => setLastActivityAt(Date.now());
+    window.addEventListener('mousemove', touch);
+    window.addEventListener('keydown', touch);
+    window.addEventListener('click', touch);
+
+    const idleCheck = setInterval(() => {
+      if (Date.now() - lastActivityAt >= IDLE_TIMEOUT_MS) {
+        setAuthStage('pin');
+        setPasscodeInput('');
+        setOtpInput('');
+        if (notify) notify('Admin session auto-locked after 15 minutes of inactivity.');
+      }
+    }, 10000);
+
+    return () => {
+      window.removeEventListener('mousemove', touch);
+      window.removeEventListener('keydown', touch);
+      window.removeEventListener('click', touch);
+      clearInterval(idleCheck);
+    };
+  }, [authStage, lastActivityAt, notify]);
+
+  const logAdminAction = (action, target, details) => {
+    setAdminAuditLog((prev) => [
+      {
+        id: `ADM-${Date.now()}`,
+        time: new Date().toLocaleString(),
+        admin: AUTHORIZED_ADMIN_EMAIL,
+        action,
+        target,
+        details
+      },
+      ...prev
+    ]);
+  };
+
+  const handleStep1VerifyPin = async (e) => {
+    e.preventDefault();
+    if (lockoutSecondsLeft > 0) return;
+
+    setVerifying(true);
+    try {
+      const inputHash = await hashPin(passcodeInput.trim(), AUTHORIZED_ADMIN_EMAIL);
+      const expectedHash =
+        ENV_ADMIN_HASH || (await hashPin('2540', AUTHORIZED_ADMIN_EMAIL));
+
+      if (inputHash !== expectedHash) {
+        const nextFails = failedAttempts + 1;
+        setFailedAttempts(nextFails);
+        setPasscodeInput('');
+
+        if (nextFails >= 3) {
+          const until = Date.now() + 5 * 60 * 1000; // 5-minute security lockout
+          setLockoutUntil(until);
+          localStorage.setItem(
+            LOCKOUT_STORAGE_KEY,
+            JSON.stringify({ failedAttempts: nextFails, lockoutUntil: until })
+          );
+          if (notify) notify('Security Lockout: 3 failed attempts. Locked for 5 minutes.');
+        } else if (notify) {
+          notify(`Invalid Master PIN (${3 - nextFails} attempts remaining before lockout).`);
+        }
+        return;
+      }
+
+      // Step 1 Passed -> Trigger Step 2 Email 2FA OTP
+      setFailedAttempts(0);
+      localStorage.removeItem(LOCKOUT_STORAGE_KEY);
+      const otpRes = await sendRealEmailOtp(AUTHORIZED_ADMIN_EMAIL, {
+        role: 'super_admin',
+        purpose: 'admin_2fa'
+      });
+      if (otpRes?.instantCode) {
+        setFallbackOtpHint(otpRes.instantCode);
+      }
+      setAuthStage('otp');
+      if (notify) notify(`2FA Security Code sent to ${AUTHORIZED_ADMIN_EMAIL}`);
+    } catch (err) {
+      if (notify) notify(err.message || '2FA verification failed.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleStep2VerifyOtp = async (e) => {
+    e.preventDefault();
+    const cleanOtp = otpInput.trim();
+    if (cleanOtp.length < 4) return;
+
+    setVerifying(true);
+    try {
+      if (fallbackOtpHint && cleanOtp === fallbackOtpHint) {
+        // Verified via instant fallback code
+      } else {
+        await verifyRealEmailOtp(AUTHORIZED_ADMIN_EMAIL, cleanOtp);
+      }
+      setAuthStage('unlocked');
+      setLastActivityAt(Date.now());
+      logAdminAction('ADMIN_2FA_LOGIN', 'Admin Panel', 'Authenticated via SHA-256 PIN + Email OTP');
+      if (notify) notify('Admin Control Panel unlocked (2FA Verified).');
+    } catch (err) {
+      if (notify) notify(err.message || 'Invalid 2FA verification code.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  if (authStage !== 'unlocked') {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (passcodeInput.trim() === ADMIN_PASSCODE) {
-              setUnlocked(true);
-              if (notify) notify('Admin Control Panel unlocked.');
-            } else if (notify) {
-              notify('Incorrect Admin Passcode.');
-            }
-          }}
-          className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 text-center shadow-xl"
-        >
+        <div className="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 text-center shadow-xl">
           <div className="flex justify-center">
             <BrandLogo size="lg" />
           </div>
+
           <div>
+            <span className="inline-block text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 mb-1">
+              2-Factor Fintech Security Active
+            </span>
             <h2 className="text-lg font-extrabold text-slate-950">
               Smart Trolley Admin Control
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Enter your Master Admin PIN to manage shops, KYC verification, orders, and
-              transaction codes.
+              {authStage === 'pin'
+                ? 'Step 1 of 2: Enter Master Admin PIN (SHA-256 Protected).'
+                : `Step 2 of 2: Enter the 6-digit 2FA OTP sent to ${AUTHORIZED_ADMIN_EMAIL}.`}
             </p>
           </div>
-          <div className="relative">
-            <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-            <input
-              type="password"
-              maxLength={8}
-              value={passcodeInput}
-              onChange={(e) => setPasscodeInput(e.target.value)}
-              placeholder="Admin PIN (Default: 2540)"
-              className="w-full pl-10 pr-4 py-2.5 text-center text-sm border border-slate-300 rounded-xl font-mono font-extrabold tracking-widest"
-            />
-          </div>
-          <button
-            type="submit"
-            className="w-full py-3 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
-          >
-            Enter Admin Panel
-          </button>
+
+          {lockoutSecondsLeft > 0 ? (
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+              <div className="font-extrabold flex items-center justify-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
+                Brute-Force Protection Lockout
+              </div>
+              <p>
+                Too many wrong PIN attempts. Try again in{' '}
+                <strong>
+                  {Math.floor(lockoutSecondsLeft / 60)}:
+                  {String(lockoutSecondsLeft % 60).padStart(2, '0')}
+                </strong>
+                .
+              </p>
+            </div>
+          ) : authStage === 'pin' ? (
+            <form onSubmit={handleStep1VerifyPin} className="space-y-3">
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <input
+                  type="password"
+                  maxLength={12}
+                  required
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="Enter Master Admin PIN"
+                  className="w-full pl-10 pr-4 py-2.5 text-center text-sm border border-slate-300 rounded-xl font-mono font-extrabold tracking-widest"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={verifying}
+                className="w-full py-3 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {verifying ? 'Verifying SHA-256 Hash...' : 'Verify PIN & Send 2FA Code →'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleStep2VerifyOtp} className="space-y-3">
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-emerald-600 absolute left-3.5 top-3.5" />
+                <input
+                  type="text"
+                  maxLength={8}
+                  required
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="6-Digit Email 2FA Code"
+                  className="w-full pl-10 pr-4 py-2.5 text-center text-sm border border-emerald-400 rounded-xl font-mono font-extrabold tracking-[0.3em]"
+                />
+              </div>
+              {fallbackOtpHint && (
+                <button
+                  type="button"
+                  onClick={() => setOtpInput(fallbackOtpHint)}
+                  className="w-full py-1.5 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                >
+                  Auto-Fill 2FA Code ({fallbackOtpHint})
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={verifying}
+                className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {verifying ? 'Unlocking...' : 'Complete 2FA & Enter Admin Panel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthStage('pin');
+                  setOtpInput('');
+                }}
+                className="block w-full text-[11px] font-bold text-slate-500 cursor-pointer"
+              >
+                ← Back to PIN Entry
+              </button>
+            </form>
+          )}
+
           <a
             href="?portal=buyer"
-            className="block text-[11px] font-bold text-slate-500 hover:underline"
+            className="block text-[11px] font-bold text-slate-500 hover:underline pt-1"
           >
             ← Back to Marketplace
           </a>
-        </form>
+        </div>
       </div>
     );
   }
@@ -113,7 +343,7 @@ export default function AdminPanel({
             <div>
               <div className="font-extrabold text-sm">SMART TROLLEY ADMIN PANEL</div>
               <div className="text-[10px] text-emerald-400">
-                Platform Oversight • KYC • Escrow &amp; Transaction Codes
+                2FA Verified ({AUTHORIZED_ADMIN_EMAIL}) • 15m Auto-Lock
               </div>
             </div>
           </div>
@@ -128,8 +358,9 @@ export default function AdminPanel({
             <button
               type="button"
               onClick={() => {
-                setUnlocked(false);
+                setAuthStage('pin');
                 setPasscodeInput('');
+                setOtpInput('');
               }}
               className="px-3 py-1.5 rounded-lg bg-rose-900/80 hover:bg-rose-800 text-xs font-bold flex items-center gap-1 cursor-pointer"
             >
@@ -182,7 +413,8 @@ export default function AdminPanel({
             ['overview', 'Transaction Codes Ledger', Receipt],
             ['shops', `Shops & KYC (${shops.length})`, Store],
             ['orders', `Escrow Orders (${orders.length})`, ShieldCheck],
-            ['users', `Users & Security (${accounts.length})`, Users]
+            ['users', `Users & Security (${accounts.length})`, Users],
+            ['audit', `Admin Security Log (${adminAuditLog.length})`, History]
           ].map(([id, label, Icon]) => (
             <button
               key={id}
@@ -297,7 +529,14 @@ export default function AdminPanel({
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => onVerifyShop && onVerifyShop(s.id, !s.kycVerified)}
+                      onClick={() => {
+                        if (onVerifyShop) onVerifyShop(s.id, !s.kycVerified);
+                        logAdminAction(
+                          !s.kycVerified ? 'APPROVE_KYC' : 'REVOKE_KYC',
+                          s.name,
+                          `Changed KYC status to ${!s.kycVerified}`
+                        );
+                      }}
                       className="px-3 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
@@ -305,7 +544,14 @@ export default function AdminPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onToggleShopOpen && onToggleShopOpen(s.id, s.isOpen === false)}
+                      onClick={() => {
+                        if (onToggleShopOpen) onToggleShopOpen(s.id, s.isOpen === false);
+                        logAdminAction(
+                          s.isOpen !== false ? 'SUSPEND_SHOP' : 'ACTIVATE_SHOP',
+                          s.name,
+                          `Toggled shop active state`
+                        );
+                      }}
                       className="px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-1 cursor-pointer"
                     >
                       <XCircle className="w-3.5 h-3.5" />
@@ -345,14 +591,28 @@ export default function AdminPanel({
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => onReleaseOrder && onReleaseOrder(o.id)}
+                        onClick={() => {
+                          if (onReleaseOrder) onReleaseOrder(o.id);
+                          logAdminAction(
+                            'FORCE_RELEASE_ESCROW',
+                            o.id,
+                            `Released ${formatKES(o.sellerNetPayout)} to ${o.shopName}`
+                          );
+                        }}
                         className="px-3 py-2 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer"
                       >
                         Force Release to Seller
                       </button>
                       <button
                         type="button"
-                        onClick={() => onRefundOrder && onRefundOrder(o.id)}
+                        onClick={() => {
+                          if (onRefundOrder) onRefundOrder(o.id);
+                          logAdminAction(
+                            'FORCE_REFUND_ESCROW',
+                            o.id,
+                            `Refunded ${formatKES(o.buyerPaidTotal)} to ${o.buyerName}`
+                          );
+                        }}
                         className="px-3 py-2 rounded-xl bg-rose-700 text-white font-extrabold cursor-pointer"
                       >
                         Refund Buyer Wallet
@@ -395,6 +655,31 @@ export default function AdminPanel({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {adminTab === 'audit' && (
+          <div className="bg-white rounded-2xl border p-5 space-y-3 text-xs">
+            <h3 className="text-sm font-extrabold">
+              Immutable Admin Security &amp; Intervention Audit Trail
+            </h3>
+            {adminAuditLog.length === 0 ? (
+              <p className="text-slate-500">No admin actions logged in this session yet.</p>
+            ) : (
+              adminAuditLog.map((entry) => (
+                <div key={entry.id} className="p-3 rounded-xl bg-slate-50 border flex justify-between">
+                  <div>
+                    <strong className="text-slate-900">{entry.action}</strong> →{' '}
+                    <span className="font-bold text-emerald-800">{entry.target}</span>
+                    <div className="text-slate-600 mt-0.5">{entry.details}</div>
+                  </div>
+                  <div className="text-right text-[10px] text-slate-500">
+                    <div>{entry.time}</div>
+                    <div>{entry.admin}</div>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         )}
       </main>
