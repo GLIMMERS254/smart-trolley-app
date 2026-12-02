@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { Mic, Square } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 import { calculateEscrowBreakdown } from '../lib/escrowCalculator.js';
 import { verifyPin } from '../lib/securityStorage.js';
@@ -7,6 +8,7 @@ export default function CheckoutModal({
   modal,
   shop,
   itemsSubtotal,
+  customDeliveryFee = null,
   walletBalance,
   securityPin,
   securityScope = '',
@@ -17,18 +19,84 @@ export default function CheckoutModal({
   notify
 }) {
   const [location, setLocation] = useState(defaultLocation || '');
+  const [deliveryNote, setDeliveryNote] = useState('');
   const [phone, setPhone] = useState(defaultPhone || '');
   const [method, setMethod] = useState('mpesa_stk');
   const [pinInput, setPinInput] = useState('');
   const [pinningGps, setPinningGps] = useState(false);
+  const [isRecordingDeliveryNote, setIsRecordingDeliveryNote] = useState(false);
+  const deliveryRecRef = useRef(null);
 
   if (!modal || !shop) return null;
 
+  const effectiveDeliveryFee =
+    customDeliveryFee !== null ? Number(customDeliveryFee) : Number(shop.deliveryFeeKes || 0);
+  const effectiveBearer =
+    customDeliveryFee !== null
+      ? Number(customDeliveryFee) > 0
+        ? 'buyer'
+        : 'seller'
+      : shop.deliveryCostBearer;
+
   const breakdown = calculateEscrowBreakdown({
     itemsSubtotal,
-    deliveryCostBearer: shop.deliveryCostBearer,
-    deliveryFeeKes: shop.deliveryFeeKes
+    deliveryCostBearer: effectiveBearer,
+    deliveryFeeKes: effectiveDeliveryFee
   });
+
+  const handleToggleVoiceDeliveryNote = () => {
+    if (isRecordingDeliveryNote) {
+      try {
+        deliveryRecRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      setIsRecordingDeliveryNote(false);
+      return;
+    }
+
+    const SpeechRecognition =
+      typeof window !== 'undefined' &&
+      (window.SpeechRecognition || window.webkitSpeechRecognition);
+    if (!SpeechRecognition) {
+      if (notify) notify('Voice input not supported in this browser. Type your delivery note below.');
+      return;
+    }
+
+    try {
+      const rec = new SpeechRecognition();
+      rec.lang = 'en-KE';
+      rec.interimResults = true;
+      rec.continuous = false;
+
+      rec.onstart = () => {
+        setIsRecordingDeliveryNote(true);
+        if (notify) notify('Listening... Speak your delivery directions or gate instructions.');
+      };
+
+      rec.onresult = (event) => {
+        let spoken = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          spoken += ` ${event.results[i][0].transcript}`;
+        }
+        const cleaned = spoken.replace(/\s+/g, ' ').trim();
+        if (cleaned) {
+          setDeliveryNote(cleaned.charAt(0).toUpperCase() + cleaned.slice(1));
+        }
+      };
+
+      rec.onerror = () => setIsRecordingDeliveryNote(false);
+      rec.onend = () => {
+        setIsRecordingDeliveryNote(false);
+        if (notify) notify('Delivery voice note added!');
+      };
+
+      deliveryRecRef.current = rec;
+      rec.start();
+    } catch {
+      setIsRecordingDeliveryNote(false);
+    }
+  };
 
   const handlePinRealDeliveryLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -87,6 +155,7 @@ export default function CheckoutModal({
     onConfirmOrder({
       orderCode: `ORD-${Math.floor(10000 + Math.random() * 90000)}`,
       location: location.trim(),
+      deliveryNote: deliveryNote.trim(),
       phone: phone.trim(),
       paymentLabel:
         method === 'wallet'
@@ -98,13 +167,14 @@ export default function CheckoutModal({
       breakdown
     });
     setPinInput('');
+    setDeliveryNote('');
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4">
+      <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto">
         <div className="flex justify-between items-center border-b pb-3">
-          <h3 className="text-sm font-extrabold">Escrow Checkout — {shop.name}</h3>
+          <h3 className="text-sm font-extrabold">One-Click Escrow Checkout — {shop.name}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -116,11 +186,11 @@ export default function CheckoutModal({
 
         <div className="p-3 rounded-xl bg-slate-50 border text-xs space-y-1">
           <div className="flex justify-between">
-            <span>Products Subtotal:</span>
+            <span>Agreed Products Total:</span>
             <strong>{formatKES(breakdown.itemsSubtotal)}</strong>
           </div>
           <div className="flex justify-between">
-            <span>Delivery ({shop.deliveryCostBearer === 'buyer' ? 'Buyer' : 'Seller'}):</span>
+            <span>Delivery ({effectiveBearer === 'buyer' ? 'Buyer Pays' : 'Seller Pays'}):</span>
             <strong>
               {breakdown.deliveryFee > 0 ? formatKES(breakdown.deliveryFee) : 'FREE'}
             </strong>
@@ -130,7 +200,7 @@ export default function CheckoutModal({
             <strong>{formatKES(breakdown.serviceFee)}</strong>
           </div>
           <div className="flex justify-between pt-1.5 border-t font-extrabold text-sm">
-            <span>Total Escrow Payment:</span>
+            <span>Pay Once in Escrow:</span>
             <span>{formatKES(breakdown.buyerGrossTotal)}</span>
           </div>
         </div>
@@ -157,13 +227,53 @@ export default function CheckoutModal({
             />
           </div>
 
-          <input
-            required
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="Phone Number to Call on Arrival *"
-            className="w-full px-3 py-2 border rounded-xl"
-          />
+          {/* Buyer Delivery Part: Type OR Voice Note */}
+          <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold text-sky-950">
+                Delivery Directions / Voice Note (For Seller &amp; Rider)
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleVoiceDeliveryNote}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold flex items-center gap-1 cursor-pointer ${
+                  isRecordingDeliveryNote
+                    ? 'bg-rose-600 text-white animate-pulse'
+                    : 'bg-sky-700 text-white'
+                }`}
+              >
+                {isRecordingDeliveryNote ? (
+                  <>
+                    <Square className="w-3 h-3" /> Stop Voice
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3 h-3" /> Voice Note
+                  </>
+                )}
+              </button>
+            </div>
+            <textarea
+              rows={2}
+              value={deliveryNote}
+              onChange={(e) => setDeliveryNote(e.target.value)}
+              placeholder="Type or tap Voice Note e.g. 'Leave at Gate B with security or call when at stage'"
+              className="w-full px-3 py-2 border rounded-xl bg-white"
+            />
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">
+              Phone Number to Call on Arrival *
+            </label>
+            <input
+              required
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Phone Number to Call on Arrival *"
+              className="w-full px-3 py-2 border rounded-xl font-bold"
+            />
+          </div>
 
           <div className="grid grid-cols-3 gap-1.5">
             {[
@@ -199,7 +309,7 @@ export default function CheckoutModal({
             type="submit"
             className="w-full py-3 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer"
           >
-            Lock {formatKES(breakdown.buyerGrossTotal)} in Escrow
+            Pay Once &amp; Lock {formatKES(breakdown.buyerGrossTotal)} in Escrow
           </button>
         </form>
       </div>

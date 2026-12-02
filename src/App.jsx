@@ -300,9 +300,9 @@ export default function App() {
             shopId: o.shopId,
             shopName: o.shopName,
             amountKes: o.sellerNetPayout,
-            paymentMethod: 'Buyer / Admin Confirmed Receipt'
+            paymentMethod: 'Buyer Confirmed Receipt'
           });
-          notify(`Escrow Released! Payout Ref: ${relTxn.txCode}`);
+          notify(`Escrow Released to ${o.shopName}! Payout Ref: ${relTxn.txCode}`);
         } else if (nextStatus === 'REFUNDED_TO_WALLET') {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setBuyerWallet((b) => b + o.buyerPaidTotal);
@@ -668,7 +668,7 @@ export default function App() {
       request: reqObj,
       text: `Payment Link [${txCode}] Ready (${formatKES(agreedTotal + fee)}): ${selectedItems
         .map((i) => `${i.qty}x ${i.name}`)
-        .join(', ')} — Pay via M-Pesa or Buyer Wallet.`
+        .join(', ')} — Pay once via M-Pesa or Buyer Wallet.`
     });
     notify(`Payment link [${txCode}] pushed to Buyer chat!`);
   };
@@ -688,7 +688,11 @@ export default function App() {
       return modalShop.products.reduce((s, p) => s + p.price * (cart[p.id] || 0), 0);
     }
     if (checkoutModal.type === 'request') {
-      return paymentRequests[modalShop.id]?.itemsSubtotal || 0;
+      return (
+        checkoutModal.customRequest?.itemsSubtotal ||
+        paymentRequests[modalShop.id]?.itemsSubtotal ||
+        0
+      );
     }
     return 0;
   })();
@@ -696,6 +700,7 @@ export default function App() {
   const handleConfirmOrder = ({
     orderCode,
     location,
+    deliveryNote,
     phone,
     paymentLabel,
     usedWallet,
@@ -723,6 +728,7 @@ export default function App() {
       buyerId: currentAccount.id,
       buyerName: currentAccount.displayName,
       deliveryLocation: location,
+      deliveryNote: deliveryNote || '',
       arrivalPhone: phone,
       paymentMethod: `${paymentLabel} • Ref: ${txn.txCode}`,
       buyerPaidTotal: breakdown.buyerGrossTotal,
@@ -734,6 +740,17 @@ export default function App() {
     setOrders((prev) => [newOrd, ...prev]);
     upsertCloudOrder(newOrd);
     setSellerLocked((b) => b + breakdown.sellerNetTarget);
+
+    // Send delivery note + arrival phone directly into chat so seller sees it immediately
+    handleSendChat(modalShop.id, 'buyer', {
+      type: 'order_paid_notice',
+      arrivalPhone: phone,
+      text: `✅ Paid Once in Escrow (${orderCode} • ${txn.txCode}): ${formatKES(
+        breakdown.buyerGrossTotal
+      )}. Drop-off: ${location}. 📞 Call on Arrival: ${phone}${
+        deliveryNote ? ` • Note: ${deliveryNote}` : ''
+      }`
+    });
 
     if (checkoutModal.type === 'direct') {
       const prod = modalShop.products.find((p) => p.id === checkoutModal.productId);
@@ -760,7 +777,7 @@ export default function App() {
 
     setCheckoutModal(null);
     triggerSuccessRedirect(
-      `Escrow Order ${orderCode} Confirmed • Transaction Code: ${txn.txCode}`
+      `Escrow Order ${orderCode} Paid • Transaction Code: ${txn.txCode}`
     );
   };
 
@@ -794,6 +811,7 @@ export default function App() {
       {currentAccount.role === 'customer' ? (
         <BuyerWorkspace
           buyerName={currentAccount.displayName}
+          buyerPhone={currentAccount.phone}
           shops={shops}
           cart={cart}
           onUpdateCart={(pid, delta) =>
