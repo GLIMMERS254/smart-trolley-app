@@ -4,43 +4,73 @@ import BrandLogo from './BrandLogo.jsx';
 export default function Navbar({
   currentAccount,
   shopName,
+  isGuestBuyer = false,
+  onOpenBuyerAuth,
   onLogOut
 }) {
-  if (!currentAccount) return null;
-  const isBuyer = currentAccount.role === 'customer';
+  if (!currentAccount && !isGuestBuyer) return null;
+
+  const isBuyer = !currentAccount || currentAccount.role === 'customer';
 
   return (
     <header className="sticky top-0 z-30 bg-slate-950 text-white border-b border-slate-800">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BrandLogo size="sm"/>
-          <div className="min-w-0">
-            <div className="font-extrabold text-sm tracking-tight truncate">
-              {isBuyer ? 'SMART TROLLEY MARKETPLACE' : 'SMART TROLLEY SELLER STUDIO'}
+        <div className="flex items-center gap-2.5">
+          <BrandLogo size="sm" />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-extrabold text-xs sm:text-sm tracking-tight">
+                {isBuyer ? 'SMART TROLLEY MARKETPLACE' : 'SMART TROLLEY SELLER STUDIO'}
+              </span>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                  isBuyer ? 'bg-emerald-600' : 'bg-sky-600'
+                }`}
+              >
+                {currentAccount
+                  ? isBuyer
+                    ? 'BUYER PORTAL'
+                    : 'SHOP PORTAL'
+                  : 'EXPLORE SHOPS'}
+              </span>
             </div>
-            <div className="text-[10px] text-slate-400 truncate">
-              {isBuyer
-                ? `Buyer: ${currentAccount.displayName}`
-                : `Shop: ${shopName || currentAccount.displayName}`}
-            </div>
+            <p className="text-[10px] text-slate-300">
+              {currentAccount ? (
+                <>
+                  Signed in: <strong>{shopName || currentAccount.displayName}</strong> (
+                  {currentAccount.email})
+                </>
+              ) : (
+                <>Browsing as Guest — Sign in or register to chat, bargain &amp; buy</>
+              )}
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            className={`hidden sm:inline-block text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full ${
-              isBuyer ? 'bg-emerald-900/70 text-emerald-300' : 'bg-sky-900/70 text-sky-300'
-            }`}
+        <div className="flex items-center gap-2">
+          <a
+            href={isBuyer ? '?portal=seller' : '?portal=buyer'}
+            className="hidden sm:inline-block px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-[11px] font-bold text-emerald-300 border border-slate-700"
           >
-            {isBuyer ? 'Buyer Account' : 'Shop Account'}
-          </span>
-          <button
-            type="button"
-            onClick={onLogOut}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold border border-slate-700 cursor-pointer"
-          >
-            Log Out
-          </button>
+            {isBuyer ? 'Open Shop Portal' : 'Open Buyer Portal'}
+          </a>
+          {currentAccount ? (
+            <button
+              type="button"
+              onClick={onLogOut}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold border border-slate-700 cursor-pointer"
+            >
+              Log Out
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenBuyerAuth}
+              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+            >
+              Sign In / Register
+            </button>
+          )}
         </div>
       </div>
     </header>

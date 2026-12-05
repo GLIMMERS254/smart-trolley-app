@@ -37,6 +37,8 @@ export default function App() {
   const [accounts, setAccounts] = useState([]);
   const [currentAccountId, setCurrentAccountId] = useState(null);
   const [activeEmail, setActiveEmail] = useState('');
+  const [showBuyerAuthModal, setShowBuyerAuthModal] = useState(false);
+  const [pendingBuyerActionHint, setPendingBuyerActionHint] = useState('');
   const [toast, setToast] = useState('');
   const [completionBanner, setCompletionBanner] = useState('');
 
@@ -208,12 +210,33 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
-  const rawAccount = accounts.find((a) => a.id === currentAccountId) || null;
+  // Persistent session resolution: automatically opens directly into the user's Buyer account if saved
+  const rawAccount =
+    accounts.find((a) => a.id === currentAccountId) ||
+    (!isShopWeb && activeEmail
+      ? accounts.find(
+          (a) =>
+            a.role === 'customer' &&
+            String(a.email || '').toLowerCase() === String(activeEmail).toLowerCase()
+        )
+      : null) ||
+    null;
+
   const currentAccount =
     rawAccount &&
     ((isShopWeb && rawAccount.role === 'merchant') || (!isShopWeb && rawAccount.role === 'customer'))
       ? rawAccount
       : null;
+
+  // Helper that gates protected buyer actions (Add to Cart, Chat/Bargain, Buy, Orders, Wallet)
+  const requireBuyerAccount = (actionDescription = 'continue') => {
+    if (currentAccount && currentAccount.role === 'customer') return true;
+    setPendingBuyerActionHint(
+      `Sign in or create a free Buyer account to ${actionDescription}.`
+    );
+    setShowBuyerAuthModal(true);
+    return false;
+  };
 
   const handleRegisterAccount = (newAcc) => {
     setAccounts((prev) => [...prev.filter((a) => a.id !== newAcc.id), newAcc]);
@@ -277,6 +300,8 @@ export default function App() {
     upsertCloudAccount(stamped);
     setActiveEmail(acc.email);
     setCurrentAccountId(acc.id);
+    setShowBuyerAuthModal(false);
+    setPendingBuyerActionHint('');
     notify(
       `Signed in as ${acc.displayName} (${acc.role === 'customer' ? 'Buyer' : 'Shop Owner'}).`
     );
@@ -284,6 +309,7 @@ export default function App() {
 
   const handleLogOut = () => {
     setCurrentAccountId(null);
+    setActiveEmail('');
     setCheckoutModal(null);
     notify('Logged out cleanly.');
   };
@@ -412,7 +438,8 @@ export default function App() {
     );
   }
 
-  if (!currentAccount) {
+  // Shop / Seller portal still requires Seller authentication upfront
+  if (isShopWeb && !currentAccount) {
     return (
       <div className="min-h-screen flex flex-col pb-10">
         <InstallAppBanner />
@@ -431,7 +458,7 @@ export default function App() {
   }
 
   const isSellerSessionExpired =
-    currentAccount.role === 'merchant' &&
+    currentAccount?.role === 'merchant' &&
     Date.now() - Number(currentAccount.lastAuthenticatedAt || 0) >= TWENTY_FOUR_HOURS_MS;
 
   if (isSellerSessionExpired) {
@@ -493,9 +520,12 @@ export default function App() {
   }
 
   const ownedSellerShop =
-    shops.find((s) => s.ownerAccountId === currentAccount.id) || shops[0] || null;
+    currentAccount?.role === 'merchant'
+      ? shops.find((s) => s.ownerAccountId === currentAccount.id) || shops[0] || null
+      : null;
 
   const handleSaveShop = (patch) => {
+    if (!currentAccount) return;
     setShops((prev) => {
       if (ownedSellerShop) {
         const updated = { ...ownedSellerShop, ...patch };
@@ -615,6 +645,9 @@ export default function App() {
   };
 
   const handleSendChat = (shopId, senderRole, payload) => {
+    if (senderRole === 'buyer' && !requireBuyerAccount('message shops and bargain prices')) {
+      return;
+    }
     const targetShopId = shopId || ownedSellerShop?.id || shops[0]?.id || 'default';
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const msgObj =
@@ -622,7 +655,7 @@ export default function App() {
         ? {
             id: `m-${Date.now()}`,
             sender: senderRole,
-            senderName: currentAccount.displayName,
+            senderName: currentAccount?.displayName || 'Buyer',
             type: 'text',
             text: payload,
             time
@@ -630,7 +663,7 @@ export default function App() {
         : {
             id: `m-${Date.now()}`,
             sender: senderRole,
-            senderName: currentAccount.displayName,
+            senderName: currentAccount?.displayName || 'Buyer',
             time,
             ...payload
           };
@@ -643,6 +676,7 @@ export default function App() {
   };
 
   const handlePushRequest = async (shopId, selectedItems, agreedTotal, sellerPinInput) => {
+    if (!currentAccount) return;
     const targetShop = shops.find((s) => s.id === shopId) || ownedSellerShop;
     if (!targetShop) return;
     const isValidSellerPin = await verifyPin(
@@ -715,7 +749,7 @@ export default function App() {
     usedWallet,
     breakdown
   }) => {
-    if (!modalShop) return;
+    if (!modalShop || !currentAccount) return;
     if (usedWallet) setBuyerWallet((b) => Math.max(0, b - breakdown.buyerGrossTotal));
 
     const txn = recordTransaction({
@@ -789,6 +823,16 @@ export default function App() {
     );
   };
 
+  // Filter buyer orders to the logged-in buyer's own orders
+  const buyerVisibleOrders = currentAccount
+    ? orders.filter(
+        (o) =>
+          o.buyerId === currentAccount.id ||
+          String(o.buyerName || '').toLowerCase() ===
+            String(currentAccount.displayName || '').toLowerCase()
+      )
+    : [];
+
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col pb-10">
       <InstallAppBanner />
@@ -802,6 +846,11 @@ export default function App() {
       <Navbar
         currentAccount={currentAccount}
         shopName={ownedSellerShop?.name}
+        isGuestBuyer={!isShopWeb && !currentAccount}
+        onOpenBuyerAuth={() => {
+          setPendingBuyerActionHint('');
+          setShowBuyerAuthModal(true);
+        }}
         onLogOut={handleLogOut}
       />
 
@@ -818,29 +867,33 @@ export default function App() {
         </div>
       )}
 
-      {currentAccount.role === 'customer' ? (
+      {!isShopWeb ? (
         <BuyerWorkspace
-          buyerName={currentAccount.displayName}
-          buyerPhone={currentAccount.phone}
+          isGuest={!currentAccount}
+          buyerName={currentAccount?.displayName || 'Guest Explorer'}
+          buyerPhone={currentAccount?.phone || ''}
+          onRequireAuth={requireBuyerAccount}
           shops={shops}
-          cart={cart}
-          onUpdateCart={(pid, delta) =>
+          cart={currentAccount ? cart : {}}
+          onUpdateCart={(pid, delta) => {
+            if (!requireBuyerAccount('add items to your cart')) return;
             setCart((prev) => {
               const next = Math.max(0, (prev[pid] || 0) + delta);
               const copy = { ...prev };
               if (next === 0) delete copy[pid];
               else copy[pid] = next;
               return copy;
-            })
-          }
-          orders={orders}
+            });
+          }}
+          orders={buyerVisibleOrders}
           transactions={transactions}
-          chats={chats}
+          chats={currentAccount ? chats : {}}
           onSendChat={(shopId, payload) => handleSendChat(shopId, 'buyer', payload)}
-          paymentRequests={paymentRequests}
-          walletBalance={buyerWallet}
-          walletPin={currentAccount.walletPin}
+          paymentRequests={currentAccount ? paymentRequests : {}}
+          walletBalance={currentAccount ? buyerWallet : 0}
+          walletPin={currentAccount?.walletPin || ''}
           onWithdrawWallet={async (amt, pin) => {
+            if (!requireBuyerAccount('withdraw from your wallet') || !currentAccount) return;
             const validPin = await verifyPin(
               pin,
               currentAccount.walletPin,
@@ -860,7 +913,10 @@ export default function App() {
             });
             notify(`${formatKES(amt)} withdrawn to M-Pesa! Ref: ${wdTxn.txCode}`);
           }}
-          onOpenCheckout={(m) => setCheckoutModal(m)}
+          onOpenCheckout={(m) => {
+            if (!requireBuyerAccount('complete your purchase in escrow')) return;
+            setCheckoutModal(m);
+          }}
           onAdvanceOrder={handleAdvanceOrder}
           onRateShop={(ordId, stars) => {
             setOrders((p) => p.map((o) => (o.id === ordId ? { ...o, rating: stars } : o)));
@@ -920,19 +976,51 @@ export default function App() {
         />
       )}
 
-      <CheckoutModal
-        modal={checkoutModal}
-        shop={modalShop}
-        itemsSubtotal={modalSubtotal}
-        walletBalance={buyerWallet}
-        securityPin={currentAccount.walletPin}
-        securityScope={currentAccount.email}
-        defaultLocation={currentAccount.location}
-        defaultPhone={currentAccount.phone}
-        onClose={() => setCheckoutModal(null)}
-        onConfirmOrder={handleConfirmOrder}
-        notify={notify}
-      />
+      {/* Jumia-Style On-Demand Buyer Sign-In / Registration Modal */}
+      {showBuyerAuthModal && !currentAccount && !isShopWeb && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
+          <div className="relative w-full max-w-4xl bg-white rounded-2xl overflow-hidden shadow-2xl">
+            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2 text-xs">
+              <span className="font-extrabold text-emerald-300">
+                {pendingBuyerActionHint || 'Sign in or create a free Buyer account to shop & bargain'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBuyerAuthModal(false);
+                  setPendingBuyerActionHint('');
+                }}
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
+              >
+                Continue Browsing
+              </button>
+            </div>
+            <AuthPortal
+              accounts={accounts}
+              activeEmail={activeEmail}
+              onRegisterAccount={handleRegisterAccount}
+              onResetPinForEmail={handleResetPinForEmail}
+              onLoginSuccess={handleLoginSuccess}
+            />
+          </div>
+        </div>
+      )}
+
+      {currentAccount && (
+        <CheckoutModal
+          modal={checkoutModal}
+          shop={modalShop}
+          itemsSubtotal={modalSubtotal}
+          walletBalance={buyerWallet}
+          securityPin={currentAccount.walletPin}
+          securityScope={currentAccount.email}
+          defaultLocation={currentAccount.location}
+          defaultPhone={currentAccount.phone}
+          onClose={() => setCheckoutModal(null)}
+          onConfirmOrder={handleConfirmOrder}
+          notify={notify}
+        />
+      )}
 
       {appFooter}
     </div>

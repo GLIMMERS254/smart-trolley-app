@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { PhoneCall, CheckCircle2, AlertTriangle, ShoppingBag } from 'lucide-react';
+import { PhoneCall, CheckCircle2, AlertTriangle, ShoppingBag, UserPlus } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
 
 export default function BuyerWorkspace({
+  isGuest = false,
   buyerName,
   buyerPhone = '',
+  onRequireAuth,
   shops,
   cart,
   onUpdateCart,
@@ -30,6 +32,23 @@ export default function BuyerWorkspace({
 
   const currentShop = shops.find((s) => s.id === activeShopId) || shops[0] || null;
 
+  const handleSelectTab = (nextTab) => {
+    if (nextTab === 'market') {
+      setTab('market');
+      return;
+    }
+    if (isGuest && onRequireAuth) {
+      const actionMap = {
+        cart: 'view your cart and bargain prices',
+        inbox: 'message shops and make enquiries',
+        orders: 'track your escrow orders',
+        wallet: 'access your Buyer wallet'
+      };
+      if (!onRequireAuth(actionMap[nextTab] || 'continue')) return;
+    }
+    setTab(nextTab);
+  };
+
   const buyerChatThreads = shops.map((s) => {
     const msgs = chats[s.id] || [];
     const last = msgs[msgs.length - 1];
@@ -43,7 +62,6 @@ export default function BuyerWorkspace({
     };
   });
 
-  // Build flat cart items list across shops
   const cartItems = [];
   shops.forEach((s) => {
     (s.products || []).forEach((p) => {
@@ -118,8 +136,10 @@ export default function BuyerWorkspace({
     })
     .filter((s) => (s.products || []).length > 0);
 
-  // Buyer sends their selected Cart Catalogue + Proposed Offer Price straight to the Shop Chat
   const handleSendCartCatalogue = () => {
+    if (isGuest && onRequireAuth && !onRequireAuth('send your cart and bargain prices')) {
+      return;
+    }
     if (cartItems.length === 0) {
       notify('Your cart is empty! Add products to your cart first.');
       return;
@@ -163,6 +183,29 @@ export default function BuyerWorkspace({
 
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
+      {/* Jumia-Style Guest Exploration Banner */}
+      {isGuest && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <span className="font-extrabold text-emerald-950">
+              Welcome to Smart Trolley Marketplace!
+            </span>{' '}
+            <span className="text-slate-700">
+              Explore verified shops and prices freely. Register or sign in whenever you are ready
+              to enquire, bargain, or buy.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onRequireAuth && onRequireAuth('enquire, bargain, and buy')}
+            className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            Create Free Buyer Account / Sign In
+          </button>
+        </div>
+      )}
+
       {/* Top Buyer Navigation Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
@@ -176,7 +219,7 @@ export default function BuyerWorkspace({
             <button
               key={id}
               type="button"
-              onClick={() => setTab(id)}
+              onClick={() => handleSelectTab(id)}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
                 tab === id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
@@ -190,7 +233,7 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
-      {/* TAB 1: BROWSE SHOPS & PRODUCTS */}
+      {/* TAB 1: BROWSE SHOPS & PRODUCTS (OPEN TO EVERYONE) */}
       {tab === 'market' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3">
@@ -203,7 +246,7 @@ export default function BuyerWorkspace({
             {totalCartCount > 0 && (
               <button
                 type="button"
-                onClick={() => setTab('cart')}
+                onClick={() => handleSelectTab('cart')}
                 className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
@@ -256,12 +299,19 @@ export default function BuyerWorkspace({
                     <button
                       type="button"
                       onClick={() => {
+                        if (
+                          isGuest &&
+                          onRequireAuth &&
+                          !onRequireAuth(`enquire and bargain with ${shop.name}`)
+                        ) {
+                          return;
+                        }
                         setActiveShopId(shop.id);
                         setTab('inbox');
                       }}
                       className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
                     >
-                      Chat &amp; Bargain Price
+                      Enquire &amp; Bargain Price
                     </button>
                   </div>
 
@@ -301,6 +351,13 @@ export default function BuyerWorkspace({
                               type="button"
                               disabled={st.out}
                               onClick={() => {
+                                if (
+                                  isGuest &&
+                                  onRequireAuth &&
+                                  !onRequireAuth(`add ${p.name} to your cart`)
+                                ) {
+                                  return;
+                                }
                                 onUpdateCart(p.id, 1);
                                 notify(`Added ${p.name} to Cart (${totalCartCount + 1} items).`);
                               }}
@@ -311,14 +368,21 @@ export default function BuyerWorkspace({
                             <button
                               type="button"
                               disabled={st.out}
-                              onClick={() =>
+                              onClick={() => {
+                                if (
+                                  isGuest &&
+                                  onRequireAuth &&
+                                  !onRequireAuth(`purchase ${p.name}`)
+                                ) {
+                                  return;
+                                }
                                 onOpenCheckout({
                                   type: 'direct',
                                   shopId: shop.id,
                                   productId: p.id,
                                   qty: 1
-                                })
-                              }
+                                });
+                              }}
                               className="py-2 rounded-lg bg-emerald-700 text-white text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
                             >
                               Buy Direct
@@ -478,7 +542,6 @@ export default function BuyerWorkspace({
           </div>
 
           <div className="md:col-span-8 flex flex-col h-full">
-            {/* Top Chat Header with Always-Visible Arrival Call Number */}
             <div className="p-3 bg-slate-900 text-white space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-extrabold">
@@ -495,7 +558,6 @@ export default function BuyerWorkspace({
                 )}
               </div>
 
-              {/* Pinned Phone Number to Call When Product Arrives */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-800/90 px-3 py-1.5 rounded-xl border border-slate-700 text-[11px]">
                 <span className="flex items-center gap-1.5 text-emerald-300 font-bold">
                   <PhoneCall className="w-3.5 h-3.5" />
@@ -661,7 +723,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 4: MY ESCROW ORDERS — BUYER CAN TICK "RECEIVED" ANY TIME (EVEN BEFORE SELLER) */}
+      {/* TAB 4: MY ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
@@ -698,7 +760,6 @@ export default function BuyerWorkspace({
                     </span>
                   </div>
 
-                  {/* Buyer can tick "Confirm Received" immediately at any stage before release */}
                   {canConfirmReceipt && (
                     <div className="pt-2 border-t flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-500">
