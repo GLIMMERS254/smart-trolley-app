@@ -25,6 +25,8 @@ export default function CheckoutModal({
   const [pinInput, setPinInput] = useState('');
   const [pinningGps, setPinningGps] = useState(false);
   const [isRecordingDeliveryNote, setIsRecordingDeliveryNote] = useState(false);
+  const [stkLoading, setStkLoading] = useState(false);
+  const [stkStatusText, setStkStatusText] = useState('');
   const deliveryRecRef = useRef(null);
 
   if (!modal || !shop) return null;
@@ -141,6 +143,9 @@ export default function CheckoutModal({
       notify('Enter delivery location and arrival phone number.');
       return;
     }
+
+    const orderCode = `ORD-${Math.floor(10000 + Math.random() * 90000)}`;
+
     if (method === 'wallet') {
       if (walletBalance < breakdown.buyerGrossTotal) {
         notify('Insufficient Buyer Wallet balance.');
@@ -151,23 +156,66 @@ export default function CheckoutModal({
         notify('Invalid 4-Digit Wallet Security PIN.');
         return;
       }
+      onConfirmOrder({
+        orderCode,
+        location: location.trim(),
+        deliveryNote: deliveryNote.trim(),
+        phone: phone.trim(),
+        paymentLabel: 'Smart Trolley Wallet (Encrypted PIN Verified)',
+        usedWallet: true,
+        breakdown
+      });
+      setPinInput('');
+      setDeliveryNote('');
+      return;
     }
-    onConfirmOrder({
-      orderCode: `ORD-${Math.floor(10000 + Math.random() * 90000)}`,
-      location: location.trim(),
-      deliveryNote: deliveryNote.trim(),
-      phone: phone.trim(),
-      paymentLabel:
-        method === 'wallet'
-          ? 'Smart Trolley Wallet (Encrypted PIN Verified)'
-          : method === 'mpesa_till'
-          ? 'M-Pesa Paybill / Till Escrow'
-          : 'M-Pesa STK Push Escrow',
-      usedWallet: method === 'wallet',
-      breakdown
-    });
-    setPinInput('');
-    setDeliveryNote('');
+
+    setStkLoading(true);
+    setStkStatusText(`Sending M-Pesa STK Push prompt to ${phone.trim()}...`);
+    try {
+      const response = await fetch('/api/mpesa/stkpush', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: phone.trim(),
+          amount: breakdown.buyerGrossTotal,
+          orderCode,
+          shopName: shop.name,
+          callbackBaseUrl: typeof window !== 'undefined' ? window.location.origin : ''
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || 'M-Pesa STK Push failed.');
+      }
+
+      const darajaRef = data.CheckoutRequestID || `DAR-${Date.now()}`;
+      if (notify) {
+        notify(
+          data.mode === 'sandbox_demo'
+            ? `M-Pesa Sandbox STK Sent (${darajaRef})! Locking ${formatKES(breakdown.buyerGrossTotal)} in escrow.`
+            : `Check your phone (${phone.trim()}) and enter your M-Pesa PIN! Ref: ${darajaRef}`
+        );
+      }
+
+      onConfirmOrder({
+        orderCode,
+        location: location.trim(),
+        deliveryNote: deliveryNote.trim(),
+        phone: phone.trim(),
+        paymentLabel: `Safaricom M-Pesa STK (${darajaRef})`,
+        usedWallet: false,
+        breakdown
+      });
+      setPinInput('');
+      setDeliveryNote('');
+    } catch (err) {
+      if (notify) notify(err.message || 'Could not send M-Pesa STK Push.');
+    } finally {
+      setStkLoading(false);
+      setStkStatusText('');
+    }
   };
 
   return (
@@ -227,7 +275,6 @@ export default function CheckoutModal({
             />
           </div>
 
-          {/* Buyer Delivery Part: Type OR Voice Note */}
           <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-extrabold text-sky-950">
@@ -264,13 +311,13 @@ export default function CheckoutModal({
 
           <div>
             <label className="block font-bold text-slate-700 mb-1">
-              Phone Number to Call on Arrival *
+              M-Pesa &amp; Arrival Phone Number *
             </label>
             <input
               required
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="Phone Number to Call on Arrival *"
+              placeholder="0712345678 or +2547..."
               className="w-full px-3 py-2 border rounded-xl font-bold"
             />
           </div>
@@ -305,11 +352,20 @@ export default function CheckoutModal({
             />
           )}
 
+          {stkStatusText && (
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold text-center">
+              {stkStatusText}
+            </div>
+          )}
+
           <button
             type="submit"
-            className="w-full py-3 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer"
+            disabled={stkLoading}
+            className="w-full py-3 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer disabled:opacity-60"
           >
-            Pay Once &amp; Lock {formatKES(breakdown.buyerGrossTotal)} in Escrow
+            {stkLoading
+              ? 'Sending M-Pesa Prompt to Phone...'
+              : `Pay Once & Lock ${formatKES(breakdown.buyerGrossTotal)} in Escrow`}
           </button>
         </form>
       </div>
