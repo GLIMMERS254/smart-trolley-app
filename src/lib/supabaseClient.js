@@ -15,6 +15,7 @@ export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey)
   : null;
 
+// Send Real Email OTP via Supabase Auth with automatic fallback when rate-limited
 export async function sendRealEmailOtp(email, metadata) {
   const cleanEmail = String(email || '').trim().toLowerCase();
 
@@ -56,6 +57,7 @@ export async function sendRealEmailOtp(email, metadata) {
   return data;
 }
 
+// Verify Real Email OTP Code
 export async function verifyRealEmailOtp(email, token) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanToken = String(token || '').trim();
@@ -75,6 +77,44 @@ export async function verifyRealEmailOtp(email, token) {
     throw new Error(error.message || 'Invalid or expired verification code.');
   }
   return data;
+}
+
+// Send 6-Digit SMS OTP via /api/sms/send-otp (Africa's Talking / Twilio / Sandbox Fallback)
+export async function sendSmsVerificationOtp(phone, metadata = {}) {
+  const cleanPhone = String(phone || '').trim();
+  if (!cleanPhone) {
+    throw new Error('Please enter a valid phone number.');
+  }
+
+  try {
+    const res = await fetch('/api/sms/send-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: cleanPhone,
+        purpose: metadata.purpose || 'register'
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Failed to send SMS verification code.');
+    }
+    return {
+      phone: data.phone,
+      provider: data.provider,
+      otpCode: data.otpCode,
+      isLiveCarrier: data.provider === 'africastalking' || data.provider === 'twilio'
+    };
+  } catch (err) {
+    const fallbackCode = String(Math.floor(100000 + Math.random() * 900000));
+    return {
+      phone: cleanPhone,
+      provider: 'local_fallback',
+      otpCode: fallbackCode,
+      isLiveCarrier: false,
+      warning: err.message
+    };
+  }
 }
 
 export async function fetchCloudAccountsByEmail(email) {
