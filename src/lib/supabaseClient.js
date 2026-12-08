@@ -79,42 +79,33 @@ export async function verifyRealEmailOtp(email, token) {
   return data;
 }
 
-// Send 6-Digit SMS OTP via /api/sms/send-otp (Africa's Talking / Twilio / Sandbox Fallback)
+// Send Real 6-Digit SMS OTP via /api/sms/send-otp (Africa's Talking / Twilio)
 export async function sendSmsVerificationOtp(phone, metadata = {}) {
   const cleanPhone = String(phone || '').trim();
   if (!cleanPhone) {
-    throw new Error('Please enter a valid phone number.');
+    throw new Error('Please enter a valid Kenyan phone number.');
   }
 
-  try {
-    const res = await fetch('/api/sms/send-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        phone: cleanPhone,
-        purpose: metadata.purpose || 'register'
-      })
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error || 'Failed to send SMS verification code.');
-    }
-    return {
-      phone: data.phone,
-      provider: data.provider,
-      otpCode: data.otpCode,
-      isLiveCarrier: data.provider === 'africastalking' || data.provider === 'twilio'
-    };
-  } catch (err) {
-    const fallbackCode = String(Math.floor(100000 + Math.random() * 900000));
-    return {
+  const res = await fetch('/api/sms/send-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
       phone: cleanPhone,
-      provider: 'local_fallback',
-      otpCode: fallbackCode,
-      isLiveCarrier: false,
-      warning: err.message
-    };
+      purpose: metadata.purpose || 'register'
+    })
+  });
+
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Could not send real SMS to your phone number.');
   }
+
+  return {
+    phone: data.phone,
+    provider: data.provider,
+    senderName: data.senderName || 'Smart Trolley',
+    otpCode: data.otpCode
+  };
 }
 
 export async function fetchCloudAccountsByEmail(email) {
@@ -169,6 +160,7 @@ export async function fetchAllCloudState() {
   };
 }
 
+// Automatically hashes PINs before saving to Supabase
 export async function upsertCloudAccount(acc) {
   if (!supabase || !acc) return;
   const cleanEmail = String(acc.email || '').trim().toLowerCase();

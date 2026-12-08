@@ -1,5 +1,5 @@
-// Vercel Serverless Function: Kenyan SMS OTP Sender (Africa's Talking / Twilio + Sandbox Fallback)
-// Normalizes +254 / 07 / 01 numbers and sends a 6-digit verification code via SMS.
+// Vercel Serverless Function: Real Kenyan Carrier SMS OTP Sender
+// Sends real SMS messages branded as "Smart Trolley" via Africa's Talking or Twilio.
 
 function normalizeKenyanPhone(rawPhone) {
   const digits = String(rawPhone || '').replace(/\D/g, '');
@@ -33,18 +33,17 @@ export default async function handler(req, res) {
     }
 
     const otpCode = String(Math.floor(100000 + Math.random() * 900000));
-    const messageText = `Smart Trolley Kenya: Your ${
-      purpose === 'reset_pin' ? 'PIN reset' : 'verification'
-    } code is ${otpCode}. Valid for 10 minutes.`;
+    const actionLabel = purpose === 'reset_pin' ? 'PIN reset' : 'verification';
+    const messageText = `Smart Trolley: Your ${actionLabel} code is ${otpCode}. Do not share this code with anyone. Valid for 10 minutes.`;
 
-    // Option 1: Africa's Talking SMS API (Popular in Kenya)
+    // 1. Africa's Talking Real Kenyan Carrier SMS (Safaricom / Airtel / Telkom)
     const atApiKey = process.env.AFRICASTALKING_API_KEY;
-    const atUsername = process.env.AFRICASTALKING_USERNAME || 'sandbox';
-    const atSenderId = process.env.AFRICASTALKING_SENDER_ID || '';
+    const atUsername = process.env.AFRICASTALKING_USERNAME;
+    const atSenderId = process.env.AFRICASTALKING_SENDER_ID || 'SmartTrolley';
 
-    if (atApiKey) {
+    if (atApiKey && atUsername) {
       const atEndpoint =
-        atUsername === 'sandbox'
+        atUsername.toLowerCase() === 'sandbox'
           ? 'https://api.sandbox.africastalking.com/version1/messaging'
           : 'https://api.africastalking.com/version1/messaging';
 
@@ -53,7 +52,10 @@ export default async function handler(req, res) {
         to: formattedPhone,
         message: messageText
       });
-      if (atSenderId) formParams.append('from', atSenderId);
+
+      if (atSenderId && atUsername.toLowerCase() !== 'sandbox') {
+        formParams.append('from', atSenderId);
+      }
 
       const atRes = await fetch(atEndpoint, {
         method: 'POST',
@@ -66,22 +68,32 @@ export default async function handler(req, res) {
       });
 
       const atData = await atRes.json();
-      if (!atRes.ok) {
-        throw new Error(atData?.SMSMessageData?.Message || "Africa's Talking SMS failed.");
+      const recipient = atData?.SMSMessageData?.Recipients?.[0];
+
+      if (
+        !atRes.ok ||
+        (recipient && recipient.statusCode !== 101 && recipient.status !== 'Success')
+      ) {
+        throw new Error(
+          recipient?.status ||
+            atData?.SMSMessageData?.Message ||
+            "Africa's Talking SMS delivery failed."
+        );
       }
 
       return res.status(200).json({
         ok: true,
         provider: 'africastalking',
+        senderName: atSenderId,
         phone: formattedPhone,
         otpCode
       });
     }
 
-    // Option 2: Twilio SMS API
+    // 2. Twilio Real SMS API (Supports Alphanumeric Sender ID "SmartTrolley" in Kenya)
     const twilioSid = process.env.TWILIO_ACCOUNT_SID;
     const twilioToken = process.env.TWILIO_AUTH_TOKEN;
-    const twilioFrom = process.env.TWILIO_PHONE_NUMBER;
+    const twilioFrom = process.env.TWILIO_SENDER_ID || process.env.TWILIO_PHONE_NUMBER;
 
     if (twilioSid && twilioToken && twilioFrom) {
       const auth = Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
@@ -105,29 +117,27 @@ export default async function handler(req, res) {
 
       const twData = await twRes.json();
       if (!twRes.ok) {
-        throw new Error(twData?.message || 'Twilio SMS failed.');
+        throw new Error(twData?.message || 'Twilio SMS delivery failed.');
       }
 
       return res.status(200).json({
         ok: true,
         provider: 'twilio',
+        senderName: twilioFrom,
         phone: formattedPhone,
         otpCode
       });
     }
 
-    // Option 3: Instant Sandbox Demo Fallback (Works immediately with zero paid SMS credits)
-    return res.status(200).json({
-      ok: true,
-      provider: 'sandbox_instant',
-      phone: formattedPhone,
-      otpCode,
-      note: 'Add AFRICASTALKING_API_KEY or TWILIO_ACCOUNT_SID in Vercel for live carrier SMS delivery.'
+    return res.status(503).json({
+      ok: false,
+      error:
+        'Real SMS gateway is not configured yet. Add AFRICASTALKING_API_KEY & AFRICASTALKING_USERNAME (or Twilio keys) in Vercel Environment Variables.'
     });
   } catch (err) {
     return res.status(500).json({
       ok: false,
-      error: err.message || 'Failed to send SMS verification code.'
+      error: err.message || 'Failed to send real SMS verification code.'
     });
   }
 }

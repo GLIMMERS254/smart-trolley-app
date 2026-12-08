@@ -287,14 +287,9 @@ export default function AuthPortal({
         setAuthPurpose(purpose);
         setOtpCode('');
         setExpectedSmsOtp(smsRes.otpCode);
-        if (!smsRes.isLiveCarrier) {
-          setFallbackOtpHint(smsRes.otpCode);
-          setStatusMsg(
-            `SMS Verification Code ready for ${smsRes.phone}: ${smsRes.otpCode}`
-          );
-        } else {
-          setStatusMsg(`6-digit SMS verification code sent to ${smsRes.phone}.`);
-        }
+        setStatusMsg(
+          `Real SMS sent from "${smsRes.senderName}" to ${smsRes.phone}. Check your phone messages!`
+        );
         setStage('otp_verify');
       } else {
         const res = await sendRealEmailOtp(targetEmail, { purpose, role: roleToRegister });
@@ -304,7 +299,7 @@ export default function AuthPortal({
           setFallbackOtpHint(res.instantCode);
           setStatusMsg(`Email verification code ready for ${targetEmail}: ${res.instantCode}`);
         } else {
-          setStatusMsg(`Verification code sent to ${targetEmail}. Check your inbox.`);
+          setStatusMsg(`Verification code sent to ${targetEmail}. Check your email inbox.`);
         }
         setStage('otp_verify');
       }
@@ -886,30 +881,30 @@ export default function AuthPortal({
 
               <div className="space-y-2 pt-1">
                 <label className="block text-xs font-extrabold text-slate-700">
-                  Choose Verification Method:
+                  Where do you want to receive your 6-digit verification code?
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setVerifyChannel('email')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
                       verifyChannel === 'email'
                         ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700'
+                        : 'bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    Verify via Email OTP
+                    Get Code in Email
                   </button>
                   <button
                     type="button"
                     onClick={() => setVerifyChannel('sms')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
                       verifyChannel === 'sms'
                         ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-slate-700'
+                        : 'bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    Verify via SMS Code
+                    Get Code on Phone (SMS)
                   </button>
                 </div>
               </div>
@@ -922,8 +917,8 @@ export default function AuthPortal({
                 {loading
                   ? 'Sending Verification Code...'
                   : verifyChannel === 'sms'
-                  ? `Send 6-Digit SMS Code to ${regPhone || 'Phone'}`
-                  : 'Send Email Verification Code'}
+                  ? `Send Real SMS Code to ${regPhone || 'Phone Number'}`
+                  : `Send Verification Code to ${regEmail || 'Email'}`}
               </button>
             </form>
           )}
@@ -933,8 +928,8 @@ export default function AuthPortal({
               <div className="flex justify-between items-center">
                 <h3 className="text-lg font-extrabold">
                   {verifyChannel === 'sms'
-                    ? 'Verify Your Phone Number (SMS)'
-                    : 'Verify Your Email Address'}
+                    ? 'Enter SMS Code Sent to Your Phone'
+                    : 'Enter Code Sent to Your Email'}
                 </h3>
                 <button
                   type="button"
@@ -948,28 +943,27 @@ export default function AuthPortal({
                 </button>
               </div>
               <p className="text-xs text-slate-600">
-                Enter the 6-digit verification code sent via{' '}
-                <strong>{verifyChannel === 'sms' ? 'SMS' : 'Email'}</strong> to{' '}
-                <strong>
-                  {verifyChannel === 'sms'
-                    ? regPhone || loginEmail
-                    : authPurpose === 'register'
-                    ? regEmail
-                    : loginEmail}
-                </strong>
-                .
+                {verifyChannel === 'sms' ? (
+                  <>
+                    Enter the 6-digit SMS code sent from <strong>Smart Trolley</strong> to{' '}
+                    <strong>{regPhone || loginEmail}</strong>.
+                  </>
+                ) : (
+                  <>
+                    Enter the 6-digit code sent to{' '}
+                    <strong>{authPurpose === 'register' ? regEmail : loginEmail}</strong>.
+                  </>
+                )}
               </p>
               <div className="flex gap-2">
                 <input
                   maxLength={10}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder={
-                    verifyChannel === 'sms' ? 'Enter 6-Digit SMS Code' : 'Enter Email OTP Code'
-                  }
+                  placeholder={verifyChannel === 'sms' ? '6-Digit SMS Code' : '6-Digit Email Code'}
                   className="flex-1 px-3.5 py-2.5 text-sm border rounded-xl font-mono font-bold tracking-widest"
                 />
-                {fallbackOtpHint && (
+                {verifyChannel === 'email' && fallbackOtpHint && (
                   <button
                     type="button"
                     onClick={() => setOtpCode(fallbackOtpHint)}
@@ -992,8 +986,8 @@ export default function AuthPortal({
                   className="font-extrabold text-sky-700 hover:underline cursor-pointer"
                 >
                   {verifyChannel === 'sms'
-                    ? 'Switch & send code via Email instead →'
-                    : 'Switch & send code via SMS instead →'}
+                    ? 'Did not get SMS? Get code in Email instead →'
+                    : 'Did not get Email? Get code on Phone (SMS) instead →'}
                 </button>
               </div>
               <button
