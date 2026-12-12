@@ -438,7 +438,7 @@ export default function App() {
     );
   }
 
-  // Shop / Seller portal still requires Seller authentication upfront
+  // Shop / Seller portal requires Seller authentication upfront
   if (isShopWeb && !currentAccount) {
     return (
       <div className="min-h-screen flex flex-col pb-10">
@@ -578,6 +578,9 @@ export default function App() {
     setCart((prev) => {
       const copy = { ...prev };
       delete copy[prodId];
+      Object.keys(copy).forEach((k) => {
+        if (k.startsWith(`${prodId}::`)) delete copy[k];
+      });
       return copy;
     });
     notify('Product removed completely from your shop.');
@@ -721,14 +724,28 @@ export default function App() {
     shops[0] ||
     null;
 
+  // Supports multi-pack variant prices (`overridePrice` on direct buy & `overrideSubtotal` on cart)
   const modalSubtotal = (() => {
     if (!checkoutModal || !modalShop) return 0;
     if (checkoutModal.type === 'direct') {
+      if (typeof checkoutModal.overridePrice === 'number' && checkoutModal.overridePrice > 0) {
+        return checkoutModal.overridePrice * (checkoutModal.qty || 1);
+      }
       const p = modalShop.products.find((x) => x.id === checkoutModal.productId);
       return (p?.price || 0) * (checkoutModal.qty || 1);
     }
     if (checkoutModal.type === 'cart') {
-      return modalShop.products.reduce((s, p) => s + p.price * (cart[p.id] || 0), 0);
+      if (typeof checkoutModal.overrideSubtotal === 'number' && checkoutModal.overrideSubtotal > 0) {
+        return checkoutModal.overrideSubtotal;
+      }
+      return modalShop.products.reduce((s, p) => {
+        let sum = s + p.price * (cart[p.id] || 0);
+        (p.sizeTiers || []).forEach((tier, idx) => {
+          const vQty = Number(cart[`${p.id}::${idx}`] || 0);
+          if (vQty > 0) sum += Number(tier.price || p.price || 0) * vQty;
+        });
+        return sum;
+      }, 0);
     }
     if (checkoutModal.type === 'request') {
       return (
@@ -784,10 +801,11 @@ export default function App() {
     upsertCloudOrder(newOrd);
     setSellerLocked((b) => b + breakdown.sellerNetTarget);
 
+    const variantInfo = checkoutModal.variantLabel ? ` (${checkoutModal.variantLabel})` : '';
     handleSendChat(modalShop.id, 'buyer', {
       type: 'order_paid_notice',
       arrivalPhone: phone,
-      text: `✅ Paid Once in Escrow (${orderCode} • ${txn.txCode}): ${formatKES(
+      text: `✅ Paid Once in Escrow (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
         breakdown.buyerGrossTotal
       )}. Drop-off: ${location}. 📞 Call on Arrival: ${phone}${
         deliveryNote ? ` • Note: ${deliveryNote}` : ''

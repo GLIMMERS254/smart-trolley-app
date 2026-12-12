@@ -7,7 +7,9 @@ import {
   ShieldAlert,
   Trash2,
   Mic,
-  Square
+  Square,
+  Plus,
+  Layers
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
@@ -29,7 +31,6 @@ export default function SellerWorkspace({
   auditLogs,
   lockedBalance,
   clearedBalance,
-  walletPin,
   onWithdrawCleared,
   onTriggerSuccessRedirect
 }) {
@@ -51,10 +52,11 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Real Product Creation State + Voice Recognition State
+  // Real Product Creation State + Multi-Pack Variants with Individual Photos
   const [entryMode, setEntryMode] = useState('voice');
   const [prodName, setProdName] = useState('');
   const [prodDescriptionText, setProdDescriptionText] = useState('');
+  const [prodVariants, setProdVariants] = useState([]);
   const [prodDeliveryText, setProdDeliveryText] = useState(
     'Free delivery within town, Buyer caters outside'
   );
@@ -103,6 +105,21 @@ export default function SellerWorkspace({
     setOpenDays((prev) =>
       prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
     );
+  };
+
+  const addVariantRow = () => {
+    setProdVariants((prev) => [
+      ...prev,
+      { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, size: '', price: '', image: '' }
+    ]);
+  };
+
+  const updateVariantRow = (id, patch) => {
+    setProdVariants((prev) => prev.map((v) => (v.id === id ? { ...v, ...patch } : v)));
+  };
+
+  const removeVariantRow = (id) => {
+    setProdVariants((prev) => prev.filter((v) => v.id !== id));
   };
 
   const chatThreadList = (() => {
@@ -231,6 +248,29 @@ export default function SellerWorkspace({
     }
   };
 
+  // Extracts Pack / Size Variants (e.g. "10 roll pack @ 420, 4 roll pack @ 180, single roll @ 50")
+  const extractSizeTiersFromText = (nameStr, descStr) => {
+    const combined = `${nameStr} ${descStr}`;
+    const tiers = [];
+    const pairRegex =
+      /(\d+(?:\.\d+)?\s*(?:roll\s*pack|rolls?|kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)s?|\b(?:single\s*roll|single|small|medium|large|whole|half|quarter)\b)\s*(?:@|at|for|=|-|:|is)?\s*(?:kes|ksh)?\s*(\d[\d,]*)/gi;
+    let match;
+    while ((match = pairRegex.exec(combined)) !== null) {
+      const rawLabel = match[1].trim();
+      const sizeLabel = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+      const numericPrice = Number(match[2].replace(/,/g, ''));
+      if (numericPrice > 0 && !tiers.some((t) => t.size.toLowerCase() === sizeLabel.toLowerCase())) {
+        tiers.push({
+          id: `tier-${tiers.length}-${Date.now()}`,
+          size: sizeLabel,
+          price: numericPrice,
+          image: ''
+        });
+      }
+    }
+    return tiers;
+  };
+
   const applyVoiceTranscriptToProduct = (spokenRaw) => {
     const clean = String(spokenRaw || '').trim();
     if (!clean) return;
@@ -250,17 +290,21 @@ export default function SellerWorkspace({
     const spokenDelivery = deliverySplit ? deliverySplit[2].trim() : '';
 
     const firstPriceIdx = mainPart.search(
-      /(\d+(?:\.\d+)?\s*(?:kg|g|l|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)|@|\bat\b|\bfor\b|\bprice\b|\d{2,6})/i
+      /(\d+(?:\.\d+)?\s*(?:roll|rolls|kg|g|l|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)|\bsingle\b|@|\bat\b|\bfor\b|\bprice\b|\d{2,6})/i
     );
 
+    let extractedName = prodName;
+    let extractedPrices = mainPart;
+
     if (firstPriceIdx > 1) {
-      const extractedName = mainPart
+      extractedName = mainPart
         .slice(0, firstPriceIdx)
         .replace(/[,:-]+$/, '')
         .trim();
-      const extractedPrices = mainPart.slice(firstPriceIdx).trim();
+      extractedPrices = mainPart.slice(firstPriceIdx).trim();
       if (extractedName) {
-        setProdName(extractedName.charAt(0).toUpperCase() + extractedName.slice(1));
+        extractedName = extractedName.charAt(0).toUpperCase() + extractedName.slice(1);
+        setProdName(extractedName);
       }
       if (extractedPrices) {
         setProdDescriptionText(extractedPrices);
@@ -269,9 +313,22 @@ export default function SellerWorkspace({
       const words = mainPart.split(' ');
       if (!prodName.trim() && words.length > 0) {
         const guessName = words.slice(0, Math.min(3, words.length)).join(' ');
-        setProdName(guessName.charAt(0).toUpperCase() + guessName.slice(1));
+        extractedName = guessName.charAt(0).toUpperCase() + guessName.slice(1);
+        setProdName(extractedName);
       }
       setProdDescriptionText(mainPart);
+    }
+
+    const parsedTiers = extractSizeTiersFromText(extractedName, extractedPrices);
+    if (parsedTiers.length > 0) {
+      setProdVariants((prev) =>
+        parsedTiers.map((pt) => {
+          const existing = prev.find((old) => old.size.toLowerCase() === pt.size.toLowerCase());
+          return existing
+            ? { ...existing, size: pt.size, price: String(pt.price) }
+            : { id: pt.id, size: pt.size, price: String(pt.price), image: '' };
+        })
+      );
     }
 
     if (spokenDelivery) {
@@ -313,7 +370,7 @@ export default function SellerWorkspace({
         setIsRecordingVoice(true);
         setVoiceTranscript('');
         setVoiceStatus(
-          'Listening... Say the product name, sizes & prices (e.g. "Mwea Rice 1kg at 220, 5kg at 1050, free delivery in town").'
+          'Listening... Say product & pack prices (e.g. "Hanan Tissue Paper single roll at 50, 4 roll pack at 180, 10 roll pack at 420").'
         );
       };
 
@@ -337,13 +394,15 @@ export default function SellerWorkspace({
         setVoiceStatus(
           event.error === 'not-allowed'
             ? 'Microphone permission blocked. Allow microphone access in your browser.'
-            : 'Stopped listening. Review your translated product details below.'
+            : 'Stopped listening. Review your translated product & pack photos below.'
         );
       };
 
       recognition.onend = () => {
         setIsRecordingVoice(false);
-        setVoiceStatus('Voice translated! Confirm the details below, upload photo, and post.');
+        setVoiceStatus(
+          'Voice translated! You can attach individual photos for each pack size below.'
+        );
       };
 
       recognitionRef.current = recognition;
@@ -354,32 +413,34 @@ export default function SellerWorkspace({
     }
   };
 
-  const analyzeProductAndDelivery = (nameStr, descStr, deliveryStr) => {
-    const combined = `${nameStr} ${descStr}`;
-    const tiers = [];
-    const pairRegex =
-      /(\d+(?:\.\d+)?\s*(?:kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)s?|\b(?:small|medium|large|single|whole|half|quarter)\b)\s*(?:@|at|for|=|-|:|is)?\s*(?:kes|ksh)?\s*(\d[\d,]*)/gi;
-    let match;
-    while ((match = pairRegex.exec(combined)) !== null) {
-      const sizeLabel = match[1].trim();
-      const numericPrice = Number(match[2].replace(/,/g, ''));
-      if (numericPrice > 0 && !tiers.some((t) => t.size.toLowerCase() === sizeLabel.toLowerCase())) {
-        tiers.push({ size: sizeLabel, price: numericPrice });
-      }
+  const analyzeProductAndDelivery = (nameStr, descStr, deliveryStr, explicitVariants = []) => {
+    // 1. Prefer explicit variant rows (with their individual photos) if filled
+    const cleanExplicit = (explicitVariants || [])
+      .filter((v) => String(v.size || '').trim() && Number(v.price) > 0)
+      .map((v) => ({
+        size: String(v.size).trim(),
+        price: Number(v.price),
+        image: v.image || ''
+      }));
+
+    let tiers = cleanExplicit;
+
+    // 2. Otherwise parse from description text
+    if (tiers.length === 0) {
+      tiers = extractSizeTiersFromText(nameStr, descStr).map((t) => ({
+        size: t.size,
+        price: t.price,
+        image: ''
+      }));
     }
 
     if (tiers.length === 0) {
+      const combined = `${nameStr} ${descStr}`;
       const fallbackNum = combined.match(/(?:@|at|for|kes|ksh|price)?\s*(\d[\d,]{1,6})/i);
       const basePrice = fallbackNum ? Number(fallbackNum[1].replace(/,/g, '')) : 0;
       if (basePrice > 0) {
-        tiers.push({ size: 'Standard Unit', price: basePrice });
+        tiers.push({ size: 'Standard Unit', price: basePrice, image: '' });
       }
-    }
-
-    if (tiers.length === 1 && /^1\s*kg/i.test(tiers[0].size)) {
-      const p1 = tiers[0].price;
-      tiers.push({ size: '5kg', price: p1 * 5 });
-      tiers.push({ size: '25kg', price: p1 * 25 });
     }
 
     const delLower = String(deliveryStr || '').toLowerCase();
@@ -387,9 +448,12 @@ export default function SellerWorkspace({
     const feeMatch = delLower.match(/(?:kes|ksh)?\s*(\d[\d,]*)/i);
     const parsedFee = feeMatch ? Number(feeMatch[1].replace(/,/g, '')) : 0;
 
+    const firstVariantWithPhoto = tiers.find((t) => t.image)?.image || '';
+
     return {
       basePrice: tiers[0]?.price || 0,
       sizeTiers: tiers,
+      primaryImage: prodImage || firstVariantWithPhoto,
       sizeSummary: tiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • '),
       deliverySummary: deliveryStr.trim() || (isFree ? 'Free Delivery' : 'Buyer Caters Delivery'),
       isFreeDelivery: isFree && parsedFee === 0,
@@ -397,7 +461,12 @@ export default function SellerWorkspace({
     };
   };
 
-  const liveAnalysis = analyzeProductAndDelivery(prodName, prodDescriptionText, prodDeliveryText);
+  const liveAnalysis = analyzeProductAndDelivery(
+    prodName,
+    prodDescriptionText,
+    prodDeliveryText,
+    prodVariants
+  );
 
   const getStockLabel = (product) => {
     const tier = product.stockTier;
@@ -824,7 +893,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS & INVENTORY */}
+      {/* TAB 1: PRODUCTS & INVENTORY (WITH MULTI-PACK VARIANTS & INDIVIDUAL PACK PHOTOS) */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5">
@@ -854,10 +923,11 @@ export default function SellerWorkspace({
                   deliveryPolicyText: liveAnalysis.deliverySummary,
                   stockTier: prodStockTier,
                   stock: units,
-                  image: prodImage
+                  image: liveAnalysis.primaryImage
                 });
                 setProdName('');
                 setProdDescriptionText('');
+                setProdVariants([]);
                 setProdDeliveryText('Free delivery within town, Buyer caters outside');
                 setProdStockTier('large');
                 setProdStock('40');
@@ -865,7 +935,7 @@ export default function SellerWorkspace({
                 setVoiceTranscript('');
                 setVoiceStatus('');
                 if (onTriggerSuccessRedirect) {
-                  onTriggerSuccessRedirect('Product Confirmed & Published Live!');
+                  onTriggerSuccessRedirect('Product & Pack Options Confirmed & Published Live!');
                 }
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
@@ -898,7 +968,8 @@ export default function SellerWorkspace({
                 <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-sky-950">
-                      Say product name, sizes &amp; prices — it translates automatically:
+                      Say product &amp; pack sizes — e.g. &ldquo;Hanan Tissue Paper single roll at
+                      50, 4 roll pack at 180, 10 roll pack at 420&rdquo;:
                     </span>
                     <button
                       type="button"
@@ -935,28 +1006,139 @@ export default function SellerWorkspace({
                 required
                 value={prodName}
                 onChange={(e) => setProdName(e.target.value)}
-                placeholder="Product Name (e.g. Samsung A55 5G 256GB) *"
+                placeholder="Product Name (e.g. Hanan Tissue Paper) *"
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
-              <textarea
-                rows={2}
-                required
-                value={prodDescriptionText}
-                onChange={(e) => setProdDescriptionText(e.target.value)}
-                placeholder="Price & options e.g. 128GB @ 42000, 256GB @ 46500 *"
-                className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
-              />
+
+              {prodVariants.length === 0 && (
+                <textarea
+                  rows={2}
+                  required={prodVariants.length === 0}
+                  value={prodDescriptionText}
+                  onChange={(e) => setProdDescriptionText(e.target.value)}
+                  placeholder="Sizes & prices e.g. Single Roll @ 50, 4 Roll Pack @ 180, 10 Roll Pack @ 420 *"
+                  className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
+                />
+              )}
+
+              {/* MULTI-PACK / VARIANT BUILDER WITH INDIVIDUAL PHOTOS PER PACK */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
+                    <Layers className="w-3.5 h-3.5 text-sky-700" />
+                    Pack Sizes / Options &amp; Individual Photos
+                  </span>
+                  <button
+                    type="button"
+                    onClick={addVariantRow}
+                    className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> Add Pack Option
+                  </button>
+                </div>
+
+                {prodVariants.length === 0 ? (
+                  <p className="text-[10px] text-slate-500">
+                    Have multiple packs (e.g. <strong>Single Roll</strong>,{' '}
+                    <strong>4 Roll Pack</strong>, <strong>10 Roll Pack</strong>) and want separate
+                    photos for each? Click <strong>+ Add Pack Option</strong>.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {prodVariants.map((v, idx) => (
+                      <div
+                        key={v.id}
+                        className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            required
+                            value={v.size}
+                            onChange={(e) => updateVariantRow(v.id, { size: e.target.value })}
+                            placeholder={
+                              idx === 0
+                                ? 'e.g. Single Roll'
+                                : idx === 1
+                                ? 'e.g. 4 Roll Pack'
+                                : 'e.g. 10 Roll Pack'
+                            }
+                            className="flex-1 px-2.5 py-1.5 text-xs border rounded-lg font-bold"
+                          />
+                          <input
+                            required
+                            type="number"
+                            value={v.price}
+                            onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
+                            placeholder="KES Price"
+                            className="w-24 px-2.5 py-1.5 text-xs border rounded-lg font-extrabold"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeVariantRow(v.id)}
+                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Remove Pack Option"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <label className="px-2 py-1 rounded bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer">
+                              <Camera className="w-3 h-3" /> Camera
+                              <input
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                onChange={(e) =>
+                                  handleFileToDataUrl(e.target.files?.[0], (imgUrl) =>
+                                    updateVariantRow(v.id, { image: imgUrl })
+                                  )
+                                }
+                                className="hidden"
+                              />
+                            </label>
+                            <label className="px-2 py-1 rounded border bg-slate-50 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer">
+                              <ImageIcon className="w-3 h-3" /> Pack Photo
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) =>
+                                  handleFileToDataUrl(e.target.files?.[0], (imgUrl) =>
+                                    updateVariantRow(v.id, { image: imgUrl })
+                                  )
+                                }
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
+                          {v.image ? (
+                            <img
+                              src={v.image}
+                              alt={v.size}
+                              className="w-9 h-9 rounded-lg object-cover border border-emerald-500"
+                            />
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Optional photo</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <input
                 required
                 value={prodDeliveryText}
                 onChange={(e) => setProdDeliveryText(e.target.value)}
-                placeholder="Delivery rule e.g. Free within Nairobi CBD, Buyer pays KES 150 outside *"
+                placeholder="Delivery rule e.g. Free within town, Buyer pays KES 150 outside *"
                 className="w-full px-3 py-2 text-xs border rounded-xl"
               />
 
               {liveAnalysis.basePrice > 0 && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
-                  <div className="font-extrabold">Confirm Translated Product &amp; Price:</div>
+                  <div className="font-extrabold">Confirm Translated Product &amp; Packs:</div>
                   <div className="font-bold text-emerald-800">
                     {prodName || 'Product'}: {liveAnalysis.sizeSummary}
                   </div>
@@ -1018,7 +1200,7 @@ export default function SellerWorkspace({
                   onClick={() => prodCamRef.current?.click()}
                   className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <Camera className="w-3.5 h-3.5" /> Take Photo
+                  <Camera className="w-3.5 h-3.5" /> Main Photo
                 </button>
                 <input
                   ref={prodGalRef}
@@ -1032,7 +1214,7 @@ export default function SellerWorkspace({
                   onClick={() => prodGalRef.current?.click()}
                   className="px-3 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <ImageIcon className="w-3.5 h-3.5" /> Upload Image
+                  <ImageIcon className="w-3.5 h-3.5" /> Upload Cover
                 </button>
                 {prodImage && (
                   <img
@@ -1097,6 +1279,29 @@ export default function SellerWorkspace({
                         <Trash2 className="w-3 h-3" /> Remove
                       </button>
                     </div>
+
+                    {/* Show Pack Variant Thumbnails if product has multiple packs */}
+                    {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {p.sizeTiers.map((t, i) => (
+                          <div
+                            key={`${p.id}-tier-${i}`}
+                            className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border text-[10px] font-bold"
+                          >
+                            {t.image && (
+                              <img
+                                src={t.image}
+                                alt={t.size}
+                                className="w-5 h-5 rounded object-cover"
+                              />
+                            )}
+                            <span>
+                              {t.size}: <strong className="text-emerald-800">{formatKES(t.price)}</strong>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap gap-1">
                       {[
@@ -1297,9 +1502,7 @@ export default function SellerWorkspace({
                             type="button"
                             onClick={() => {
                               setSelectedProdIds((m.items || []).map((i) => i.id));
-                              setAgreedTotalInput(
-                                String(m.proposedOffer || m.subtotal || '')
-                              );
+                              setAgreedTotalInput(String(m.proposedOffer || m.subtotal || ''));
                               setPaymentModalOpen(true);
                             }}
                             className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-extrabold cursor-pointer"
@@ -1335,10 +1538,9 @@ export default function SellerWorkspace({
               )}
             </div>
 
-            {/* Quick Seller Reply Chips to Close Sales Faster */}
             <div className="px-3 pt-2 bg-white border-t flex flex-wrap gap-1.5">
               {[
-                'Yes! Item is available in stock right now.',
+                'Yes! All pack sizes are in stock right now.',
                 'Offer accepted! Sending your M-Pesa escrow payment link now.',
                 'We can deliver today within 1–2 hours.',
                 'Can we meet halfway on that offer?'
@@ -1379,7 +1581,6 @@ export default function SellerWorkspace({
             </form>
           </div>
 
-          {/* PAYMENT LINK MODAL */}
           {paymentModalOpen && (
             <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
               <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 text-xs">
