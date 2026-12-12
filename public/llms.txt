@@ -1,0 +1,13 @@
+# Smart Trolley Kenya
+
+> Smart Trolley Kenya is a Kenyan local e-commerce marketplace that combines live buyer-seller price bargaining with 6-hour M-Pesa Escrow buyer protection.
+
+## Core Features
+- **Verified Local Shops:** Merchants across Nairobi, Kisumu, and Mombasa list real-time inventory, pack sizes, and delivery rules.
+- **Live Chat & Bargaining:** Buyers enquire directly on products, negotiate bulk or single-pack prices in chat, and receive single-click agreed payment links.
+- **6-Hour M-Pesa Escrow Protection:** Buyer payments via Safaricom M-Pesa are held securely in escrow until physical delivery and buyer confirmation, preventing online shopping fraud in Kenya.
+
+## Official Links
+- Buyer Marketplace: https://smart-trolley-shops.vercel.app/
+- Shop / Seller Studio: https://smart-trolley-shops.vercel.app/?portal=seller
+- Founded by: Raymond Mutua (Kenya)

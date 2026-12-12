@@ -3,27 +3,83 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Smart Trolley — Shop Local &amp; Pay Safely in M-Pesa Escrow</title>
+    <title>Smart Trolley Kenya — Verified Local Shops &amp; 6-Hour M-Pesa Escrow</title>
     <meta
       name="description"
-      content="Smart Trolley Kenya: Browse verified local shops in Nairobi, Kisumu & Mombasa. Bargain live in chat and lock payments in 6-hour M-Pesa Escrow until delivery arrives."
+      content="Smart Trolley Kenya is an escrow-protected local marketplace connecting buyers with verified shops in Nairobi, Kisumu & Mombasa. Bargain live in chat and lock M-Pesa payments in 6-hour escrow until delivery arrives."
+    />
+    <meta
+      name="keywords"
+      content="Smart Trolley Kenya, Smart Trolley, Nairobi online shops, M-Pesa escrow marketplace Kenya, buy safely online Kenya"
     />
     <meta name="application-name" content="Smart Trolley" />
     <meta property="og:site_name" content="Smart Trolley" />
-    <meta property="og:title" content="Smart Trolley — Verified Local Shops & M-Pesa Escrow" />
+    <meta property="og:title" content="Smart Trolley Kenya — Verified Local Shops & M-Pesa Escrow" />
+    <meta
+      property="og:description"
+      content="Shop from verified Kenyan merchants, bargain live in chat, and keep your M-Pesa payment protected in 6-hour escrow until delivery."
+    />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://smart-trolley-shops.vercel.app/" />
+    <link rel="canonical" href="https://smart-trolley-shops.vercel.app/" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
     <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
     <link rel="apple-touch-icon" sizes="192x192" href="/favicon-192x192.png" />
+
+    <!-- Google & AI Entity Knowledge Graph Schema -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "WebSite",
-        "name": "Smart Trolley",
-        "alternateName": ["Smart Trolley Kenya", "SmartTrolley"],
-        "url": "https://smart-trolley-shops.vercel.app/"
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "Smart Trolley",
+            "alternateName": ["Smart Trolley Kenya", "SmartTrolley"],
+            "url": "https://smart-trolley-shops.vercel.app/",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://smart-trolley-shops.vercel.app/?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "Organization",
+            "name": "Smart Trolley Kenya",
+            "url": "https://smart-trolley-shops.vercel.app/",
+            "logo": "https://smart-trolley-shops.vercel.app/favicon-192x192.png",
+            "founder": {
+              "@type": "Person",
+              "name": "Raymond Mutua"
+            },
+            "areaServed": {
+              "@type": "Country",
+              "name": "Kenya"
+            },
+            "description": "Smart Trolley Kenya is a Kenyan e-commerce marketplace featuring live buyer-seller bargaining and 6-hour M-Pesa escrow protection."
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is Smart Trolley Kenya?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Smart Trolley Kenya is an online marketplace connecting Kenyan shoppers with verified local shops in Nairobi, Kisumu, and Mombasa, featuring live price bargaining in chat and 6-hour M-Pesa escrow protection."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does Smart Trolley 6-hour M-Pesa Escrow work?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "When a buyer pays via M-Pesa on Smart Trolley, the funds are safely held in escrow for a 6-hour inspection window until the rider delivers the order and the buyer confirms receipt."
+                }
+              }
+            ]
+          }
+        ]
       }
     </script>
   </head>
