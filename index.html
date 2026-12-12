@@ -1,79 +1,34 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-KE">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="google-site-verification" content="gT1g4AdxF8znuDwVuWxlZBMwlzOKM3WB83ODjameECc" />
-    <meta name="application-name" content="Smart Trolley" />
-    <title>Smart Trolley — Escrow Marketplace &amp; Verified Shops in Kenya</title>
+    <title>Smart Trolley — Shop Local &amp; Pay Safely in M-Pesa Escrow</title>
     <meta
       name="description"
-      content="Smart Trolley Kenya — Explore verified local shops, compare prices, bargain live in chat, and pay safely with 6-hour M-Pesa escrow protection."
+      content="Smart Trolley Kenya: Browse verified local shops in Nairobi, Kisumu & Mombasa. Bargain live in chat and lock payments in 6-hour M-Pesa Escrow until delivery arrives."
     />
-    <meta
-      name="keywords"
-      content="Smart Trolley, Smart Trolley Kenya, Smart Trolley login, Kenya online shopping escrow, Kisumu shops, Nairobi marketplace"
-    />
-    <meta name="robots" content="index, follow, max-image-preview:large" />
-    <link rel="canonical" href="https://smart-trolley-shops.vercel.app/" />
-
-    <!-- Google Search Site Name Schema -->
+    <meta name="application-name" content="Smart Trolley" />
+    <meta property="og:site_name" content="Smart Trolley" />
+    <meta property="og:title" content="Smart Trolley — Verified Local Shops & M-Pesa Escrow" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://smart-trolley-shops.vercel.app/" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/favicon-192x192.png" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@graph": [
-          {
-            "@type": "WebSite",
-            "name": "Smart Trolley",
-            "alternateName": ["Smart Trolley Kenya", "Smart Trolley Marketplace"],
-            "url": "https://smart-trolley-shops.vercel.app/"
-          },
-          {
-            "@type": "Organization",
-            "name": "Smart Trolley",
-            "url": "https://smart-trolley-shops.vercel.app/",
-            "logo": {
-              "@type": "ImageObject",
-              "url": "https://smart-trolley-shops.vercel.app/favicon-192x192.png",
-              "width": 192,
-              "height": 192
-            }
-          }
-        ]
+        "@type": "WebSite",
+        "name": "Smart Trolley",
+        "alternateName": ["Smart Trolley Kenya", "SmartTrolley"],
+        "url": "https://smart-trolley-shops.vercel.app/"
       }
     </script>
-
-    <!-- Open Graph / Social & Google Rich Preview -->
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Smart Trolley" />
-    <meta property="og:url" content="https://smart-trolley-shops.vercel.app/" />
-    <meta property="og:title" content="Smart Trolley — Escrow Marketplace &amp; Verified Shops in Kenya" />
-    <meta
-      property="og:description"
-      content="Explore verified shops across Kenya, bargain live in chat, and pay safely with 6-hour escrow protection."
-    />
-    <meta property="og:image" content="https://smart-trolley-shops.vercel.app/favicon-192x192.png" />
-
-    <!-- Favicons & App Manifest -->
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
-    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon-smart-trolley.svg" />
-    <link rel="shortcut icon" href="/favicon-96x96.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/favicon-192x192.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#020617" />
   </head>
-  <body>
+  <body class="bg-slate-100 text-slate-900">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
-    <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(() => {});
-        });
-      }
-    </script>
   </body>
 </html>
