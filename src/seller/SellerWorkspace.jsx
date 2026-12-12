@@ -41,7 +41,6 @@ export default function SellerWorkspace({
   const [tab, setTab] = useState('studio');
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
-  // Shop Profile, Photo, Description & Flexible Operating Schedule State
   const [name, setName] = useState(shop?.name || sellerAccount?.displayName || '');
   const [area, setArea] = useState(shop?.area || sellerAccount?.location || '');
   const [address, setAddress] = useState(shop?.pinnedAddress || sellerAccount?.location || '');
@@ -56,7 +55,6 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Real Product Creation State + Auto-Generated Multi-Pack Variants with Optional Photos
   const [entryMode, setEntryMode] = useState('voice');
   const [prodName, setProdName] = useState('');
   const [prodDescriptionText, setProdDescriptionText] = useState('');
@@ -69,7 +67,6 @@ export default function SellerWorkspace({
   const [prodImage, setProdImage] = useState('');
   const [stockDeltas, setStockDeltas] = useState({});
 
-  // Customer Chat & Payment Link State
   const [activeThreadId, setActiveThreadId] = useState(shop?.id || '');
   const [replyText, setReplyText] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -78,7 +75,6 @@ export default function SellerWorkspace({
   const [agreedTotalInput, setAgreedTotalInput] = useState('');
   const [reqPinInput, setReqPinInput] = useState('');
 
-  // Seller Wallet Withdrawal State
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
@@ -103,7 +99,6 @@ export default function SellerWorkspace({
       ? typingByShop[currentThreadId]
       : null;
 
-  // Mark buyer messages as READ (turns 2 ticks green on Buyer screen) when Seller opens inbox
   useEffect(() => {
     if (tab !== 'inbox' || !currentThreadId || !onMarkChatRead) return;
     const hasUnreadFromBuyer = shopMessages.some((m) => m.sender !== 'seller' && !m.read);
@@ -517,7 +512,7 @@ export default function SellerWorkspace({
   };
 
   return (
-    <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
+    <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
           {[
@@ -1285,7 +1280,6 @@ export default function SellerWorkspace({
             </form>
           </div>
 
-          {/* Right Column: Live Inventory */}
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
             <h3 className="text-sm font-extrabold">
               Your Real Products &amp; Stock Levels ({shop?.products?.length || 0})
@@ -1413,14 +1407,14 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 2: CUSTOMER ENQUIRIES & LIVE BARGAIN INBOX WITH TYPING & 2 TICKS (GREEN WHEN READ) */}
+      {/* TAB 2: CUSTOMER ENQUIRIES & LIVE BARGAIN INBOX WITH PINNED TYPING BOX AT BOTTOM */}
       {tab === 'inbox' && (
-        <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 h-[580px] overflow-hidden relative">
-          <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col">
-            <div className="p-3.5 bg-slate-900 text-white text-xs font-extrabold">
+        <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden relative">
+          <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col max-h-44 md:max-h-none min-h-0">
+            <div className="p-3 bg-slate-900 text-white text-xs font-extrabold shrink-0">
               Buyer Enquiries &amp; Chats ({chatThreadList.length})
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-200">
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-200 min-h-0">
               {chatThreadList.map((t) => {
                 const active = currentThreadId === t.id;
                 return (
@@ -1451,8 +1445,8 @@ export default function SellerWorkspace({
             </div>
           </div>
 
-          <div className="md:col-span-8 flex flex-col h-full">
-            <div className="p-3.5 bg-sky-950 text-white flex items-center justify-between">
+          <div className="md:col-span-8 flex flex-col min-h-[420px] max-h-[78vh] overflow-hidden">
+            <div className="p-3 bg-sky-950 text-white flex items-center justify-between shrink-0">
               <div>
                 <div className="text-xs font-extrabold">
                   Customer Enquiry &amp; Bargain Chat — {shop?.name || 'Your Shop'}
@@ -1513,11 +1507,11 @@ export default function SellerWorkspace({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
               {shopMessages.length === 0 ? (
                 <div className="text-center text-xs text-slate-500 py-12">
-                  No buyer enquiries yet. When a customer clicks &ldquo;Enquire / Offer&rdquo; or
-                  sends their Cart Catalogue, it appears here.
+                  No buyer enquiries yet. Type a welcome message below or wait for customer
+                  enquiries to arrive here.
                 </div>
               ) : (
                 shopMessages.map((m) => (
@@ -1598,7 +1592,6 @@ export default function SellerWorkspace({
                       <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
                     )}
 
-                    {/* Timestamp + 2 Ticks (Delivered = Grey/White, Read = Bright Green) */}
                     <div className="flex items-center justify-end gap-1.5 text-[9px] mt-1">
                       <span className="opacity-75">{m.time}</span>
                       {m.sender === 'seller' && (
@@ -1617,7 +1610,6 @@ export default function SellerWorkspace({
                 ))
               )}
 
-              {/* Live Typing Bubble from Buyer */}
               {buyerTypingInfo && (
                 <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-sky-200 text-xs text-sky-900 font-bold italic flex items-center gap-2">
                   <span>{buyerTypingInfo.senderName} is typing...</span>
@@ -1625,7 +1617,7 @@ export default function SellerWorkspace({
               )}
             </div>
 
-            <div className="px-3 pt-2 bg-white border-t flex flex-wrap gap-1.5">
+            <div className="px-3 pt-2 pb-1 bg-white border-t flex gap-1.5 overflow-x-auto shrink-0">
               {[
                 'Yes! All pack sizes are in stock right now.',
                 'Offer accepted! Sending your M-Pesa escrow payment link now.',
@@ -1639,7 +1631,7 @@ export default function SellerWorkspace({
                     setReplyText(quickReply);
                     if (onNotifyTyping && currentThreadId) onNotifyTyping(currentThreadId);
                   }}
-                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 cursor-pointer"
+                  className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {quickReply}
                 </button>
@@ -1653,7 +1645,7 @@ export default function SellerWorkspace({
                 onSendChat(currentThreadId, replyText.trim());
                 setReplyText('');
               }}
-              className="p-3 flex gap-2 bg-white"
+              className="p-3 border-t border-slate-200 flex gap-2 bg-white shrink-0"
             >
               <input
                 value={replyText}
@@ -1663,12 +1655,12 @@ export default function SellerWorkspace({
                     onNotifyTyping(currentThreadId);
                   }
                 }}
-                placeholder="Write your reply & discuss prices with the buyer..."
-                className="flex-1 px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl"
+                placeholder="Type your reply & discuss prices with the buyer..."
+                className="flex-1 px-3.5 py-2.5 text-xs border-2 border-slate-300 focus:border-sky-700 outline-none rounded-xl bg-white text-slate-900"
               />
               <button
                 type="submit"
-                className="px-4 py-2.5 rounded-xl bg-sky-700 text-white text-xs font-extrabold cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-extrabold cursor-pointer shrink-0"
               >
                 Send
               </button>
