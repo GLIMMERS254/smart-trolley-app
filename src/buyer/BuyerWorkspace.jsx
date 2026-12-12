@@ -36,7 +36,7 @@ export default function BuyerWorkspace({
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [sortBy, setSortBy] = useState('featured');
-  const [selectedTierByProd, setSelectedTierByProd] = useState({}); // { [prodId]: tierIndex }
+  const [selectedTierByProd, setSelectedTierByProd] = useState({});
   const [activeShopId, setActiveShopId] = useState(shops[0]?.id || '');
   const [enquiringProduct, setEnquiringProduct] = useState(null);
   const [chatText, setChatText] = useState('');
@@ -92,7 +92,6 @@ export default function BuyerWorkspace({
     };
   });
 
-  // Resolve cart items supporting both base product IDs and variant keys (`prodId::tierIdx`)
   const cartItems = [];
   shops.forEach((s) => {
     (s.products || []).forEach((p) => {
@@ -321,7 +320,7 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
-      {/* TAB 1: BROWSE SHOPS & PRODUCTS (WITH INTERACTIVE PACK SELECTOR & DYNAMIC PHOTO) */}
+      {/* TAB 1: BROWSE SHOPS & PRODUCTS (FULL UNCROPPED PHOTOS + INTERACTIVE PACK SELECTOR) */}
       {tab === 'market' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-2xl border space-y-3">
@@ -468,13 +467,15 @@ export default function BuyerWorkspace({
                         >
                           <div>
                             {displayImage && (
-                              <img
-                                src={displayImage}
-                                alt={activeTier ? `${p.name} - ${activeTier.size}` : p.name}
-                                className={`w-full h-44 object-cover transition-all ${
-                                  st.out ? 'opacity-50 grayscale' : ''
-                                }`}
-                              />
+                              <div className="w-full h-56 bg-slate-50 border-b border-slate-100 flex items-center justify-center p-2">
+                                <img
+                                  src={displayImage}
+                                  alt={activeTier ? `${p.name} - ${activeTier.size}` : p.name}
+                                  className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg transition-all ${
+                                    st.out ? 'opacity-50 grayscale' : ''
+                                  }`}
+                                />
+                              </div>
                             )}
                             <div className="p-3.5 space-y-1.5">
                               <div className="flex justify-between items-center text-[10px]">
@@ -491,7 +492,7 @@ export default function BuyerWorkspace({
                                 )}
                               </div>
 
-                              {/* Interactive Pack Size / Option Selector Pills */}
+                              {/* Interactive Pack Size / Option Selector Pills Showing Each Pack Price */}
                               {tiers.length > 1 && (
                                 <div className="pt-1 space-y-1">
                                   <div className="text-[10px] font-bold text-slate-500">
@@ -510,7 +511,7 @@ export default function BuyerWorkspace({
                                               [p.id]: idx
                                             }))
                                           }
-                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border flex items-center gap-1 cursor-pointer transition ${
+                                          className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
                                             isSelected
                                               ? 'bg-slate-900 text-white border-slate-900'
                                               : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
@@ -520,10 +521,12 @@ export default function BuyerWorkspace({
                                             <img
                                               src={t.image}
                                               alt={t.size}
-                                              className="w-3.5 h-3.5 rounded-xs object-cover"
+                                              className="w-4 h-4 rounded-xs object-contain bg-white"
                                             />
                                           )}
-                                          <span>{t.size}</span>
+                                          <span>
+                                            {t.size} • {formatKES(t.price)}
+                                          </span>
                                         </button>
                                       );
                                     })}

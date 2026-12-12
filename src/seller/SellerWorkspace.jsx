@@ -52,7 +52,7 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Real Product Creation State + Multi-Pack Variants with Individual Photos
+  // Real Product Creation State + Auto-Generated Multi-Pack Variants with Optional Photos
   const [entryMode, setEntryMode] = useState('voice');
   const [prodName, setProdName] = useState('');
   const [prodDescriptionText, setProdDescriptionText] = useState('');
@@ -110,7 +110,12 @@ export default function SellerWorkspace({
   const addVariantRow = () => {
     setProdVariants((prev) => [
       ...prev,
-      { id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, size: '', price: '', image: '' }
+      {
+        id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        size: '',
+        price: '',
+        image: ''
+      }
     ]);
   };
 
@@ -248,12 +253,12 @@ export default function SellerWorkspace({
     }
   };
 
-  // Extracts Pack / Size Variants (e.g. "10 roll pack @ 420, 4 roll pack @ 180, single roll @ 50")
+  // Extracts Pack / Size Variants (e.g. "single pack @ 50, 4 roll pack @ 180, 10 rolls pack @ 420")
   const extractSizeTiersFromText = (nameStr, descStr) => {
     const combined = `${nameStr} ${descStr}`;
     const tiers = [];
     const pairRegex =
-      /(\d+(?:\.\d+)?\s*(?:roll\s*pack|rolls?|kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)s?|\b(?:single\s*roll|single|small|medium|large|whole|half|quarter)\b)\s*(?:@|at|for|=|-|:|is)?\s*(?:kes|ksh)?\s*(\d[\d,]*)/gi;
+      /(\d+(?:\.\d+)?\s*(?:rolls?\s*pack|rolls?|pack|kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|bale|tray|dozen|bag|sack)s?|\b(?:single\s*(?:pack|roll)|single|small|medium|large|whole|half|quarter)\b)\s*(?:@|at|for|=|-|:|is)?\s*(?:kes|ksh)?\s*(\d[\d,]*)/gi;
     let match;
     while ((match = pairRegex.exec(combined)) !== null) {
       const rawLabel = match[1].trim();
@@ -269,6 +274,20 @@ export default function SellerWorkspace({
       }
     }
     return tiers;
+  };
+
+  // Sync parsed tiers into the interactive Pack Photo rows while keeping any photos already attached
+  const syncParsedTiersToVariantRows = (parsedTiers) => {
+    if (!parsedTiers || parsedTiers.length === 0) return;
+    setProdVariants((prev) =>
+      parsedTiers.map((pt, idx) => {
+        const existing =
+          prev.find((old) => old.size.toLowerCase() === pt.size.toLowerCase()) || prev[idx];
+        return existing
+          ? { ...existing, size: pt.size, price: String(pt.price) }
+          : { id: pt.id, size: pt.size, price: String(pt.price), image: '' };
+      })
+    );
   };
 
   const applyVoiceTranscriptToProduct = (spokenRaw) => {
@@ -290,7 +309,7 @@ export default function SellerWorkspace({
     const spokenDelivery = deliverySplit ? deliverySplit[2].trim() : '';
 
     const firstPriceIdx = mainPart.search(
-      /(\d+(?:\.\d+)?\s*(?:roll|rolls|kg|g|l|ml|pcs|pieces|crate|box|pack|bale|tray|dozen|bag|sack)|\bsingle\b|@|\bat\b|\bfor\b|\bprice\b|\d{2,6})/i
+      /(\d+(?:\.\d+)?\s*(?:rolls?\s*pack|rolls?|pack|kg|g|l|ml|pcs|pieces|crate|box|bale|tray|dozen|bag|sack)|\bsingle\b|@|\bat\b|\bfor\b|\bprice\b|\d{2,6})/i
     );
 
     let extractedName = prodName;
@@ -321,14 +340,7 @@ export default function SellerWorkspace({
 
     const parsedTiers = extractSizeTiersFromText(extractedName, extractedPrices);
     if (parsedTiers.length > 0) {
-      setProdVariants((prev) =>
-        parsedTiers.map((pt) => {
-          const existing = prev.find((old) => old.size.toLowerCase() === pt.size.toLowerCase());
-          return existing
-            ? { ...existing, size: pt.size, price: String(pt.price) }
-            : { id: pt.id, size: pt.size, price: String(pt.price), image: '' };
-        })
-      );
+      syncParsedTiersToVariantRows(parsedTiers);
     }
 
     if (spokenDelivery) {
@@ -370,7 +382,7 @@ export default function SellerWorkspace({
         setIsRecordingVoice(true);
         setVoiceTranscript('');
         setVoiceStatus(
-          'Listening... Say product & pack prices (e.g. "Hanan Tissue Paper single roll at 50, 4 roll pack at 180, 10 roll pack at 420").'
+          'Listening... Say product & pack prices (e.g. "Hanan Tissue Paper single pack at 50, 4 roll pack at 180, 10 rolls pack at 420").'
         );
       };
 
@@ -394,14 +406,14 @@ export default function SellerWorkspace({
         setVoiceStatus(
           event.error === 'not-allowed'
             ? 'Microphone permission blocked. Allow microphone access in your browser.'
-            : 'Stopped listening. Review your translated product & pack photos below.'
+            : 'Stopped listening. Each pack price is listed below — add photos only for the ones you want!'
         );
       };
 
       recognition.onend = () => {
         setIsRecordingVoice(false);
         setVoiceStatus(
-          'Voice translated! You can attach individual photos for each pack size below.'
+          'Translated! Each pack & price is listed below — attach photos only to the packs you want.'
         );
       };
 
@@ -414,7 +426,6 @@ export default function SellerWorkspace({
   };
 
   const analyzeProductAndDelivery = (nameStr, descStr, deliveryStr, explicitVariants = []) => {
-    // 1. Prefer explicit variant rows (with their individual photos) if filled
     const cleanExplicit = (explicitVariants || [])
       .filter((v) => String(v.size || '').trim() && Number(v.price) > 0)
       .map((v) => ({
@@ -425,7 +436,6 @@ export default function SellerWorkspace({
 
     let tiers = cleanExplicit;
 
-    // 2. Otherwise parse from description text
     if (tiers.length === 0) {
       tiers = extractSizeTiersFromText(nameStr, descStr).map((t) => ({
         size: t.size,
@@ -893,7 +903,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS & INVENTORY (WITH MULTI-PACK VARIANTS & INDIVIDUAL PACK PHOTOS) */}
+      {/* TAB 1: PRODUCTS & INVENTORY (AUTO-POPULATES PACKS & OPTIONAL PHOTOS FROM VOICE OR TYPING) */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5">
@@ -968,8 +978,8 @@ export default function SellerWorkspace({
                 <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-sky-950">
-                      Say product &amp; pack sizes — e.g. &ldquo;Hanan Tissue Paper single roll at
-                      50, 4 roll pack at 180, 10 roll pack at 420&rdquo;:
+                      Say product &amp; pack prices — e.g. &ldquo;Hanan Tissue Paper single pack at
+                      50, 4 roll pack at 180, 10 rolls pack at 420&rdquo;:
                     </span>
                     <button
                       type="button"
@@ -1010,38 +1020,43 @@ export default function SellerWorkspace({
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
 
-              {prodVariants.length === 0 && (
-                <textarea
-                  rows={2}
-                  required={prodVariants.length === 0}
-                  value={prodDescriptionText}
-                  onChange={(e) => setProdDescriptionText(e.target.value)}
-                  placeholder="Sizes & prices e.g. Single Roll @ 50, 4 Roll Pack @ 180, 10 Roll Pack @ 420 *"
-                  className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
-                />
-              )}
+              <textarea
+                rows={2}
+                required={prodVariants.length === 0}
+                value={prodDescriptionText}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setProdDescriptionText(val);
+                  const parsed = extractSizeTiersFromText(prodName, val);
+                  if (parsed.length > 0) {
+                    syncParsedTiersToVariantRows(parsed);
+                  }
+                }}
+                placeholder="Type or speak packs & prices e.g. Single pack @ 50, 4 roll pack @ 180, 10 rolls pack @ 420 *"
+                className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
+              />
 
-              {/* MULTI-PACK / VARIANT BUILDER WITH INDIVIDUAL PHOTOS PER PACK */}
+              {/* AUTOMATIC PACK / SIZE ROWS SHOWING LIVE PRICE + OPTIONAL INDIVIDUAL PHOTO */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
                     <Layers className="w-3.5 h-3.5 text-sky-700" />
-                    Pack Sizes / Options &amp; Individual Photos
+                    Detected Packs &amp; Prices (Optional Photo Per Pack)
                   </span>
                   <button
                     type="button"
                     onClick={addVariantRow}
                     className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" /> Add Pack Option
+                    <Plus className="w-3 h-3" /> Add Pack
                   </button>
                 </div>
 
                 {prodVariants.length === 0 ? (
                   <p className="text-[10px] text-slate-500">
-                    Have multiple packs (e.g. <strong>Single Roll</strong>,{' '}
-                    <strong>4 Roll Pack</strong>, <strong>10 Roll Pack</strong>) and want separate
-                    photos for each? Click <strong>+ Add Pack Option</strong>.
+                    Say or type your packs &amp; prices above (e.g.{' '}
+                    <strong>Single pack @ 50, 4 roll pack @ 180, 10 rolls pack @ 420</strong>) and
+                    each pack will appear right here with its price and optional photo button.
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -1050,28 +1065,31 @@ export default function SellerWorkspace({
                         key={v.id}
                         className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2"
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center justify-between gap-1.5">
                           <input
                             required
                             value={v.size}
                             onChange={(e) => updateVariantRow(v.id, { size: e.target.value })}
                             placeholder={
                               idx === 0
-                                ? 'e.g. Single Roll'
+                                ? 'e.g. Single Pack'
                                 : idx === 1
                                 ? 'e.g. 4 Roll Pack'
-                                : 'e.g. 10 Roll Pack'
+                                : 'e.g. 10 Rolls Pack'
                             }
                             className="flex-1 px-2.5 py-1.5 text-xs border rounded-lg font-bold"
                           />
-                          <input
-                            required
-                            type="number"
-                            value={v.price}
-                            onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
-                            placeholder="KES Price"
-                            className="w-24 px-2.5 py-1.5 text-xs border rounded-lg font-extrabold"
-                          />
+                          <div className="flex items-center gap-1">
+                            <span className="text-[10px] font-extrabold text-slate-500">KES</span>
+                            <input
+                              required
+                              type="number"
+                              value={v.price}
+                              onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
+                              placeholder="Price"
+                              className="w-20 px-2 py-1.5 text-xs border rounded-lg font-extrabold text-emerald-800"
+                            />
+                          </div>
                           <button
                             type="button"
                             onClick={() => removeVariantRow(v.id)}
@@ -1082,7 +1100,7 @@ export default function SellerWorkspace({
                           </button>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
                           <div className="flex items-center gap-1.5">
                             <label className="px-2 py-1 rounded bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer">
                               <Camera className="w-3 h-3" /> Camera
@@ -1099,7 +1117,7 @@ export default function SellerWorkspace({
                               />
                             </label>
                             <label className="px-2 py-1 rounded border bg-slate-50 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer">
-                              <ImageIcon className="w-3 h-3" /> Pack Photo
+                              <ImageIcon className="w-3 h-3" /> Add Photo
                               <input
                                 type="file"
                                 accept="image/*"
@@ -1112,14 +1130,31 @@ export default function SellerWorkspace({
                               />
                             </label>
                           </div>
+
                           {v.image ? (
-                            <img
-                              src={v.image}
-                              alt={v.size}
-                              className="w-9 h-9 rounded-lg object-cover border border-emerald-500"
-                            />
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] font-extrabold text-emerald-700">
+                                {Number(v.price) > 0 ? formatKES(v.price) : ''}
+                              </span>
+                              <img
+                                src={v.image}
+                                alt={v.size}
+                                className="w-10 h-10 rounded-lg object-contain bg-slate-100 border border-emerald-500"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateVariantRow(v.id, { image: '' })}
+                                className="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            </div>
                           ) : (
-                            <span className="text-[10px] text-slate-400">Optional photo</span>
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {Number(v.price) > 0
+                                ? `${formatKES(v.price)} • Photo optional`
+                                : 'Photo optional'}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1138,7 +1173,7 @@ export default function SellerWorkspace({
 
               {liveAnalysis.basePrice > 0 && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
-                  <div className="font-extrabold">Confirm Translated Product &amp; Packs:</div>
+                  <div className="font-extrabold">Live Price Preview (Ready to Post):</div>
                   <div className="font-bold text-emerald-800">
                     {prodName || 'Product'}: {liveAnalysis.sizeSummary}
                   </div>
@@ -1220,7 +1255,7 @@ export default function SellerWorkspace({
                   <img
                     src={prodImage}
                     alt="Preview"
-                    className="w-10 h-10 rounded-lg object-cover border"
+                    className="w-10 h-10 rounded-lg object-contain bg-slate-100 border"
                   />
                 )}
               </div>
@@ -1254,7 +1289,7 @@ export default function SellerWorkspace({
                           <img
                             src={p.image}
                             alt={p.name}
-                            className="w-12 h-12 rounded-lg object-cover border"
+                            className="w-14 h-14 rounded-lg object-contain bg-slate-50 border"
                           />
                         )}
                         <div>
@@ -1280,7 +1315,6 @@ export default function SellerWorkspace({
                       </button>
                     </div>
 
-                    {/* Show Pack Variant Thumbnails if product has multiple packs */}
                     {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 1 && (
                       <div className="flex flex-wrap gap-1.5 pt-1">
                         {p.sizeTiers.map((t, i) => (
@@ -1292,11 +1326,12 @@ export default function SellerWorkspace({
                               <img
                                 src={t.image}
                                 alt={t.size}
-                                className="w-5 h-5 rounded object-cover"
+                                className="w-6 h-6 rounded object-contain bg-white border"
                               />
                             )}
                             <span>
-                              {t.size}: <strong className="text-emerald-800">{formatKES(t.price)}</strong>
+                              {t.size}:{' '}
+                              <strong className="text-emerald-800">{formatKES(t.price)}</strong>
                             </span>
                           </div>
                         ))}
@@ -1502,7 +1537,9 @@ export default function SellerWorkspace({
                             type="button"
                             onClick={() => {
                               setSelectedProdIds((m.items || []).map((i) => i.id));
-                              setAgreedTotalInput(String(m.proposedOffer || m.subtotal || ''));
+                              setAgreedTotalInput(
+                                String(m.proposedOffer || m.subtotal || '')
+                              );
                               setPaymentModalOpen(true);
                             }}
                             className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-extrabold cursor-pointer"
