@@ -25,6 +25,7 @@ export default function BuyerWorkspace({
   orders,
   chats,
   typingByShop = {},
+  navigationTarget = null,
   onNotifyTyping,
   onMarkChatRead,
   onSendChat,
@@ -48,6 +49,17 @@ export default function BuyerWorkspace({
   const [arrivalCallPhone, setArrivalCallPhone] = useState(buyerPhone || '');
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
+
+  // Deep-link from clicking the pop-up notification straight into the exact Shop Chat or Orders tab
+  useEffect(() => {
+    if (!navigationTarget) return;
+    if (navigationTarget.shopId) {
+      setActiveShopId(navigationTarget.shopId);
+    }
+    if (navigationTarget.tab) {
+      setTab(navigationTarget.tab);
+    }
+  }, [navigationTarget]);
 
   const currentShop = shops.find((s) => s.id === activeShopId) || shops[0] || null;
   const activeShopMessages = chats[currentShop?.id] || [];

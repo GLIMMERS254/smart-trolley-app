@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CheckCircle2, Bell, Volume2, MessageSquare, X } from 'lucide-react';
+import { CheckCircle2, Bell, Volume2, X } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
 import InstallAppBanner from './components/InstallAppBanner.jsx';
 import AuthPortal, { getPortalMode } from './auth/AuthPortal.jsx';
@@ -68,7 +68,7 @@ export default function App() {
     broadcastBanner: ''
   });
 
-  // WhatsApp-Style Top Heads-Up Pop-Up, Voice Announcement, Typing & Read Receipts State
+  // WhatsApp-Style Top Heads-Up Pop-Up + Deep-Link Navigation Target
   const [notificationTone, setNotificationTone] = useState(() => {
     try {
       return localStorage.getItem(TONE_PREF_KEY) || 'voice_chime';
@@ -79,6 +79,7 @@ export default function App() {
   const [liveAlertPopup, setLiveAlertPopup] = useState(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [typingByShop, setTypingByShop] = useState({});
+  const [chatNavigationTarget, setChatNavigationTarget] = useState(null); // { tab, shopId, nonce }
   const seenMessageIdsRef = useRef(new Set());
   const initialChatSyncDoneRef = useRef(false);
   const realtimeChannelRef = useRef(null);
@@ -110,10 +111,9 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', unlock);
   }, []);
 
-  // Auto-dismiss WhatsApp-style top heads-up banner after 7 seconds
   useEffect(() => {
     if (!liveAlertPopup) return undefined;
-    const t = setTimeout(() => setLiveAlertPopup(null), 7000);
+    const t = setTimeout(() => setLiveAlertPopup(null), 8500);
     return () => clearTimeout(t);
   }, [liveAlertPopup]);
 
@@ -164,21 +164,49 @@ export default function App() {
     }
   }, []);
 
-  const triggerIncomingAlert = (latest, targetShopName) => {
+  // Handle clicking the pop-up notification -> jumps straight to the relevant Chat thread or Orders tab
+  const handleOpenAlertDestination = (alertObj) => {
+    if (!alertObj) return;
+    const destTab = alertObj.targetTab || 'inbox';
+    const destShopId = alertObj.shopId || '';
+
+    setLiveAlertPopup(null);
+    setUnreadChatCount(0);
+
+    if (!isShopWeb && !currentAccountId) {
+      setPendingBuyerActionHint('Sign in to view and reply to your message.');
+      setShowBuyerAuthModal(true);
+      return;
+    }
+
+    setChatNavigationTarget({
+      tab: destTab,
+      shopId: destShopId,
+      nonce: Date.now()
+    });
+  };
+
+  const triggerIncomingAlert = (latest, targetShopName, fallbackShopId = '') => {
     const myRole = isShopWeb ? 'seller' : 'buyer';
+    const resolvedShopId = latest.shopId || fallbackShopId || '';
     const senderLabel = isShopWeb
       ? latest.senderName || 'Customer'
       : targetShopName || latest.senderName || 'Shop';
 
-    const alertTitle = isShopWeb
-      ? latest.type === 'product_enquiry'
-        ? `Smart Trolley • Enquiry from ${senderLabel}`
-        : `Smart Trolley • ${senderLabel}`
-      : latest.type === 'payment_link'
-      ? `Smart Trolley • Payment Link from ${senderLabel}`
-      : `Smart Trolley • ${senderLabel}`;
+    const isOrderNotice = latest.type === 'order_paid_notice';
+    const targetTab = isOrderNotice ? 'orders' : 'inbox';
 
-    const cleanBody = latest.text || 'New message in Smart Trolley';
+    const alertTitle = isShopWeb
+      ? isOrderNotice
+        ? `New Paid Escrow Order from ${senderLabel}`
+        : latest.type === 'product_enquiry'
+        ? `New Product Enquiry from ${senderLabel}`
+        : `New Message from ${senderLabel}`
+      : latest.type === 'payment_link'
+      ? `Payment Link Ready from ${senderLabel}`
+      : `New Reply from ${senderLabel}`;
+
+    const cleanBody = latest.text || 'Tap to open in Smart Trolley';
     const spokenPhrase = isShopWeb
       ? `New ${latest.type === 'product_enquiry' ? 'enquiry' : 'message'} from ${senderLabel}. ${cleanBody}`
       : `Message from ${senderLabel}. ${cleanBody}`;
@@ -186,6 +214,8 @@ export default function App() {
     setUnreadChatCount((c) => c + 1);
     setLiveAlertPopup({
       id: latest.id,
+      shopId: resolvedShopId,
+      targetTab,
       senderLabel,
       title: alertTitle,
       body: cleanBody,
@@ -195,9 +225,22 @@ export default function App() {
     triggerSystemNotification(
       alertTitle,
       cleanBody,
-      isShopWeb ? '/?portal=seller' : '/?portal=buyer'
+      isShopWeb
+        ? `/?portal=seller&openTab=${targetTab}&shopId=${encodeURIComponent(resolvedShopId)}`
+        : `/?portal=buyer&openTab=${targetTab}&shopId=${encodeURIComponent(resolvedShopId)}`
     );
   };
+
+  // Support opening directly into chat/orders if user tapped an OS lock-screen notification
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const openTab = params.get('openTab');
+    const shopId = params.get('shopId') || '';
+    if (openTab) {
+      setChatNavigationTarget({ tab: openTab, shopId, nonce: Date.now() });
+    }
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -217,6 +260,7 @@ export default function App() {
                 const localItem = localMap.get(cm.id);
                 return {
                   ...cm,
+                  shopId: sid,
                   delivered: true,
                   read: Boolean(localItem?.read || cm.read)
                 };
@@ -249,7 +293,7 @@ export default function App() {
             if (relevantIncoming.length > 0) {
               const latest = relevantIncoming[relevantIncoming.length - 1];
               const targetShop = cloud.shops.find((s) => s.id === latest.shopId);
-              triggerIncomingAlert(latest, targetShop?.name);
+              triggerIncomingAlert(latest, targetShop?.name, latest.shopId);
             }
           }
         }
@@ -292,13 +336,13 @@ export default function App() {
           if (list.some((x) => x.id === msg.id)) return prev;
           return {
             ...prev,
-            [shopId]: [...list, { ...msg, delivered: true, read: false }]
+            [shopId]: [...list, { ...msg, shopId, delivered: true, read: false }]
           };
         });
 
         if (msg.sender !== myRole && !seenMessageIdsRef.current.has(msg.id)) {
           seenMessageIdsRef.current.add(msg.id);
-          triggerIncomingAlert(msg, msg.shopName);
+          triggerIncomingAlert({ ...msg, shopId }, msg.shopName, shopId);
         }
       })
       .on('broadcast', { event: 'typing_status' }, ({ payload }) => {
@@ -917,6 +961,7 @@ export default function App() {
       typeof payload === 'string'
         ? {
             id: msgId,
+            shopId: targetShopId,
             sender: senderRole,
             senderName:
               senderRole === 'seller'
@@ -931,6 +976,7 @@ export default function App() {
           }
         : {
             id: msgId,
+            shopId: targetShopId,
             sender: senderRole,
             senderName:
               senderRole === 'seller'
@@ -1151,9 +1197,17 @@ export default function App() {
         onLogOut={handleLogOut}
       />
 
-      {/* WhatsApp-Style Top-Center Heads-Up Notification Banner */}
+      {/* Clickable WhatsApp-Style Top-Center Heads-Up Notification Banner */}
       {liveAlertPopup && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1rem)] max-w-md bg-slate-950/95 backdrop-blur-md text-white border border-emerald-500/70 rounded-2xl shadow-2xl px-4 py-3 transition-all">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => handleOpenAlertDestination(liveAlertPopup)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') handleOpenAlertDestination(liveAlertPopup);
+          }}
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1rem)] max-w-md bg-slate-950/95 hover:bg-slate-900 backdrop-blur-md text-white border-2 border-emerald-500 rounded-2xl shadow-2xl px-4 py-3 cursor-pointer transition-all"
+        >
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
               {(liveAlertPopup.senderLabel || 'ST').slice(0, 2).toUpperCase()}
@@ -1170,10 +1224,16 @@ export default function App() {
               <p className="text-xs text-white font-medium line-clamp-2 mt-0.5">
                 {liveAlertPopup.body}
               </p>
+              <div className="text-[10px] font-extrabold text-emerald-300 mt-1">
+                Tap here to open {liveAlertPopup.targetTab === 'orders' ? 'Order' : 'Chat'} →
+              </div>
             </div>
             <button
               type="button"
-              onClick={() => setLiveAlertPopup(null)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setLiveAlertPopup(null);
+              }}
               className="p-1 rounded-full hover:bg-slate-800 text-slate-400 cursor-pointer shrink-0"
               aria-label="Dismiss notification"
             >
@@ -1195,10 +1255,15 @@ export default function App() {
               {unreadChatCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => setUnreadChatCount(0)}
-                  className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold cursor-pointer"
+                  onClick={() =>
+                    handleOpenAlertDestination({
+                      targetTab: 'inbox',
+                      shopId: liveAlertPopup?.shopId || ''
+                    })
+                  }
+                  className="px-2.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
                 >
-                  {unreadChatCount} New — Clear
+                  {unreadChatCount} New — Open Chat →
                 </button>
               )}
             </div>
@@ -1260,6 +1325,7 @@ export default function App() {
           transactions={transactions}
           chats={currentAccount ? chats : {}}
           typingByShop={typingByShop}
+          navigationTarget={chatNavigationTarget}
           onNotifyTyping={(shopId) => handleNotifyTyping(shopId, 'buyer')}
           onMarkChatRead={(shopId) => handleMarkChatRead(shopId, 'buyer')}
           onSendChat={(shopId, payload) => handleSendChat(shopId, 'buyer', payload)}
@@ -1313,6 +1379,7 @@ export default function App() {
           onSetExactStock={handleSetExactStock}
           chats={chats}
           typingByShop={typingByShop}
+          navigationTarget={chatNavigationTarget}
           onNotifyTyping={(shopId) => handleNotifyTyping(shopId, 'seller')}
           onMarkChatRead={(shopId) => handleMarkChatRead(shopId, 'seller')}
           onSendChat={(shopId, payload) => handleSendChat(shopId, 'seller', payload)}

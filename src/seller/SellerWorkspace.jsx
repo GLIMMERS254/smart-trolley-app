@@ -26,6 +26,7 @@ export default function SellerWorkspace({
   onSetExactStock,
   chats,
   typingByShop = {},
+  navigationTarget = null,
   onNotifyTyping,
   onMarkChatRead,
   onSendChat,
@@ -91,6 +92,17 @@ export default function SellerWorkspace({
   const prodGalRef = useRef(null);
   const recognitionRef = useRef(null);
   const deliveryRecognitionRef = useRef(null);
+
+  // Deep-link from clicking the pop-up notification straight into Buyer Enquiry Chat or Paid Orders
+  useEffect(() => {
+    if (!navigationTarget) return;
+    if (navigationTarget.shopId) {
+      setActiveThreadId(navigationTarget.shopId);
+    }
+    if (navigationTarget.tab) {
+      setTab(navigationTarget.tab);
+    }
+  }, [navigationTarget]);
 
   const currentThreadId = activeThreadId || shop?.id;
   const shopMessages = chats[currentThreadId] || [];
