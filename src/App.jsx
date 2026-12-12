@@ -68,17 +68,17 @@ export default function App() {
     broadcastBanner: ''
   });
 
-  // Live Sound, Pop-Up Alerts, Typing Indicator & Read Receipts State
+  // WhatsApp-Style Top Heads-Up Pop-Up, Voice Announcement, Typing & Read Receipts State
   const [notificationTone, setNotificationTone] = useState(() => {
     try {
-      return localStorage.getItem(TONE_PREF_KEY) || 'chime';
+      return localStorage.getItem(TONE_PREF_KEY) || 'voice_chime';
     } catch {
-      return 'chime';
+      return 'voice_chime';
     }
   });
   const [liveAlertPopup, setLiveAlertPopup] = useState(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
-  const [typingByShop, setTypingByShop] = useState({}); // { [shopId]: { role, senderName, at } }
+  const [typingByShop, setTypingByShop] = useState({});
   const seenMessageIdsRef = useRef(new Set());
   const initialChatSyncDoneRef = useRef(false);
   const realtimeChannelRef = useRef(null);
@@ -92,18 +92,31 @@ export default function App() {
     }
     primeNotificationAudio();
     if (nextTone !== 'mute') {
-      playNotificationTone(nextTone, isShopWeb ? 'seller' : 'buyer');
+      playNotificationTone(
+        nextTone,
+        isShopWeb ? 'seller' : 'buyer',
+        'Smart Trolley voice and sound alerts active.'
+      );
     }
     requestSystemNotificationPermission();
   };
 
   useEffect(() => {
-    const unlock = () => primeNotificationAudio();
+    const unlock = () => {
+      primeNotificationAudio();
+      requestSystemNotificationPermission();
+    };
     window.addEventListener('pointerdown', unlock, { once: true });
     return () => window.removeEventListener('pointerdown', unlock);
   }, []);
 
-  // Auto-expire stale typing indicators after 3.5 seconds
+  // Auto-dismiss WhatsApp-style top heads-up banner after 7 seconds
+  useEffect(() => {
+    if (!liveAlertPopup) return undefined;
+    const t = setTimeout(() => setLiveAlertPopup(null), 7000);
+    return () => clearTimeout(t);
+  }, [liveAlertPopup]);
+
   useEffect(() => {
     const timer = setInterval(() => {
       const now = Date.now();
@@ -153,23 +166,37 @@ export default function App() {
 
   const triggerIncomingAlert = (latest, targetShopName) => {
     const myRole = isShopWeb ? 'seller' : 'buyer';
+    const senderLabel = isShopWeb
+      ? latest.senderName || 'Customer'
+      : targetShopName || latest.senderName || 'Shop';
+
     const alertTitle = isShopWeb
       ? latest.type === 'product_enquiry'
-        ? `New Product Enquiry from ${latest.senderName || 'Buyer'}`
-        : `New Buyer Message (${latest.senderName || 'Customer'})`
+        ? `Smart Trolley • Enquiry from ${senderLabel}`
+        : `Smart Trolley • ${senderLabel}`
       : latest.type === 'payment_link'
-      ? `Payment Link Ready from ${targetShopName || 'Shop'}`
-      : `New Reply from ${targetShopName || latest.senderName || 'Shop'}`;
+      ? `Smart Trolley • Payment Link from ${senderLabel}`
+      : `Smart Trolley • ${senderLabel}`;
+
+    const cleanBody = latest.text || 'New message in Smart Trolley';
+    const spokenPhrase = isShopWeb
+      ? `New ${latest.type === 'product_enquiry' ? 'enquiry' : 'message'} from ${senderLabel}. ${cleanBody}`
+      : `Message from ${senderLabel}. ${cleanBody}`;
 
     setUnreadChatCount((c) => c + 1);
     setLiveAlertPopup({
       id: latest.id,
+      senderLabel,
       title: alertTitle,
-      body: latest.text || 'Tap to view message in chat',
-      time: latest.time || 'Just now'
+      body: cleanBody,
+      time: latest.time || 'now'
     });
-    playNotificationTone(notificationTone, myRole);
-    triggerSystemNotification(alertTitle, latest.text || 'Open Smart Trolley to reply');
+    playNotificationTone(notificationTone, myRole, spokenPhrase);
+    triggerSystemNotification(
+      alertTitle,
+      cleanBody,
+      isShopWeb ? '/?portal=seller' : '/?portal=buyer'
+    );
   };
 
   useEffect(() => {
@@ -249,13 +276,11 @@ export default function App() {
         { event: '*', schema: 'public', table: 'st_transactions' },
         syncFromCloud
       )
-      // Instant Broadcast for sub-second message delivery, typing status & green read receipts
       .on('broadcast', { event: 'instant_chat' }, ({ payload }) => {
         if (!payload?.shopId || !payload?.msg) return;
         const { shopId, msg } = payload;
         const myRole = isShopWeb ? 'seller' : 'buyer';
 
-        // Clear typing indicator when sender posts a message
         setTypingByShop((prev) => {
           const copy = { ...prev };
           delete copy[shopId];
@@ -492,6 +517,7 @@ export default function App() {
     setCurrentAccountId(acc.id);
     setShowBuyerAuthModal(false);
     setPendingBuyerActionHint('');
+    requestSystemNotificationPermission();
     notify(
       `Signed in as ${acc.displayName} (${acc.role === 'customer' ? 'Buyer' : 'Shop Owner'}).`
     );
@@ -833,7 +859,6 @@ export default function App() {
     notify(`Stock level updated to ${stockTier ? stockTier.toUpperCase() : `${target} units`}!`);
   };
 
-  // Broadcast live typing status to the other party
   const handleNotifyTyping = (shopId, senderRole) => {
     const targetShopId = shopId || ownedSellerShop?.id || shops[0]?.id;
     if (!targetShopId || !realtimeChannelRef.current) return;
@@ -851,7 +876,6 @@ export default function App() {
     });
   };
 
-  // Mark incoming messages as READ (turns 2 ticks bright green on sender's screen)
   const handleMarkChatRead = (shopId, readerRole) => {
     const targetShopId = shopId || ownedSellerShop?.id || shops[0]?.id;
     if (!targetShopId) return;
@@ -925,7 +949,6 @@ export default function App() {
       [targetShopId]: [...(prev[targetShopId] || []), msgObj]
     }));
 
-    // Instant sub-second broadcast + persist to Supabase DB
     if (realtimeChannelRef.current) {
       realtimeChannelRef.current.send({
         type: 'broadcast',
@@ -1128,41 +1151,46 @@ export default function App() {
         onLogOut={handleLogOut}
       />
 
-      {/* Live Floating Pop-Up Banner for Incoming Enquiries & Messages */}
+      {/* WhatsApp-Style Top-Center Heads-Up Notification Banner */}
       {liveAlertPopup && (
-        <div className="fixed top-16 right-3 sm:right-6 z-50 max-w-sm w-[calc(100vw-1.5rem)] bg-slate-950 text-white border-2 border-emerald-500 rounded-2xl shadow-2xl p-4 space-y-2 animate-bounce">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="p-2 rounded-xl bg-emerald-600 text-white shrink-0">
-                <MessageSquare className="w-4 h-4" />
-              </span>
-              <div>
-                <div className="text-xs font-extrabold text-emerald-300">
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1rem)] max-w-md bg-slate-950/95 backdrop-blur-md text-white border border-emerald-500/70 rounded-2xl shadow-2xl px-4 py-3 transition-all">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
+              {(liveAlertPopup.senderLabel || 'ST').slice(0, 2).toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-emerald-400 truncate">
                   {liveAlertPopup.title}
-                </div>
-                <div className="text-[10px] text-slate-400">{liveAlertPopup.time}</div>
+                </span>
+                <span className="text-[10px] text-slate-400 shrink-0">
+                  {liveAlertPopup.time}
+                </span>
               </div>
+              <p className="text-xs text-white font-medium line-clamp-2 mt-0.5">
+                {liveAlertPopup.body}
+              </p>
             </div>
             <button
               type="button"
               onClick={() => setLiveAlertPopup(null)}
-              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 cursor-pointer"
+              className="p-1 rounded-full hover:bg-slate-800 text-slate-400 cursor-pointer shrink-0"
+              aria-label="Dismiss notification"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <p className="text-xs text-slate-100 line-clamp-2">{liveAlertPopup.body}</p>
         </div>
       )}
 
-      {/* Sound Tone & Alert Controls Strip */}
+      {/* Sound Tone, Voice & Lock-Screen Alert Controls Strip */}
       {(currentAccount || isShopWeb) && (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-6 py-1.5">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-2">
               <Bell className="w-3.5 h-3.5 text-emerald-700" />
               <span className="font-bold text-slate-700">
-                Live Enquiry &amp; Message Alerts:
+                WhatsApp-Style Top Banner, Voice &amp; Screen-Wake Alerts:
               </span>
               {unreadChatCount > 0 && (
                 <button
@@ -1178,7 +1206,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <Volume2 className="w-3.5 h-3.5 text-slate-600" />
               <label htmlFor="st-tone-select" className="font-bold text-slate-600">
-                Alert Sound:
+                Alert Mode:
               </label>
               <select
                 id="st-tone-select"
