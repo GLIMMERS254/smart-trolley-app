@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   MoreVertical,
   Camera,
@@ -9,7 +9,8 @@ import {
   Mic,
   Square,
   Plus,
-  Layers
+  Layers,
+  CheckCheck
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
@@ -24,6 +25,9 @@ export default function SellerWorkspace({
   onAdjustStock,
   onSetExactStock,
   chats,
+  typingByShop = {},
+  onNotifyTyping,
+  onMarkChatRead,
   onSendChat,
   onPushPaymentRequest,
   orders,
@@ -92,7 +96,21 @@ export default function SellerWorkspace({
   const recognitionRef = useRef(null);
   const deliveryRecognitionRef = useRef(null);
 
-  const shopMessages = chats[activeThreadId || shop?.id] || [];
+  const currentThreadId = activeThreadId || shop?.id;
+  const shopMessages = chats[currentThreadId] || [];
+  const buyerTypingInfo =
+    currentThreadId && typingByShop[currentThreadId]?.role === 'buyer'
+      ? typingByShop[currentThreadId]
+      : null;
+
+  // Mark buyer messages as READ (turns 2 ticks green on Buyer screen) when Seller opens inbox
+  useEffect(() => {
+    if (tab !== 'inbox' || !currentThreadId || !onMarkChatRead) return;
+    const hasUnreadFromBuyer = shopMessages.some((m) => m.sender !== 'seller' && !m.read);
+    if (hasUnreadFromBuyer) {
+      onMarkChatRead(currentThreadId);
+    }
+  }, [tab, currentThreadId, shopMessages, onMarkChatRead]);
 
   const handleFileToDataUrl = (file, setter) => {
     if (!file) return;
@@ -133,12 +151,14 @@ export default function SellerWorkspace({
       const msgs = chats[sid] || [];
       const last = msgs[msgs.length - 1];
       const buyerMsg = [...msgs].reverse().find((m) => m.sender === 'buyer');
+      const isTyping = typingByShop[sid]?.role === 'buyer';
       return {
         id: sid,
         title:
           buyerMsg?.senderName ||
           (sid === shop?.id ? 'Direct Shop Customers' : `Customer Thread ${sid.slice(-4)}`),
-        lastText: last?.text || 'No messages yet',
+        isTyping,
+        lastText: isTyping ? 'Buyer is typing...' : last?.text || 'No messages yet',
         lastTime: last?.time || '',
         count: msgs.length
       };
@@ -253,7 +273,6 @@ export default function SellerWorkspace({
     }
   };
 
-  // Extracts Pack / Size Variants (e.g. "single pack @ 50, 4 roll pack @ 180, 10 rolls pack @ 420")
   const extractSizeTiersFromText = (nameStr, descStr) => {
     const combined = `${nameStr} ${descStr}`;
     const tiers = [];
@@ -276,7 +295,6 @@ export default function SellerWorkspace({
     return tiers;
   };
 
-  // Sync parsed tiers into the interactive Pack Photo rows while keeping any photos already attached
   const syncParsedTiersToVariantRows = (parsedTiers) => {
     if (!parsedTiers || parsedTiers.length === 0) return;
     setProdVariants((prev) =>
@@ -903,7 +921,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS & INVENTORY (AUTO-POPULATES PACKS & OPTIONAL PHOTOS FROM VOICE OR TYPING) */}
+      {/* TAB 1: PRODUCTS & INVENTORY */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5">
@@ -1036,7 +1054,6 @@ export default function SellerWorkspace({
                 className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
               />
 
-              {/* AUTOMATIC PACK / SIZE ROWS SHOWING LIVE PRICE + OPTIONAL INDIVIDUAL PHOTO */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
@@ -1396,7 +1413,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 2: CUSTOMER ENQUIRIES & LIVE BARGAIN INBOX */}
+      {/* TAB 2: CUSTOMER ENQUIRIES & LIVE BARGAIN INBOX WITH TYPING & 2 TICKS (GREEN WHEN READ) */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 h-[580px] overflow-hidden relative">
           <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col">
@@ -1405,7 +1422,7 @@ export default function SellerWorkspace({
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-slate-200">
               {chatThreadList.map((t) => {
-                const active = (activeThreadId || shop?.id) === t.id;
+                const active = currentThreadId === t.id;
                 return (
                   <button
                     key={t.id}
@@ -1421,7 +1438,13 @@ export default function SellerWorkspace({
                       </span>
                       <span className="text-[10px] text-slate-500">{t.lastTime}</span>
                     </div>
-                    <p className="text-[11px] text-slate-600 truncate mt-0.5">{t.lastText}</p>
+                    <p
+                      className={`text-[11px] truncate mt-0.5 ${
+                        t.isTyping ? 'text-emerald-700 font-extrabold italic' : 'text-slate-600'
+                      }`}
+                    >
+                      {t.lastText}
+                    </p>
                   </button>
                 );
               })}
@@ -1434,10 +1457,16 @@ export default function SellerWorkspace({
                 <div className="text-xs font-extrabold">
                   Customer Enquiry &amp; Bargain Chat — {shop?.name || 'Your Shop'}
                 </div>
-                <div className="text-[10px] text-sky-300">
-                  Reply fast to buyer enquiries and click &ldquo;Send Payment Link&rdquo; to close
-                  the sale in escrow.
-                </div>
+                {buyerTypingInfo ? (
+                  <div className="text-[11px] font-extrabold text-emerald-300 animate-pulse">
+                    {buyerTypingInfo.senderName} is typing...
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-sky-300">
+                    Reply fast to buyer enquiries and click &ldquo;Send Payment Link&rdquo; to close
+                    the sale in escrow.
+                  </div>
+                )}
               </div>
 
               <div className="relative flex items-center gap-2">
@@ -1496,7 +1525,7 @@ export default function SellerWorkspace({
                     key={m.id}
                     className={`max-w-[82%] p-3 rounded-2xl text-xs ${
                       m.sender === 'seller'
-                        ? 'ml-auto bg-sky-700 text-white'
+                        ? 'ml-auto bg-sky-900 text-white'
                         : 'bg-white border border-slate-200 text-slate-900'
                     }`}
                   >
@@ -1569,9 +1598,30 @@ export default function SellerWorkspace({
                       <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
                     )}
 
-                    <div className="text-[9px] opacity-75 mt-1">{m.time}</div>
+                    {/* Timestamp + 2 Ticks (Delivered = Grey/White, Read = Bright Green) */}
+                    <div className="flex items-center justify-end gap-1.5 text-[9px] mt-1">
+                      <span className="opacity-75">{m.time}</span>
+                      {m.sender === 'seller' && (
+                        <span
+                          title={m.read ? 'Read by Buyer' : 'Delivered to Buyer'}
+                          className={`inline-flex items-center gap-0.5 font-extrabold ${
+                            m.read ? 'text-lime-400' : 'text-slate-300/80'
+                          }`}
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          {m.read && <span>Read</span>}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ))
+              )}
+
+              {/* Live Typing Bubble from Buyer */}
+              {buyerTypingInfo && (
+                <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-sky-200 text-xs text-sky-900 font-bold italic flex items-center gap-2">
+                  <span>{buyerTypingInfo.senderName} is typing...</span>
+                </div>
               )}
             </div>
 
@@ -1585,7 +1635,10 @@ export default function SellerWorkspace({
                 <button
                   key={quickReply}
                   type="button"
-                  onClick={() => setReplyText(quickReply)}
+                  onClick={() => {
+                    setReplyText(quickReply);
+                    if (onNotifyTyping && currentThreadId) onNotifyTyping(currentThreadId);
+                  }}
                   className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 cursor-pointer"
                 >
                   {quickReply}
@@ -1596,16 +1649,20 @@ export default function SellerWorkspace({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const targetId = activeThreadId || shop?.id;
-                if (!replyText.trim() || !targetId) return;
-                onSendChat(targetId, replyText.trim());
+                if (!replyText.trim() || !currentThreadId) return;
+                onSendChat(currentThreadId, replyText.trim());
                 setReplyText('');
               }}
               className="p-3 flex gap-2 bg-white"
             >
               <input
                 value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
+                onChange={(e) => {
+                  setReplyText(e.target.value);
+                  if (onNotifyTyping && currentThreadId) {
+                    onNotifyTyping(currentThreadId);
+                  }
+                }}
                 placeholder="Write your reply & discuss prices with the buyer..."
                 className="flex-1 px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl"
               />
@@ -1693,7 +1750,7 @@ export default function SellerWorkspace({
                         lineTotal: Number(agreedTotalInput) || p.price
                       }));
                     onPushPaymentRequest(
-                      activeThreadId || shop?.id,
+                      currentThreadId,
                       picked,
                       Number(agreedTotalInput),
                       reqPinInput

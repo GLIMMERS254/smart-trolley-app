@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { CheckCircle2, Bell, Volume2, MessageSquare, X } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
 import InstallAppBanner from './components/InstallAppBanner.jsx';
 import AuthPortal, { getPortalMode } from './auth/AuthPortal.jsx';
@@ -23,8 +23,16 @@ import {
   upsertCloudOrder,
   insertCloudTransaction
 } from './lib/supabaseClient.js';
+import {
+  NOTIFICATION_TONES,
+  primeNotificationAudio,
+  playNotificationTone,
+  requestSystemNotificationPermission,
+  triggerSystemNotification
+} from './lib/soundNotifier.js';
 
 const STORAGE_KEY = 'smart_trolley_production_clean_v1';
+const TONE_PREF_KEY = 'smart_trolley_notification_tone_v1';
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 export default function App() {
@@ -60,6 +68,60 @@ export default function App() {
     broadcastBanner: ''
   });
 
+  // Live Sound, Pop-Up Alerts, Typing Indicator & Read Receipts State
+  const [notificationTone, setNotificationTone] = useState(() => {
+    try {
+      return localStorage.getItem(TONE_PREF_KEY) || 'chime';
+    } catch {
+      return 'chime';
+    }
+  });
+  const [liveAlertPopup, setLiveAlertPopup] = useState(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [typingByShop, setTypingByShop] = useState({}); // { [shopId]: { role, senderName, at } }
+  const seenMessageIdsRef = useRef(new Set());
+  const initialChatSyncDoneRef = useRef(false);
+  const realtimeChannelRef = useRef(null);
+
+  const handleChangeNotificationTone = (nextTone) => {
+    setNotificationTone(nextTone);
+    try {
+      localStorage.setItem(TONE_PREF_KEY, nextTone);
+    } catch {
+      // Ignore storage errors
+    }
+    primeNotificationAudio();
+    if (nextTone !== 'mute') {
+      playNotificationTone(nextTone, isShopWeb ? 'seller' : 'buyer');
+    }
+    requestSystemNotificationPermission();
+  };
+
+  useEffect(() => {
+    const unlock = () => primeNotificationAudio();
+    window.addEventListener('pointerdown', unlock, { once: true });
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
+  // Auto-expire stale typing indicators after 3.5 seconds
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setTypingByShop((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        Object.keys(next).forEach((sid) => {
+          if (now - (next[sid]?.at || 0) > 3500) {
+            delete next[sid];
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -70,7 +132,12 @@ export default function App() {
       if (d.activeEmail) setActiveEmail(d.activeEmail);
       if (Array.isArray(d.shops)) setShops(d.shops);
       if (d.cart) setCart(d.cart);
-      if (d.chats) setChats(d.chats);
+      if (d.chats) {
+        setChats(d.chats);
+        Object.values(d.chats).forEach((list) => {
+          (list || []).forEach((m) => m?.id && seenMessageIdsRef.current.add(m.id));
+        });
+      }
       if (d.paymentRequests) setPaymentRequests(d.paymentRequests);
       if (Array.isArray(d.orders)) setOrders(d.orders);
       if (Array.isArray(d.transactions)) setTransactions(d.transactions);
@@ -84,6 +151,27 @@ export default function App() {
     }
   }, []);
 
+  const triggerIncomingAlert = (latest, targetShopName) => {
+    const myRole = isShopWeb ? 'seller' : 'buyer';
+    const alertTitle = isShopWeb
+      ? latest.type === 'product_enquiry'
+        ? `New Product Enquiry from ${latest.senderName || 'Buyer'}`
+        : `New Buyer Message (${latest.senderName || 'Customer'})`
+      : latest.type === 'payment_link'
+      ? `Payment Link Ready from ${targetShopName || 'Shop'}`
+      : `New Reply from ${targetShopName || latest.senderName || 'Shop'}`;
+
+    setUnreadChatCount((c) => c + 1);
+    setLiveAlertPopup({
+      id: latest.id,
+      title: alertTitle,
+      body: latest.text || 'Tap to view message in chat',
+      time: latest.time || 'Just now'
+    });
+    playNotificationTone(notificationTone, myRole);
+    triggerSystemNotification(alertTitle, latest.text || 'Open Smart Trolley to reply');
+  };
+
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
@@ -93,7 +181,51 @@ export default function App() {
         if (!cloud) return;
         if (cloud.accounts.length > 0) setAccounts(cloud.accounts);
         if (cloud.shops.length > 0) setShops(cloud.shops);
-        if (Object.keys(cloud.chats).length > 0) setChats(cloud.chats);
+        if (Object.keys(cloud.chats).length > 0) {
+          setChats((prev) => {
+            const merged = { ...prev };
+            Object.entries(cloud.chats).forEach(([sid, cloudList]) => {
+              const localMap = new Map((prev[sid] || []).map((m) => [m.id, m]));
+              merged[sid] = (cloudList || []).map((cm) => {
+                const localItem = localMap.get(cm.id);
+                return {
+                  ...cm,
+                  delivered: true,
+                  read: Boolean(localItem?.read || cm.read)
+                };
+              });
+            });
+            return merged;
+          });
+
+          const allCloudMsgs = Object.entries(cloud.chats).flatMap(([shopId, list]) =>
+            (list || []).map((m) => ({ ...m, shopId }))
+          );
+
+          if (!initialChatSyncDoneRef.current) {
+            allCloudMsgs.forEach((m) => m?.id && seenMessageIdsRef.current.add(m.id));
+            initialChatSyncDoneRef.current = true;
+          } else {
+            const unseen = allCloudMsgs.filter((m) => m?.id && !seenMessageIdsRef.current.has(m.id));
+            unseen.forEach((m) => seenMessageIdsRef.current.add(m.id));
+
+            const myRole = isShopWeb ? 'seller' : 'buyer';
+            const relevantIncoming = unseen.filter((m) => {
+              if (m.sender === myRole) return false;
+              if (isShopWeb) {
+                const myShop = cloud.shops.find((s) => s.ownerAccountId === currentAccountId);
+                return !myShop || m.shopId === myShop.id;
+              }
+              return Boolean(currentAccountId);
+            });
+
+            if (relevantIncoming.length > 0) {
+              const latest = relevantIncoming[relevantIncoming.length - 1];
+              const targetShop = cloud.shops.find((s) => s.id === latest.shopId);
+              triggerIncomingAlert(latest, targetShop?.name);
+            }
+          }
+        }
         if (Object.keys(cloud.paymentRequests).length > 0) {
           setPaymentRequests(cloud.paymentRequests);
         }
@@ -117,12 +249,72 @@ export default function App() {
         { event: '*', schema: 'public', table: 'st_transactions' },
         syncFromCloud
       )
+      // Instant Broadcast for sub-second message delivery, typing status & green read receipts
+      .on('broadcast', { event: 'instant_chat' }, ({ payload }) => {
+        if (!payload?.shopId || !payload?.msg) return;
+        const { shopId, msg } = payload;
+        const myRole = isShopWeb ? 'seller' : 'buyer';
+
+        // Clear typing indicator when sender posts a message
+        setTypingByShop((prev) => {
+          const copy = { ...prev };
+          delete copy[shopId];
+          return copy;
+        });
+
+        setChats((prev) => {
+          const list = prev[shopId] || [];
+          if (list.some((x) => x.id === msg.id)) return prev;
+          return {
+            ...prev,
+            [shopId]: [...list, { ...msg, delivered: true, read: false }]
+          };
+        });
+
+        if (msg.sender !== myRole && !seenMessageIdsRef.current.has(msg.id)) {
+          seenMessageIdsRef.current.add(msg.id);
+          triggerIncomingAlert(msg, msg.shopName);
+        }
+      })
+      .on('broadcast', { event: 'typing_status' }, ({ payload }) => {
+        if (!payload?.shopId || !payload?.role) return;
+        const myRole = isShopWeb ? 'seller' : 'buyer';
+        if (payload.role === myRole) return;
+        setTypingByShop((prev) => ({
+          ...prev,
+          [payload.shopId]: {
+            role: payload.role,
+            senderName: payload.senderName || (payload.role === 'buyer' ? 'Buyer' : 'Shop'),
+            at: Date.now()
+          }
+        }));
+      })
+      .on('broadcast', { event: 'messages_read' }, ({ payload }) => {
+        if (!payload?.shopId || !payload?.readerRole) return;
+        const { shopId, readerRole } = payload;
+        setChats((prev) => {
+          const list = prev[shopId] || [];
+          if (list.length === 0) return prev;
+          let changed = false;
+          const updated = list.map((m) => {
+            if (m.sender !== readerRole && !m.read) {
+              changed = true;
+              return { ...m, delivered: true, read: true };
+            }
+            return m;
+          });
+          return changed ? { ...prev, [shopId]: updated } : prev;
+        });
+      })
       .subscribe();
+
+    realtimeChannelRef.current = channel;
 
     return () => {
       supabase.removeChannel(channel);
+      realtimeChannelRef.current = null;
     };
-  }, []);
+  }, [isShopWeb, currentAccountId, notificationTone]);
 
   useEffect(() => {
     try {
@@ -210,7 +402,6 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
-  // Persistent session resolution: automatically opens directly into the user's Buyer account if saved
   const rawAccount =
     accounts.find((a) => a.id === currentAccountId) ||
     (!isShopWeb && activeEmail
@@ -228,7 +419,6 @@ export default function App() {
       ? rawAccount
       : null;
 
-  // Helper that gates protected buyer actions (Add to Cart, Chat/Bargain, Buy, Orders, Wallet)
   const requireBuyerAccount = (actionDescription = 'continue') => {
     if (currentAccount && currentAccount.role === 'customer') return true;
     setPendingBuyerActionHint(
@@ -362,10 +552,7 @@ export default function App() {
     <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm flex items-center justify-center gap-3">
       <span>@right reserved Raymond Mutua</span>
       <span>•</span>
-      <a
-        href="?install=1"
-        className="text-emerald-700 hover:underline font-extrabold"
-      >
+      <a href="?install=1" className="text-emerald-700 hover:underline font-extrabold">
         Download Smart Trolley App
       </a>
     </footer>
@@ -438,7 +625,6 @@ export default function App() {
     );
   }
 
-  // Shop / Seller portal requires Seller authentication upfront
   if (isShopWeb && !currentAccount) {
     return (
       <div className="min-h-screen flex flex-col pb-10">
@@ -647,34 +833,106 @@ export default function App() {
     notify(`Stock level updated to ${stockTier ? stockTier.toUpperCase() : `${target} units`}!`);
   };
 
+  // Broadcast live typing status to the other party
+  const handleNotifyTyping = (shopId, senderRole) => {
+    const targetShopId = shopId || ownedSellerShop?.id || shops[0]?.id;
+    if (!targetShopId || !realtimeChannelRef.current) return;
+    realtimeChannelRef.current.send({
+      type: 'broadcast',
+      event: 'typing_status',
+      payload: {
+        shopId: targetShopId,
+        role: senderRole,
+        senderName:
+          senderRole === 'seller'
+            ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
+            : currentAccount?.displayName || 'Buyer'
+      }
+    });
+  };
+
+  // Mark incoming messages as READ (turns 2 ticks bright green on sender's screen)
+  const handleMarkChatRead = (shopId, readerRole) => {
+    const targetShopId = shopId || ownedSellerShop?.id || shops[0]?.id;
+    if (!targetShopId) return;
+
+    setUnreadChatCount(0);
+    setLiveAlertPopup(null);
+
+    setChats((prev) => {
+      const list = prev[targetShopId] || [];
+      let changed = false;
+      const updated = list.map((m) => {
+        if (m.sender !== readerRole && !m.read) {
+          changed = true;
+          return { ...m, delivered: true, read: true };
+        }
+        return m;
+      });
+      return changed ? { ...prev, [targetShopId]: updated } : prev;
+    });
+
+    if (realtimeChannelRef.current) {
+      realtimeChannelRef.current.send({
+        type: 'broadcast',
+        event: 'messages_read',
+        payload: { shopId: targetShopId, readerRole }
+      });
+    }
+  };
+
   const handleSendChat = (shopId, senderRole, payload) => {
     if (senderRole === 'buyer' && !requireBuyerAccount('message shops and bargain prices')) {
       return;
     }
     const targetShopId = shopId || ownedSellerShop?.id || shops[0]?.id || 'default';
+    const targetShopObj = shops.find((s) => s.id === targetShopId);
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const msgId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const msgObj =
       typeof payload === 'string'
         ? {
-            id: `m-${Date.now()}`,
+            id: msgId,
             sender: senderRole,
-            senderName: currentAccount?.displayName || 'Buyer',
+            senderName:
+              senderRole === 'seller'
+                ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
+                : currentAccount?.displayName || 'Buyer',
+            shopName: targetShopObj?.name || '',
             type: 'text',
             text: payload,
+            delivered: true,
+            read: false,
             time
           }
         : {
-            id: `m-${Date.now()}`,
+            id: msgId,
             sender: senderRole,
-            senderName: currentAccount?.displayName || 'Buyer',
+            senderName:
+              senderRole === 'seller'
+                ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
+                : currentAccount?.displayName || 'Buyer',
+            shopName: targetShopObj?.name || '',
+            delivered: true,
+            read: false,
             time,
             ...payload
           };
 
+    seenMessageIdsRef.current.add(msgObj.id);
     setChats((prev) => ({
       ...prev,
       [targetShopId]: [...(prev[targetShopId] || []), msgObj]
     }));
+
+    // Instant sub-second broadcast + persist to Supabase DB
+    if (realtimeChannelRef.current) {
+      realtimeChannelRef.current.send({
+        type: 'broadcast',
+        event: 'instant_chat',
+        payload: { shopId: targetShopId, msg: msgObj }
+      });
+    }
     insertCloudChat(targetShopId, msgObj);
   };
 
@@ -724,7 +982,6 @@ export default function App() {
     shops[0] ||
     null;
 
-  // Supports multi-pack variant prices (`overridePrice` on direct buy & `overrideSubtotal` on cart)
   const modalSubtotal = (() => {
     if (!checkoutModal || !modalShop) return 0;
     if (checkoutModal.type === 'direct') {
@@ -841,7 +1098,6 @@ export default function App() {
     );
   };
 
-  // Filter buyer orders to the logged-in buyer's own orders
   const buyerVisibleOrders = currentAccount
     ? orders.filter(
         (o) =>
@@ -871,6 +1127,75 @@ export default function App() {
         }}
         onLogOut={handleLogOut}
       />
+
+      {/* Live Floating Pop-Up Banner for Incoming Enquiries & Messages */}
+      {liveAlertPopup && (
+        <div className="fixed top-16 right-3 sm:right-6 z-50 max-w-sm w-[calc(100vw-1.5rem)] bg-slate-950 text-white border-2 border-emerald-500 rounded-2xl shadow-2xl p-4 space-y-2 animate-bounce">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="p-2 rounded-xl bg-emerald-600 text-white shrink-0">
+                <MessageSquare className="w-4 h-4" />
+              </span>
+              <div>
+                <div className="text-xs font-extrabold text-emerald-300">
+                  {liveAlertPopup.title}
+                </div>
+                <div className="text-[10px] text-slate-400">{liveAlertPopup.time}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLiveAlertPopup(null)}
+              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-100 line-clamp-2">{liveAlertPopup.body}</p>
+        </div>
+      )}
+
+      {/* Sound Tone & Alert Controls Strip */}
+      {(currentAccount || isShopWeb) && (
+        <div className="bg-white border-b border-slate-200 px-3 sm:px-6 py-1.5">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2">
+              <Bell className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="font-bold text-slate-700">
+                Live Enquiry &amp; Message Alerts:
+              </span>
+              {unreadChatCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setUnreadChatCount(0)}
+                  className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold cursor-pointer"
+                >
+                  {unreadChatCount} New — Clear
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Volume2 className="w-3.5 h-3.5 text-slate-600" />
+              <label htmlFor="st-tone-select" className="font-bold text-slate-600">
+                Alert Sound:
+              </label>
+              <select
+                id="st-tone-select"
+                value={notificationTone}
+                onChange={(e) => handleChangeNotificationTone(e.target.value)}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 font-extrabold text-slate-900 cursor-pointer"
+              >
+                {NOTIFICATION_TONES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="bg-slate-900 text-emerald-300 text-xs font-semibold px-4 py-2.5 text-center border-b border-slate-800">
@@ -906,6 +1231,9 @@ export default function App() {
           orders={buyerVisibleOrders}
           transactions={transactions}
           chats={currentAccount ? chats : {}}
+          typingByShop={typingByShop}
+          onNotifyTyping={(shopId) => handleNotifyTyping(shopId, 'buyer')}
+          onMarkChatRead={(shopId) => handleMarkChatRead(shopId, 'buyer')}
           onSendChat={(shopId, payload) => handleSendChat(shopId, 'buyer', payload)}
           paymentRequests={currentAccount ? paymentRequests : {}}
           walletBalance={currentAccount ? buyerWallet : 0}
@@ -956,6 +1284,9 @@ export default function App() {
           onAdjustStock={handleAdjustStock}
           onSetExactStock={handleSetExactStock}
           chats={chats}
+          typingByShop={typingByShop}
+          onNotifyTyping={(shopId) => handleNotifyTyping(shopId, 'seller')}
+          onMarkChatRead={(shopId) => handleMarkChatRead(shopId, 'seller')}
           onSendChat={(shopId, payload) => handleSendChat(shopId, 'seller', payload)}
           onPushPaymentRequest={handlePushRequest}
           orders={orders}
@@ -994,7 +1325,6 @@ export default function App() {
         />
       )}
 
-      {/* Jumia-Style On-Demand Buyer Sign-In / Registration Modal */}
       {showBuyerAuthModal && !currentAccount && !isShopWeb && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
           <div className="relative w-full max-w-4xl bg-white rounded-2xl overflow-hidden shadow-2xl">

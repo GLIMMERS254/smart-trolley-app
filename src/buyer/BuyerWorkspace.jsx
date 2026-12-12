@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   PhoneCall,
   CheckCircle2,
@@ -9,7 +9,8 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   Sparkles,
-  Tag
+  Tag,
+  CheckCheck
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
 
@@ -23,6 +24,9 @@ export default function BuyerWorkspace({
   onUpdateCart,
   orders,
   chats,
+  typingByShop = {},
+  onNotifyTyping,
+  onMarkChatRead,
   onSendChat,
   paymentRequests,
   walletBalance,
@@ -46,6 +50,22 @@ export default function BuyerWorkspace({
   const [wdPin, setWdPin] = useState('');
 
   const currentShop = shops.find((s) => s.id === activeShopId) || shops[0] || null;
+  const activeShopMessages = chats[currentShop?.id] || [];
+  const sellerTypingInfo =
+    currentShop && typingByShop[currentShop.id]?.role === 'seller'
+      ? typingByShop[currentShop.id]
+      : null;
+
+  // Mark shop messages as READ (turns 2 ticks green on Seller screen) whenever Buyer views the thread
+  useEffect(() => {
+    if (tab !== 'inbox' || !currentShop?.id || !onMarkChatRead) return;
+    const hasUnreadFromSeller = activeShopMessages.some(
+      (m) => m.sender !== 'buyer' && !m.read
+    );
+    if (hasUnreadFromSeller) {
+      onMarkChatRead(currentShop.id);
+    }
+  }, [tab, currentShop?.id, activeShopMessages, onMarkChatRead]);
 
   const categories = [
     'ALL',
@@ -80,6 +100,7 @@ export default function BuyerWorkspace({
     const last = msgs[msgs.length - 1];
     const hasPendingLink =
       paymentRequests[s.id]?.status === 'PENDING_CUSTOMER_PAYMENT';
+    const isTyping = typingByShop[s.id]?.role === 'seller';
     return {
       shopId: s.id,
       shopName: s.name,
@@ -87,7 +108,10 @@ export default function BuyerWorkspace({
       avatar: s.avatar,
       kycVerified: s.kycVerified,
       hasPendingLink,
-      lastText: last?.text || 'Tap to enquire & bargain with this shop',
+      isTyping,
+      lastText: isTyping
+        ? 'Typing...'
+        : last?.text || 'Tap to enquire & bargain with this shop',
       lastTime: last?.time || ''
     };
   });
@@ -320,7 +344,7 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
-      {/* TAB 1: BROWSE SHOPS & PRODUCTS (FULL UNCROPPED PHOTOS + INTERACTIVE PACK SELECTOR) */}
+      {/* TAB 1: BROWSE SHOPS & PRODUCTS */}
       {tab === 'market' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-2xl border space-y-3">
@@ -492,7 +516,6 @@ export default function BuyerWorkspace({
                                 )}
                               </div>
 
-                              {/* Interactive Pack Size / Option Selector Pills Showing Each Pack Price */}
                               {tiers.length > 1 && (
                                 <div className="pt-1 space-y-1">
                                   <div className="text-[10px] font-bold text-slate-500">
@@ -726,7 +749,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: SHOP CHAT WITH PRODUCT ENQUIRY CARD, QUICK BARGAIN CHIPS & PAYMENT LINK */}
+      {/* TAB 3: SHOP CHAT WITH LIVE TYPING INDICATOR & 2 TICKS (DELIVERED / GREEN READ) */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 h-[610px] overflow-hidden">
           <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col">
@@ -762,7 +785,13 @@ export default function BuyerWorkspace({
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-600 truncate">{th.lastText}</p>
+                      <p
+                        className={`text-[11px] truncate ${
+                          th.isTyping ? 'text-emerald-700 font-extrabold italic' : 'text-slate-600'
+                        }`}
+                      >
+                        {th.lastText}
+                      </p>
                     </div>
                   </button>
                 );
@@ -773,8 +802,15 @@ export default function BuyerWorkspace({
           <div className="md:col-span-8 flex flex-col h-full">
             <div className="p-3 bg-slate-900 text-white space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-extrabold">
-                  Live Enquiry &amp; Bargain — {currentShop?.name || 'Select a Shop'}
+                <div>
+                  <div className="text-xs font-extrabold">
+                    Live Enquiry &amp; Bargain — {currentShop?.name || 'Select a Shop'}
+                  </div>
+                  {sellerTypingInfo && (
+                    <div className="text-[11px] font-extrabold text-emerald-300 animate-pulse">
+                      {sellerTypingInfo.senderName} is typing...
+                    </div>
+                  )}
                 </div>
                 {cartItems.length > 0 && (
                   <button
@@ -841,7 +877,7 @@ export default function BuyerWorkspace({
             )}
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
-              {(chats[currentShop?.id] || []).length === 0 && (
+              {activeShopMessages.length === 0 && (
                 <div className="p-6 text-center text-xs text-slate-500 space-y-1">
                   <div className="font-extrabold text-slate-700">
                     Start an enquiry or bargain with {currentShop?.name}
@@ -853,12 +889,12 @@ export default function BuyerWorkspace({
                 </div>
               )}
 
-              {(chats[currentShop?.id] || []).map((m) => (
+              {activeShopMessages.map((m) => (
                 <div
                   key={m.id}
                   className={`max-w-[85%] p-3 rounded-2xl text-xs ${
                     m.sender === 'buyer'
-                      ? 'ml-auto bg-emerald-700 text-white'
+                      ? 'ml-auto bg-emerald-800 text-white'
                       : 'bg-white border border-slate-200 text-slate-900'
                   }`}
                 >
@@ -894,7 +930,7 @@ export default function BuyerWorkspace({
                         <span>{formatKES(m.subtotal)}</span>
                       </div>
                       {m.proposedOffer && (
-                        <div className="p-1.5 rounded bg-emerald-900/50 font-extrabold text-amber-200">
+                        <div className="p-1.5 rounded bg-emerald-950/60 font-extrabold text-amber-200">
                           Buyer Offer: {formatKES(m.proposedOffer)}
                         </div>
                       )}
@@ -935,9 +971,30 @@ export default function BuyerWorkspace({
                     <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
                   )}
 
-                  <div className="text-[9px] opacity-75 mt-1">{m.time}</div>
+                  {/* Timestamp + 2 Ticks (Delivered = Grey/White, Read = Bright Green) */}
+                  <div className="flex items-center justify-end gap-1.5 text-[9px] mt-1">
+                    <span className="opacity-75">{m.time}</span>
+                    {m.sender === 'buyer' && (
+                      <span
+                        title={m.read ? 'Read by Shop' : 'Delivered to Shop'}
+                        className={`inline-flex items-center gap-0.5 font-extrabold ${
+                          m.read ? 'text-lime-400' : 'text-slate-300/80'
+                        }`}
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                        {m.read && <span>Read</span>}
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
+
+              {/* Live Typing Bubble from Shop */}
+              {sellerTypingInfo && (
+                <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-emerald-200 text-xs text-emerald-800 font-bold italic flex items-center gap-2">
+                  <span>{sellerTypingInfo.senderName} is typing...</span>
+                </div>
+              )}
 
               {currentShop && paymentRequests[currentShop.id] && (
                 <div className="p-4 rounded-2xl bg-white border-2 border-emerald-600 space-y-2 text-xs">
@@ -975,7 +1032,10 @@ export default function BuyerWorkspace({
                   <button
                     key={quickPrompt}
                     type="button"
-                    onClick={() => setChatText(quickPrompt)}
+                    onClick={() => {
+                      setChatText(quickPrompt);
+                      if (onNotifyTyping && currentShop) onNotifyTyping(currentShop.id);
+                    }}
                     className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 cursor-pointer"
                   >
                     {quickPrompt}
@@ -1013,7 +1073,12 @@ export default function BuyerWorkspace({
             >
               <input
                 value={chatText}
-                onChange={(e) => setChatText(e.target.value)}
+                onChange={(e) => {
+                  setChatText(e.target.value);
+                  if (onNotifyTyping && currentShop) {
+                    onNotifyTyping(currentShop.id);
+                  }
+                }}
                 placeholder="Type your enquiry, offer price, or delivery question..."
                 className="flex-1 px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl"
               />
