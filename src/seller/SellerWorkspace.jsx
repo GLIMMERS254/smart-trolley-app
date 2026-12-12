@@ -10,7 +10,8 @@ import {
   Square,
   Plus,
   Layers,
-  CheckCheck
+  CheckCheck,
+  Truck
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
@@ -46,6 +47,7 @@ export default function SellerWorkspace({
   const [area, setArea] = useState(shop?.area || sellerAccount?.location || '');
   const [address, setAddress] = useState(shop?.pinnedAddress || sellerAccount?.location || '');
   const [description, setDescription] = useState(shop?.description || sellerAccount?.description || '');
+  const [directPaybillInfo, setDirectPaybillInfo] = useState(shop?.directPaybillInfo || '');
   const [avatar, setAvatar] = useState(shop?.avatar || sellerAccount?.avatar || '');
   const [scheduleMode, setScheduleMode] = useState(shop?.scheduleMode || 'open_forever');
   const [openDays, setOpenDays] = useState(shop?.openDays || ALL_DAYS);
@@ -76,6 +78,12 @@ export default function SellerWorkspace({
   const [agreedTotalInput, setAgreedTotalInput] = useState('');
   const [reqPinInput, setReqPinInput] = useState('');
 
+  // Rider Dispatch / Handoff Log Modal State
+  const [dispatchOrderTarget, setDispatchOrderTarget] = useState(null);
+  const [riderNameInput, setRiderNameInput] = useState('');
+  const [riderPhoneInput, setRiderPhoneInput] = useState('');
+  const [riderPlateInput, setRiderPlateInput] = useState('');
+
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
@@ -93,7 +101,6 @@ export default function SellerWorkspace({
   const recognitionRef = useRef(null);
   const deliveryRecognitionRef = useRef(null);
 
-  // Deep-link from clicking the pop-up notification straight into Buyer Enquiry Chat or Paid Orders
   useEffect(() => {
     if (!navigationTarget) return;
     if (navigationTarget.shopId) {
@@ -531,7 +538,7 @@ export default function SellerWorkspace({
             ['studio', 'Products & Inventory'],
             ['profile', 'Shop Profile'],
             ['inbox', 'Customer Enquiries & Chat'],
-            ['orders', `Paid Orders (${orders.length})`],
+            ['orders', `Orders & Dispatch (${orders.length})`],
             ['audit', 'Sales & Stock Audit'],
             ['wallet', `Seller Wallet (${formatKES(clearedBalance)})`]
           ].map(([id, label]) => (
@@ -552,7 +559,7 @@ export default function SellerWorkspace({
         </span>
       </div>
 
-      {/* DEDICATED SHOP PROFILE TAB */}
+      {/* DEDICATED SHOP PROFILE TAB (INCLUDES OPTIONAL DIRECT PAYBILL / TILL DETAILS) */}
       {tab === 'profile' && (
         <div className="max-w-3xl mx-auto">
           {!isEditingProfile ? (
@@ -612,6 +619,15 @@ export default function SellerWorkspace({
 
                 <div className="p-3.5 rounded-xl bg-slate-50 border">
                   <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Direct Paybill / Buy Goods Till (Optional)
+                  </div>
+                  <div className="font-extrabold text-slate-900 mt-1">
+                    {directPaybillInfo || 'Not set (Buyers pay via 6-Hour Escrow)'}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
                     Operating Status &amp; Hours
                   </div>
                   <div className="font-extrabold text-slate-900 mt-1">
@@ -634,18 +650,6 @@ export default function SellerWorkspace({
                   </div>
                   <div className="text-[11px] text-slate-600 mt-0.5">{prodDeliveryText}</div>
                 </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50 border">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">
-                    Owner Contact &amp; Security
-                  </div>
-                  <div className="font-bold text-slate-900 mt-1">
-                    {sellerAccount?.email} • {sellerAccount?.phone}
-                  </div>
-                  <div className="text-[10px] text-emerald-700 font-bold mt-0.5">
-                    SHA-256 Seller &amp; Wallet PINs Active
-                  </div>
-                </div>
               </div>
             </div>
           ) : (
@@ -657,6 +661,7 @@ export default function SellerWorkspace({
                   area,
                   pinnedAddress: address,
                   description,
+                  directPaybillInfo: directPaybillInfo.trim(),
                   avatar,
                   scheduleMode,
                   openDays,
@@ -673,7 +678,7 @@ export default function SellerWorkspace({
               className="bg-white rounded-2xl border p-6 space-y-4 shadow-sm"
             >
               <div className="flex items-center justify-between border-b pb-3">
-                <h3 className="text-base font-extrabold">Edit Shop Profile, Hours &amp; Delivery</h3>
+                <h3 className="text-base font-extrabold">Edit Shop Profile, Paybill &amp; Hours</h3>
                 <button
                   type="button"
                   onClick={() => setIsEditingProfile(false)}
@@ -744,6 +749,12 @@ export default function SellerWorkspace({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Shop Description (What you sell, wholesale discounts, delivery areas...)"
                 className="w-full px-3 py-2 text-xs border rounded-xl"
+              />
+              <input
+                value={directPaybillInfo}
+                onChange={(e) => setDirectPaybillInfo(e.target.value)}
+                placeholder="Optional Direct M-Pesa Till / Paybill (e.g. Buy Goods Till 849201 or Paybill 247247 Acc 0712...)"
+                className="w-full px-3 py-2 text-xs border rounded-xl font-bold bg-amber-50/40"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -1419,7 +1430,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 2: CUSTOMER ENQUIRIES & LIVE BARGAIN INBOX WITH PINNED TYPING BOX AT BOTTOM */}
+      {/* TAB 2: CUSTOMER ENQUIRIES & LIVE BARGAIN INBOX */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden relative">
           <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col max-h-44 md:max-h-none min-h-0">
@@ -1772,12 +1783,12 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: PAID ORDERS */}
+      {/* TAB 3: PAID ORDERS & MANDATORY RIDER / HANDOFF LOGGING */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
-              No paid escrow orders yet.
+              No orders yet.
             </div>
           ) : (
             orders.map((ord) => (
@@ -1786,24 +1797,47 @@ export default function SellerWorkspace({
                 className="bg-white rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4"
               >
                 <div className="space-y-1 text-xs">
-                  <div className="font-extrabold">
-                    {ord.id} • Seller Net: {formatKES(ord.sellerNetPayout)} ({ord.buyerName})
+                  <div className="flex flex-wrap items-center gap-2 font-extrabold">
+                    <span>
+                      {ord.id} • {ord.isDirectOffEscrow ? 'Direct Paybill Order' : `Seller Net: ${formatKES(ord.sellerNetPayout)}`} ({ord.buyerName})
+                    </span>
+                    {ord.deliveryModeLabel && (
+                      <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px]">
+                        {ord.deliveryModeLabel}
+                      </span>
+                    )}
                   </div>
                   <div className="text-slate-600">{ord.paymentMethod}</div>
                   <div>
                     <strong>Location:</strong> {ord.deliveryLocation} • <strong>Phone:</strong>{' '}
                     {ord.arrivalPhone}
                   </div>
+                  {ord.riderDispatchInfo && (
+                    <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 font-bold mt-1">
+                      🏍️ Logged Rider / Handoff: {ord.riderDispatchInfo.riderName} (
+                      {ord.riderDispatchInfo.riderPhone}) • Plate/Waybill:{' '}
+                      {ord.riderDispatchInfo.riderPlate}
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {(ord.status === 'NEW_PAID_ORDER' ||
-                    ord.status === 'SCHEDULED_FOR_OPENING') && (
+                    ord.status === 'SCHEDULED_FOR_OPENING' ||
+                    ord.status === 'DIRECT_SELLER_ORDER') && (
                     <button
                       type="button"
-                      onClick={() => onAdvanceOrder(ord.id, 'IN_TRANSIT')}
-                      className="px-4 py-2 rounded-xl bg-sky-700 text-white text-xs font-extrabold cursor-pointer"
+                      onClick={() => {
+                        setDispatchOrderTarget(ord);
+                        setRiderNameInput('');
+                        setRiderPhoneInput('');
+                        setRiderPlateInput('');
+                      }}
+                      className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                     >
-                      Start Delivery Process
+                      <Truck className="w-3.5 h-3.5" />
+                      {ord.deliveryMode === 'BUYER_DISPATCH'
+                        ? 'Log Buyer Rider Pickup & Dispatch'
+                        : 'Log Rider & Start Delivery'}
                     </button>
                   )}
                   {ord.status === 'IN_TRANSIT' && (
@@ -1821,6 +1855,96 @@ export default function SellerWorkspace({
                 </div>
               </div>
             ))
+          )}
+
+          {/* RIDER DISPATCH / HANDOFF LOG MODAL */}
+          {dispatchOrderTarget && (
+            <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (
+                    !riderNameInput.trim() ||
+                    !riderPhoneInput.trim() ||
+                    !riderPlateInput.trim()
+                  ) {
+                    return;
+                  }
+                  const dispatchDetails = {
+                    riderName: riderNameInput.trim(),
+                    riderPhone: riderPhoneInput.trim(),
+                    riderPlate: riderPlateInput.trim().toUpperCase(),
+                    loggedAt: new Date().toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })
+                  };
+                  onAdvanceOrder(dispatchOrderTarget.id, 'IN_TRANSIT', dispatchDetails);
+                  if (onSendChat && shop?.id) {
+                    onSendChat(shop.id, {
+                      type: 'rider_dispatch_notice',
+                      text: `🏍️ Order ${dispatchOrderTarget.id} Dispatched (${
+                        dispatchOrderTarget.deliveryModeLabel || 'Delivery'
+                      }) — Rider: ${dispatchDetails.riderName} (${
+                        dispatchDetails.riderPhone
+                      }), Plate/Waybill: ${dispatchDetails.riderPlate}.`
+                    });
+                  }
+                  setDispatchOrderTarget(null);
+                }}
+                className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 text-xs"
+              >
+                <div className="flex justify-between items-center border-b pb-2.5">
+                  <h4 className="text-sm font-extrabold">
+                    {dispatchOrderTarget.deliveryMode === 'BUYER_DISPATCH'
+                      ? 'Log Buyer-Chosen Rider Handoff'
+                      : 'Log Seller-Chosen Rider Dispatch'}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setDispatchOrderTarget(null)}
+                    className="font-bold text-slate-500 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-slate-600">
+                  {dispatchOrderTarget.deliveryMode === 'BUYER_DISPATCH'
+                    ? 'Record the details of the rider sent by the buyer before handing over the package at your counter.'
+                    : 'Record your rider or courier details before handoff so transit accountability is logged.'}
+                </p>
+
+                <input
+                  required
+                  value={riderNameInput}
+                  onChange={(e) => setRiderNameInput(e.target.value)}
+                  placeholder="Rider / Courier Full Name *"
+                  className="w-full px-3 py-2 border rounded-xl font-bold"
+                />
+                <input
+                  required
+                  value={riderPhoneInput}
+                  onChange={(e) => setRiderPhoneInput(e.target.value)}
+                  placeholder="Rider Phone Number (+2547...) *"
+                  className="w-full px-3 py-2 border rounded-xl font-bold"
+                />
+                <input
+                  required
+                  value={riderPlateInput}
+                  onChange={(e) => setRiderPlateInput(e.target.value.toUpperCase())}
+                  placeholder="Bike Number Plate or Courier Waybill (e.g. KMFZ 419B) *"
+                  className="w-full px-3 py-2 border rounded-xl font-mono font-extrabold"
+                />
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white font-extrabold cursor-pointer"
+                >
+                  Confirm Rider Log &amp; Mark In Transit
+                </button>
+              </form>
+            </div>
           )}
         </div>
       )}

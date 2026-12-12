@@ -7,6 +7,7 @@ import BuyerWorkspace from './buyer/BuyerWorkspace.jsx';
 import SellerWorkspace from './seller/SellerWorkspace.jsx';
 import AdminPanel from './admin/AdminPanel.jsx';
 import CheckoutModal from './components/CheckoutModal.jsx';
+import TermsModal from './components/TermsModal.jsx';
 import { formatKES } from './lib/formatters.js';
 import {
   verifyPin,
@@ -47,6 +48,7 @@ export default function App() {
   const [activeEmail, setActiveEmail] = useState('');
   const [showBuyerAuthModal, setShowBuyerAuthModal] = useState(false);
   const [pendingBuyerActionHint, setPendingBuyerActionHint] = useState('');
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [completionBanner, setCompletionBanner] = useState('');
 
@@ -68,7 +70,6 @@ export default function App() {
     broadcastBanner: ''
   });
 
-  // WhatsApp-Style Top Heads-Up Pop-Up + Deep-Link Navigation Target
   const [notificationTone, setNotificationTone] = useState(() => {
     try {
       return localStorage.getItem(TONE_PREF_KEY) || 'voice_chime';
@@ -79,7 +80,7 @@ export default function App() {
   const [liveAlertPopup, setLiveAlertPopup] = useState(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [typingByShop, setTypingByShop] = useState({});
-  const [chatNavigationTarget, setChatNavigationTarget] = useState(null); // { tab, shopId, nonce }
+  const [chatNavigationTarget, setChatNavigationTarget] = useState(null);
   const seenMessageIdsRef = useRef(new Set());
   const initialChatSyncDoneRef = useRef(false);
   const realtimeChannelRef = useRef(null);
@@ -164,7 +165,6 @@ export default function App() {
     }
   }, []);
 
-  // Handle clicking the pop-up notification -> jumps straight to the relevant Chat thread or Orders tab
   const handleOpenAlertDestination = (alertObj) => {
     if (!alertObj) return;
     const destTab = alertObj.targetTab || 'inbox';
@@ -193,15 +193,18 @@ export default function App() {
       ? latest.senderName || 'Customer'
       : targetShopName || latest.senderName || 'Shop';
 
-    const isOrderNotice = latest.type === 'order_paid_notice';
+    const isOrderNotice =
+      latest.type === 'order_paid_notice' || latest.type === 'rider_dispatch_notice';
     const targetTab = isOrderNotice ? 'orders' : 'inbox';
 
     const alertTitle = isShopWeb
-      ? isOrderNotice
-        ? `New Paid Escrow Order from ${senderLabel}`
+      ? latest.type === 'order_paid_notice'
+        ? `New Order from ${senderLabel}`
         : latest.type === 'product_enquiry'
         ? `New Product Enquiry from ${senderLabel}`
         : `New Message from ${senderLabel}`
+      : latest.type === 'rider_dispatch_notice'
+      ? `Rider Dispatched by ${senderLabel}`
       : latest.type === 'payment_link'
       ? `Payment Link Ready from ${senderLabel}`
       : `New Reply from ${senderLabel}`;
@@ -231,7 +234,6 @@ export default function App() {
     );
   };
 
-  // Support opening directly into chat/orders if user tapped an OS lock-screen notification
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -574,11 +576,11 @@ export default function App() {
     notify('Logged out cleanly.');
   };
 
-  const handleAdvanceOrder = (orderId, nextStatus) => {
+  const handleAdvanceOrder = (orderId, nextStatus, riderDispatchInfo = null) => {
     setOrders((prev) =>
       prev.map((o) => {
         if (o.id !== orderId) return o;
-        if (nextStatus === 'RELEASED') {
+        if (nextStatus === 'RELEASED' && !o.isDirectOffEscrow) {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setSellerCleared((b) => b + o.sellerNetPayout);
           const relTxn = recordTransaction({
@@ -590,7 +592,7 @@ export default function App() {
             paymentMethod: 'Buyer Confirmed Receipt'
           });
           notify(`Escrow Released to ${o.shopName}! Payout Ref: ${relTxn.txCode}`);
-        } else if (nextStatus === 'REFUNDED_TO_WALLET') {
+        } else if (nextStatus === 'REFUNDED_TO_WALLET' && !o.isDirectOffEscrow) {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setBuyerWallet((b) => b + o.buyerPaidTotal);
           const refTxn = recordTransaction({
@@ -610,6 +612,7 @@ export default function App() {
         const updatedOrd = {
           ...o,
           status: nextStatus,
+          riderDispatchInfo: riderDispatchInfo || o.riderDispatchInfo || null,
           remainingSeconds: nextStatus === 'INSPECTION_WINDOW' ? 6 * 3600 : 0
         };
         upsertCloudOrder(updatedOrd);
@@ -619,8 +622,16 @@ export default function App() {
   };
 
   const appFooter = (
-    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm flex items-center justify-center gap-3">
+    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm flex flex-wrap items-center justify-center gap-3">
       <span>@right reserved Raymond Mutua</span>
+      <span>•</span>
+      <button
+        type="button"
+        onClick={() => setTermsModalOpen(true)}
+        className="text-slate-900 hover:underline font-extrabold cursor-pointer"
+      >
+        Terms &amp; Conditions
+      </button>
       <span>•</span>
       <a href="?install=1" className="text-emerald-700 hover:underline font-extrabold">
         Download Smart Trolley App
@@ -690,6 +701,7 @@ export default function App() {
           onRefundOrder={(ordId) => handleAdvanceOrder(ordId, 'REFUNDED_TO_WALLET')}
           notify={notify}
         />
+        <TermsModal open={termsModalOpen} onClose={() => setTermsModalOpen(false)} />
         {appFooter}
       </div>
     );
@@ -708,6 +720,7 @@ export default function App() {
             onLoginSuccess={handleLoginSuccess}
           />
         </div>
+        <TermsModal open={termsModalOpen} onClose={() => setTermsModalOpen(false)} />
         {appFooter}
       </div>
     );
@@ -770,6 +783,7 @@ export default function App() {
             </div>
           </div>
         </div>
+        <TermsModal open={termsModalOpen} onClose={() => setTermsModalOpen(false)} />
         {appFooter}
       </div>
     );
@@ -1088,6 +1102,9 @@ export default function App() {
     location,
     deliveryNote,
     phone,
+    deliveryMode = 'SELLER_DISPATCH',
+    deliveryModeLabel = 'Seller-Chosen Rider',
+    isDirectOffEscrow = false,
     paymentLabel,
     usedWallet,
     breakdown
@@ -1096,7 +1113,7 @@ export default function App() {
     if (usedWallet) setBuyerWallet((b) => Math.max(0, b - breakdown.buyerGrossTotal));
 
     const txn = recordTransaction({
-      type: 'ESCROW_PAYMENT',
+      type: isDirectOffEscrow ? 'DIRECT_SELLER_OFF_ESCROW' : 'ESCROW_PAYMENT',
       orderId: orderCode,
       accountId: currentAccount.id,
       accountName: currentAccount.displayName,
@@ -1116,26 +1133,41 @@ export default function App() {
       deliveryLocation: location,
       deliveryNote: deliveryNote || '',
       arrivalPhone: phone,
+      deliveryMode,
+      deliveryModeLabel,
+      isDirectOffEscrow,
       paymentMethod: `${paymentLabel} • Ref: ${txn.txCode}`,
       buyerPaidTotal: breakdown.buyerGrossTotal,
-      sellerNetPayout: breakdown.sellerNetTarget,
-      status: modalShop.isOpen ? 'NEW_PAID_ORDER' : 'SCHEDULED_FOR_OPENING',
+      sellerNetPayout: isDirectOffEscrow ? 0 : breakdown.sellerNetTarget,
+      status: isDirectOffEscrow
+        ? 'DIRECT_SELLER_ORDER'
+        : modalShop.isOpen
+        ? 'NEW_PAID_ORDER'
+        : 'SCHEDULED_FOR_OPENING',
       remainingSeconds: 6 * 3600,
       rating: 0
     };
     setOrders((prev) => [newOrd, ...prev]);
     upsertCloudOrder(newOrd);
-    setSellerLocked((b) => b + breakdown.sellerNetTarget);
+
+    // Only lock funds in Smart Trolley Escrow when NOT paid directly off-escrow to seller's own Paybill
+    if (!isDirectOffEscrow) {
+      setSellerLocked((b) => b + breakdown.sellerNetTarget);
+    }
 
     const variantInfo = checkoutModal.variantLabel ? ` (${checkoutModal.variantLabel})` : '';
     handleSendChat(modalShop.id, 'buyer', {
       type: 'order_paid_notice',
       arrivalPhone: phone,
-      text: `✅ Paid Once in Escrow (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
-        breakdown.buyerGrossTotal
-      )}. Drop-off: ${location}. 📞 Call on Arrival: ${phone}${
-        deliveryNote ? ` • Note: ${deliveryNote}` : ''
-      }`
+      text: isDirectOffEscrow
+        ? `💳 Direct Off-Escrow Order (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
+            breakdown.buyerGrossTotal
+          )} (${paymentLabel}) • Delivery: ${deliveryModeLabel} (${location}) • 📞 Call: ${phone}`
+        : `✅ Paid Once in 6h Escrow (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
+            breakdown.buyerGrossTotal
+          )} • Delivery: ${deliveryModeLabel} (${location}) • 📞 Call: ${phone}${
+            deliveryNote ? ` • Note: ${deliveryNote}` : ''
+          }`
     });
 
     if (checkoutModal.type === 'direct') {
@@ -1163,7 +1195,7 @@ export default function App() {
 
     setCheckoutModal(null);
     triggerSuccessRedirect(
-      `Escrow Order ${orderCode} Paid • Transaction Code: ${txn.txCode}`
+      `Order ${orderCode} Confirmed • Transaction Code: ${txn.txCode}`
     );
   };
 
@@ -1197,7 +1229,6 @@ export default function App() {
         onLogOut={handleLogOut}
       />
 
-      {/* Clickable WhatsApp-Style Top-Center Heads-Up Notification Banner */}
       {liveAlertPopup && (
         <div
           role="button"
@@ -1243,7 +1274,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Sound Tone, Voice & Lock-Screen Alert Controls Strip */}
       {(currentAccount || isShopWeb) && (
         <div className="bg-white border-b border-slate-200 px-3 sm:px-6 py-1.5">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -1354,7 +1384,7 @@ export default function App() {
             notify(`${formatKES(amt)} withdrawn to M-Pesa! Ref: ${wdTxn.txCode}`);
           }}
           onOpenCheckout={(m) => {
-            if (!requireBuyerAccount('complete your purchase in escrow')) return;
+            if (!requireBuyerAccount('complete your purchase')) return;
             setCheckoutModal(m);
           }}
           onAdvanceOrder={handleAdvanceOrder}
@@ -1371,7 +1401,7 @@ export default function App() {
           sellerAccount={currentAccount}
           onSaveShop={(patch) => {
             handleSaveShop(patch);
-            triggerSuccessRedirect('Completed: Shop Profile & Hours Saved!');
+            triggerSuccessRedirect('Completed: Shop Profile, Paybill & Hours Saved!');
           }}
           onAddProduct={handleAddProduct}
           onDeleteProduct={handleDeleteProduct}
@@ -1461,9 +1491,12 @@ export default function App() {
           defaultPhone={currentAccount.phone}
           onClose={() => setCheckoutModal(null)}
           onConfirmOrder={handleConfirmOrder}
+          onOpenTerms={() => setTermsModalOpen(true)}
           notify={notify}
         />
       )}
+
+      <TermsModal open={termsModalOpen} onClose={() => setTermsModalOpen(false)} />
 
       {appFooter}
     </div>
