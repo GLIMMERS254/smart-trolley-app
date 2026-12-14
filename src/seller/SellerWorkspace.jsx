@@ -11,17 +11,58 @@ import {
   Plus,
   Layers,
   CheckCheck,
-  Truck
+  Truck,
+  Tag,
+  Percent,
+  Sparkles,
+  CheckSquare
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+// Extracts human-readable product name & pack/size from an uploaded photo filename
+function parseProductDetailsFromImageFile(fileName = '') {
+  const withoutExt = String(fileName || '')
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b(?:img|image|photo|pic|whatsapp|screenshot|cam|dsc|pxl)\b/gi, '')
+    .replace(/\b\d{6,}\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!withoutExt || withoutExt.length < 2) {
+    return { detectedName: '', detectedSize: '' };
+  }
+
+  const sizeMatch = withoutExt.match(
+    /(\d+(?:\.\d+)?\s*(?:rolls?\s*pack|rolls?|pack|kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|bale|tray|dozen|bag|sack)s?|\b(?:single\s*(?:pack|roll)|single|small|medium|large|family\s*pack)\b)/i
+  );
+
+  const detectedSize = sizeMatch
+    ? sizeMatch[1].trim().replace(/^./, (c) => c.toUpperCase())
+    : '';
+  const nameOnly = sizeMatch
+    ? withoutExt.replace(sizeMatch[0], '').replace(/\s+/g, ' ').trim()
+    : withoutExt;
+
+  const detectedName = nameOnly
+    ? nameOnly
+        .split(' ')
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ')
+    : '';
+
+  return { detectedName, detectedSize };
+}
 
 export default function SellerWorkspace({
   shop,
   sellerAccount,
   onSaveShop,
   onAddProduct,
+  onUpdateProduct,
+  onBulkUpdateProducts,
   onDeleteProduct,
   onAdjustStock,
   onSetExactStock,
@@ -58,6 +99,7 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
+  // Add Product State (includes Photo Scan + First-Entry Discount)
   const [entryMode, setEntryMode] = useState('voice');
   const [prodName, setProdName] = useState('');
   const [prodCategory, setProdCategory] = useState('');
@@ -70,7 +112,36 @@ export default function SellerWorkspace({
   const [prodStockTier, setProdStockTier] = useState('large');
   const [prodStock, setProdStock] = useState('40');
   const [prodImage, setProdImage] = useState('');
+  const [photoScanBanner, setPhotoScanBanner] = useState('');
+
+  // First-Entry Discount Fields (Optional)
+  const [firstDiscountPct, setFirstDiscountPct] = useState('');
+  const [firstDiscountReason, setFirstDiscountReason] = useState('');
+  const [firstDiscountEndsAt, setFirstDiscountEndsAt] = useState('');
+
   const [stockDeltas, setStockDeltas] = useState({});
+
+  // Single Product Price & Discount Editor Modal State
+  const [editingPriceProd, setEditingPriceProd] = useState(null);
+  const [editBasePrice, setEditBasePrice] = useState('');
+  const [editDiscountPct, setEditDiscountPct] = useState('');
+  const [editOriginalPrice, setEditOriginalPrice] = useState('');
+  const [editDiscountReason, setEditDiscountReason] = useState('');
+  const [editDiscountEndsAt, setEditDiscountEndsAt] = useState('');
+  const [editTiersList, setEditTiersList] = useState([]);
+
+  // Bulk Discount Multi-Select State
+  const [bulkSelectedProdIds, setBulkSelectedProdIds] = useState([]);
+  const [bulkDiscountModalOpen, setBulkDiscountModalOpen] = useState(false);
+  const [bulkDiscountPct, setBulkDiscountPct] = useState('20');
+  const [bulkDiscountReason, setBulkDiscountReason] = useState('Black November Sale');
+  const [bulkDiscountEndsAt, setBulkDiscountEndsAt] = useState('');
+
+  // Add Extra Size/Pack Photo to an Existing Product Modal
+  const [addingSizeToProd, setAddingSizeToProd] = useState(null);
+  const [extraSizeLabel, setExtraSizeLabel] = useState('');
+  const [extraSizePrice, setExtraSizePrice] = useState('');
+  const [extraSizeImage, setExtraSizeImage] = useState('');
 
   const [activeThreadId, setActiveThreadId] = useState(shop?.id || '');
   const [replyText, setReplyText] = useState('');
@@ -128,11 +199,59 @@ export default function SellerWorkspace({
     }
   }, [tab, currentThreadId, shopMessages, onMarkChatRead]);
 
-  const handleFileToDataUrl = (file, setter) => {
+  const handleFileToDataUrl = (file, setter, onScanResult = null) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setter(String(reader.result || ''));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      setter(dataUrl);
+      if (typeof onScanResult === 'function') {
+        const parsed = parseProductDetailsFromImageFile(file.name);
+        onScanResult(parsed, dataUrl, file.name);
+      }
+    };
     reader.readAsDataURL(file);
+  };
+
+  // Handles scanning/uploading a product photo and auto-extracting product name & pack size
+  const handleMainProductPhotoScan = (file) => {
+    if (!file) return;
+    handleFileToDataUrl(file, setProdImage, ({ detectedName, detectedSize }, dataUrl) => {
+      if (detectedName && !prodName.trim()) {
+        setProdName(detectedName);
+        const autoCat = detectProductCategory(detectedName, detectedSize);
+        if (autoCat && !prodCategory.trim()) setProdCategory(autoCat);
+      }
+      if (detectedSize) {
+        setProdVariants((prev) => {
+          if (prev.some((v) => v.size.toLowerCase() === detectedSize.toLowerCase())) {
+            return prev.map((v) =>
+              v.size.toLowerCase() === detectedSize.toLowerCase() ? { ...v, image: dataUrl } : v
+            );
+          }
+          return [
+            ...prev,
+            {
+              id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              size: detectedSize,
+              price: '',
+              image: dataUrl
+            }
+          ];
+        });
+      }
+      if (detectedName || detectedSize) {
+        setPhotoScanBanner(
+          `Photo Scanned: ${detectedName || prodName || 'Product'}${
+            detectedSize ? ` • Detected Size: ${detectedSize}` : ''
+          } — Enter your price below!`
+        );
+      } else {
+        setPhotoScanBanner(
+          'Photo attached! Type or speak the product name, pack sizes & prices below.'
+        );
+      }
+    });
   };
 
   const toggleDay = (day) => {
@@ -159,6 +278,206 @@ export default function SellerWorkspace({
 
   const removeVariantRow = (id) => {
     setProdVariants((prev) => prev.filter((v) => v.id !== id));
+  };
+
+  // Opens single-product price & discount calculator
+  const openPriceDiscountModal = (prod) => {
+    setEditingPriceProd(prod);
+    const activePrice = Number(prod.price || 0);
+    const origPrice = Number(prod.originalPrice || activePrice);
+    setEditOriginalPrice(String(origPrice));
+    setEditBasePrice(String(activePrice));
+    const initPct =
+      origPrice > activePrice ? String(Math.round(((origPrice - activePrice) / origPrice) * 100)) : '';
+    setEditDiscountPct(initPct);
+    setEditDiscountReason(prod.discountReason || '');
+    setEditDiscountEndsAt(prod.discountEndsAt || '');
+    setEditTiersList(
+      Array.isArray(prod.sizeTiers)
+        ? prod.sizeTiers.map((t) => ({
+            ...t,
+            price: String(t.price || ''),
+            originalPrice: String(t.originalPrice || t.price || '')
+          }))
+        : []
+    );
+  };
+
+  // Live percentage calculator: e.g. 900 with 20% discount -> automatically calculates 720
+  const handleEditPctChange = (pctRaw) => {
+    setEditDiscountPct(pctRaw);
+    const pct = Math.max(0, Math.min(95, Number(pctRaw || 0)));
+    const baseOrig = Math.max(
+      1,
+      Number(editOriginalPrice || editingPriceProd?.originalPrice || editingPriceProd?.price || 0)
+    );
+    if (pct > 0 && baseOrig > 0) {
+      const calculatedNewPrice = Math.max(1, Math.round(baseOrig * (1 - pct / 100)));
+      setEditOriginalPrice(String(baseOrig));
+      setEditBasePrice(String(calculatedNewPrice));
+      if (editTiersList.length > 0) {
+        setEditTiersList((prev) =>
+          prev.map((t) => {
+            const tierOrig = Math.max(1, Number(t.originalPrice || t.price || 0));
+            return {
+              ...t,
+              originalPrice: String(tierOrig),
+              price: String(Math.max(1, Math.round(tierOrig * (1 - pct / 100))))
+            };
+          })
+        );
+      }
+    } else if (!pctRaw && baseOrig > 0) {
+      setEditBasePrice(String(baseOrig));
+      if (editTiersList.length > 0) {
+        setEditTiersList((prev) =>
+          prev.map((t) => ({
+            ...t,
+            price: String(t.originalPrice || t.price || '')
+          }))
+        );
+      }
+    }
+  };
+
+  const handleSavePriceDiscount = (e) => {
+    e.preventDefault();
+    if (!editingPriceProd || !onUpdateProduct) return;
+
+    const newBase = Math.max(1, Number(editBasePrice || editingPriceProd.price || 0));
+    const origNum = Number(editOriginalPrice || 0);
+    const hasValidDiscount = origNum > newBase;
+
+    const updatedTiers = editTiersList.map((t, idx) => {
+      const tPrice =
+        idx === 0 && editTiersList.length <= 1 ? newBase : Math.max(1, Number(t.price || 0));
+      const tOrig = Number(t.originalPrice || 0);
+      return {
+        ...t,
+        price: tPrice,
+        originalPrice: tOrig > tPrice ? tOrig : undefined
+      };
+    });
+
+    const effectiveFirstPrice = updatedTiers[0]?.price || newBase;
+    const computedPct = hasValidDiscount
+      ? Math.round(((origNum - effectiveFirstPrice) / origNum) * 100)
+      : 0;
+    const finalBadge = computedPct > 0 ? `SAVE ${computedPct}%` : '';
+
+    onUpdateProduct(editingPriceProd.id, {
+      price: effectiveFirstPrice,
+      originalPrice: hasValidDiscount ? origNum : undefined,
+      discountPercent: computedPct,
+      discountLabel: finalBadge,
+      discountReason: hasValidDiscount ? editDiscountReason.trim() : '',
+      discountEndsAt: hasValidDiscount ? editDiscountEndsAt.trim() : '',
+      sizeTiers: updatedTiers.length > 0 ? updatedTiers : editingPriceProd.sizeTiers,
+      conversionNote:
+        updatedTiers.length > 0
+          ? updatedTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • ')
+          : editingPriceProd.conversionNote
+    });
+
+    setEditingPriceProd(null);
+  };
+
+  // Apply bulk percentage discount across selected products or ALL products at once
+  const handleApplyBulkDiscount = (e) => {
+    e.preventDefault();
+    const pct = Math.max(0, Math.min(95, Number(bulkDiscountPct || 0)));
+    if (bulkSelectedProdIds.length === 0 || !onBulkUpdateProducts) return;
+
+    onBulkUpdateProducts(bulkSelectedProdIds, (prod) => {
+      const baseOrig = Number(prod.originalPrice || prod.price || 0);
+      if (pct <= 0) {
+        // Clear discount and restore original prices
+        const restoredTiers = Array.isArray(prod.sizeTiers)
+          ? prod.sizeTiers.map((t) => ({
+              ...t,
+              price: Number(t.originalPrice || t.price || 0),
+              originalPrice: undefined
+            }))
+          : prod.sizeTiers;
+        return {
+          ...prod,
+          price: baseOrig,
+          originalPrice: undefined,
+          discountPercent: 0,
+          discountLabel: '',
+          discountReason: '',
+          discountEndsAt: '',
+          sizeTiers: restoredTiers
+        };
+      }
+
+      const newBase = Math.max(1, Math.round(baseOrig * (1 - pct / 100)));
+      const updatedTiers = Array.isArray(prod.sizeTiers)
+        ? prod.sizeTiers.map((t) => {
+            const tOrig = Number(t.originalPrice || t.price || 0);
+            const tNew = Math.max(1, Math.round(tOrig * (1 - pct / 100)));
+            return {
+              ...t,
+              originalPrice: tOrig > tNew ? tOrig : undefined,
+              price: tNew
+            };
+          })
+        : prod.sizeTiers;
+
+      return {
+        ...prod,
+        price: updatedTiers?.[0]?.price || newBase,
+        originalPrice: baseOrig > newBase ? baseOrig : undefined,
+        discountPercent: pct,
+        discountLabel: `SAVE ${pct}%`,
+        discountReason: bulkDiscountReason.trim(),
+        discountEndsAt: bulkDiscountEndsAt.trim(),
+        sizeTiers: updatedTiers,
+        conversionNote:
+          updatedTiers?.length > 0
+            ? updatedTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • ')
+            : prod.conversionNote
+      };
+    });
+
+    setBulkDiscountModalOpen(false);
+  };
+
+  // Adds another quantity/size option + photo onto an existing product (groups as one product with different sizes)
+  const handleSaveExtraSizeOption = (e) => {
+    e.preventDefault();
+    if (!addingSizeToProd || !extraSizeLabel.trim() || Number(extraSizePrice) <= 0 || !onUpdateProduct) {
+      return;
+    }
+    const existingTiers = Array.isArray(addingSizeToProd.sizeTiers) && addingSizeToProd.sizeTiers.length > 0
+      ? [...addingSizeToProd.sizeTiers]
+      : [
+          {
+            size: 'Standard Pack',
+            price: Number(addingSizeToProd.price || 0),
+            image: addingSizeToProd.image || ''
+          }
+        ];
+
+    const updatedTiers = [
+      ...existingTiers,
+      {
+        size: extraSizeLabel.trim(),
+        price: Number(extraSizePrice),
+        image: extraSizeImage || ''
+      }
+    ];
+
+    onUpdateProduct(addingSizeToProd.id, {
+      sizeTiers: updatedTiers,
+      image: addingSizeToProd.image || extraSizeImage || '',
+      conversionNote: updatedTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • ')
+    });
+
+    setAddingSizeToProd(null);
+    setExtraSizeLabel('');
+    setExtraSizePrice('');
+    setExtraSizeImage('');
   };
 
   const chatThreadList = (() => {
@@ -311,12 +630,14 @@ export default function SellerWorkspace({
     return tiers;
   };
 
-  // Automatically detects product family/category (e.g. Hanan Tissue Paper & Toilex Tissue Paper -> "Tissue Papers")
   const detectProductCategory = (nameStr = '', descStr = '') => {
     const text = `${nameStr} ${descStr}`.toLowerCase();
     if (!text.trim()) return '';
     if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|toilex|rosy)\b/.test(text)) {
       return 'Tissue Papers';
+    }
+    if (/\b(?:rice|mchele|pishori|biryani|basmati|sindano)\b/.test(text)) {
+      return 'Rice & Cereals';
     }
     if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil)\b/.test(text)) {
       return 'Cooking Oils & Fats';
@@ -526,18 +847,37 @@ export default function SellerWorkspace({
       }
     }
 
+    // Apply optional First-Entry Discount Percentage automatically (e.g. 900 with 20% -> 720)
+    const pct = Math.max(0, Math.min(95, Number(firstDiscountPct || 0)));
+    const discountedTiers =
+      pct > 0
+        ? tiers.map((t) => {
+            const newP = Math.max(1, Math.round(t.price * (1 - pct / 100)));
+            return {
+              ...t,
+              originalPrice: t.price > newP ? t.price : undefined,
+              price: newP
+            };
+          })
+        : tiers;
+
+    const rawBasePrice = tiers[0]?.price || 0;
+    const finalBasePrice = discountedTiers[0]?.price || 0;
+
     const delLower = String(deliveryStr || '').toLowerCase();
     const isFree = delLower.includes('free') && !delLower.includes('not free');
     const feeMatch = delLower.match(/(?:kes|ksh)?\s*(\d[\d,]*)/i);
     const parsedFee = feeMatch ? Number(feeMatch[1].replace(/,/g, '')) : 0;
 
-    const firstVariantWithPhoto = tiers.find((t) => t.image)?.image || '';
+    const firstVariantWithPhoto = discountedTiers.find((t) => t.image)?.image || '';
 
     return {
-      basePrice: tiers[0]?.price || 0,
-      sizeTiers: tiers,
+      rawBasePrice,
+      basePrice: finalBasePrice,
+      discountPct: pct,
+      sizeTiers: discountedTiers,
       primaryImage: prodImage || firstVariantWithPhoto,
-      sizeSummary: tiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • '),
+      sizeSummary: discountedTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • '),
       deliverySummary: deliveryStr.trim() || (isFree ? 'Free Delivery' : 'Buyer Caters Delivery'),
       isFreeDelivery: isFree && parsedFee === 0,
       deliveryFee: parsedFee
@@ -569,6 +909,12 @@ export default function SellerWorkspace({
   const handleSetTier = (prodId, tier) => {
     const defaultUnits = tier === 'large' ? 40 : tier === 'medium' ? 15 : tier === 'low' ? 4 : 0;
     onSetExactStock(prodId, defaultUnits, tier);
+  };
+
+  const toggleBulkSelectProd = (id) => {
+    setBulkSelectedProdIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
   };
 
   return (
@@ -980,7 +1326,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS & CATEGORIZED INVENTORY */}
+      {/* TAB 1: PRODUCTS, PHOTO SCANNING, PACK SIZES & SMART DISCOUNTS */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5">
@@ -1006,17 +1352,82 @@ export default function SellerWorkspace({
                   prodCategory.trim() ||
                   detectProductCategory(prodName, prodDescriptionText) ||
                   'General Items';
-                onAddProduct({
-                  name: prodName.trim(),
-                  productCategory: resolvedCategory,
-                  price: liveAnalysis.basePrice,
-                  sizeTiers: liveAnalysis.sizeTiers,
-                  conversionNote: liveAnalysis.sizeSummary,
-                  deliveryPolicyText: liveAnalysis.deliverySummary,
-                  stockTier: prodStockTier,
-                  stock: units,
-                  image: liveAnalysis.primaryImage
-                });
+
+                // If a product with the exact same name already exists in this shop, merge new pack sizes/photos into it!
+                const existingSameProduct = (shop?.products || []).find(
+                  (p) => p.name.trim().toLowerCase() === prodName.trim().toLowerCase()
+                );
+
+                if (existingSameProduct && onUpdateProduct) {
+                  const prevTiers =
+                    Array.isArray(existingSameProduct.sizeTiers) &&
+                    existingSameProduct.sizeTiers.length > 0
+                      ? [...existingSameProduct.sizeTiers]
+                      : [
+                          {
+                            size: 'Standard Unit',
+                            price: existingSameProduct.price,
+                            image: existingSameProduct.image || ''
+                          }
+                        ];
+
+                  const mergedTiers = [...prevTiers];
+                  liveAnalysis.sizeTiers.forEach((nt) => {
+                    const idx = mergedTiers.findIndex(
+                      (ot) => ot.size.toLowerCase() === nt.size.toLowerCase()
+                    );
+                    if (idx >= 0) {
+                      mergedTiers[idx] = {
+                        ...mergedTiers[idx],
+                        ...nt,
+                        image: nt.image || mergedTiers[idx].image
+                      };
+                    } else {
+                      mergedTiers.push(nt);
+                    }
+                  });
+
+                  onUpdateProduct(existingSameProduct.id, {
+                    sizeTiers: mergedTiers,
+                    image: existingSameProduct.image || liveAnalysis.primaryImage,
+                    conversionNote: mergedTiers
+                      .map((t) => `${t.size} @ ${formatKES(t.price)}`)
+                      .join(' • ')
+                  });
+
+                  if (onTriggerSuccessRedirect) {
+                    onTriggerSuccessRedirect(
+                      `Added new size options to "${existingSameProduct.name}"!`
+                    );
+                  }
+                } else {
+                  const hasFirstDiscount = liveAnalysis.discountPct > 0;
+                  onAddProduct({
+                    name: prodName.trim(),
+                    productCategory: resolvedCategory,
+                    price: liveAnalysis.basePrice,
+                    originalPrice: hasFirstDiscount ? liveAnalysis.rawBasePrice : undefined,
+                    discountPercent: liveAnalysis.discountPct,
+                    discountLabel: hasFirstDiscount ? `SAVE ${liveAnalysis.discountPct}%` : '',
+                    discountReason: hasFirstDiscount ? firstDiscountReason.trim() : '',
+                    discountEndsAt: hasFirstDiscount ? firstDiscountEndsAt.trim() : '',
+                    sizeTiers: liveAnalysis.sizeTiers,
+                    conversionNote: liveAnalysis.sizeSummary,
+                    deliveryPolicyText: liveAnalysis.deliverySummary,
+                    stockTier: prodStockTier,
+                    stock: units,
+                    image: liveAnalysis.primaryImage
+                  });
+
+                  if (onTriggerSuccessRedirect) {
+                    onTriggerSuccessRedirect(
+                      `Product "${prodName.trim()}" Published Live${
+                        hasFirstDiscount ? ` with ${liveAnalysis.discountPct}% Discount!` : '!'
+                      }`
+                    );
+                  }
+                }
+
                 setProdName('');
                 setProdCategory('');
                 setProdDescriptionText('');
@@ -1025,18 +1436,17 @@ export default function SellerWorkspace({
                 setProdStockTier('large');
                 setProdStock('40');
                 setProdImage('');
+                setPhotoScanBanner('');
+                setFirstDiscountPct('');
+                setFirstDiscountReason('');
+                setFirstDiscountEndsAt('');
                 setVoiceTranscript('');
                 setVoiceStatus('');
-                if (onTriggerSuccessRedirect) {
-                  onTriggerSuccessRedirect(
-                    `Product Categorized under "${resolvedCategory}" & Published Live!`
-                  );
-                }
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold">Add New Product</h3>
+                <h3 className="text-sm font-extrabold">Add / Scan Product</h3>
                 <div className="flex rounded-lg border p-0.5 bg-slate-50 text-[10px] font-extrabold">
                   <button
                     type="button"
@@ -1054,9 +1464,62 @@ export default function SellerWorkspace({
                       entryMode === 'type' ? 'bg-slate-900 text-white' : 'text-slate-600'
                     }`}
                   >
-                    Type Text
+                    Type / Photo Scan
                   </button>
                 </div>
+              </div>
+
+              {/* Scan / Upload Photo First to Auto-Generate Product Name & Size */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+                    Scan Photo or Upload Image (Auto-fills Name &amp; Size)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={prodCamRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => handleMainProductPhotoScan(e.target.files?.[0])}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => prodCamRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" /> Scan With Camera
+                  </button>
+                  <input
+                    ref={prodGalRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleMainProductPhotoScan(e.target.files?.[0])}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => prodGalRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg border bg-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Upload Product Photo
+                  </button>
+                  {prodImage && (
+                    <img
+                      src={prodImage}
+                      alt="Preview"
+                      className="w-10 h-10 rounded-lg object-contain bg-white border border-emerald-500"
+                    />
+                  )}
+                </div>
+                {photoScanBanner && (
+                  <div className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
+                    {photoScanBanner}
+                  </div>
+                )}
               </div>
 
               {entryMode === 'voice' && (
@@ -1106,15 +1569,14 @@ export default function SellerWorkspace({
                   const autoCat = detectProductCategory(val, prodDescriptionText);
                   if (autoCat) setProdCategory(autoCat);
                 }}
-                placeholder="Product Name (e.g. Hanan Tissue Paper or Toilex Tissue Paper) *"
+                placeholder="Product Name (Use same name to group different pack sizes together) *"
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
 
-              {/* Product Category Grouping Input (Auto-detects e.g. "Tissue Papers" so related items group together) */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[10px]">
                   <span className="font-bold text-slate-600">
-                    Product Category Group (Groups similar items together in catalogue):
+                    Product Category Group (Groups similar items together):
                   </span>
                   {detectProductCategory(prodName, prodDescriptionText) && (
                     <span className="font-extrabold text-emerald-700">
@@ -1125,7 +1587,7 @@ export default function SellerWorkspace({
                 <input
                   value={prodCategory}
                   onChange={(e) => setProdCategory(e.target.value)}
-                  placeholder="e.g. Tissue Papers, Cooking Oils, Beverages, Electronics..."
+                  placeholder="e.g. Tissue Papers, Rice & Cereals, Cooking Oils..."
                   list="st-seller-prod-categories"
                   className="w-full px-3 py-2 text-xs border border-sky-200 bg-sky-50/40 rounded-xl font-extrabold text-slate-900"
                 />
@@ -1133,6 +1595,7 @@ export default function SellerWorkspace({
                   {Array.from(
                     new Set([
                       'Tissue Papers',
+                      'Rice & Cereals',
                       'Cooking Oils & Fats',
                       'Flour & Grains',
                       'Soaps & Detergents',
@@ -1169,22 +1632,21 @@ export default function SellerWorkspace({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
                     <Layers className="w-3.5 h-3.5 text-sky-700" />
-                    Detected Packs &amp; Prices (Optional Photo Per Pack)
+                    Different Sizes / Quantities &amp; Prices (Photo Per Size)
                   </span>
                   <button
                     type="button"
                     onClick={addVariantRow}
                     className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" /> Add Pack
+                    <Plus className="w-3 h-3" /> Add Size
                   </button>
                 </div>
 
                 {prodVariants.length === 0 ? (
                   <p className="text-[10px] text-slate-500">
-                    Say or type your packs &amp; prices above (e.g.{' '}
-                    <strong>Single pack @ 50, 4 roll pack @ 180, 10 rolls pack @ 420</strong>) and
-                    each pack will appear right here with its price and optional photo button.
+                    Say or type your packs &amp; prices above, or click <strong>+ Add Size</strong>{' '}
+                    to upload photos &amp; prices for different pack sizes of the same product.
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -1237,21 +1699,33 @@ export default function SellerWorkspace({
                                 accept="image/*"
                                 capture="environment"
                                 onChange={(e) =>
-                                  handleFileToDataUrl(e.target.files?.[0], (imgUrl) =>
-                                    updateVariantRow(v.id, { image: imgUrl })
+                                  handleFileToDataUrl(
+                                    e.target.files?.[0],
+                                    (imgUrl) => updateVariantRow(v.id, { image: imgUrl }),
+                                    ({ detectedSize }) => {
+                                      if (detectedSize && !v.size.trim()) {
+                                        updateVariantRow(v.id, { size: detectedSize });
+                                      }
+                                    }
                                   )
                                 }
                                 className="hidden"
                               />
                             </label>
                             <label className="px-2 py-1 rounded border bg-slate-50 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer">
-                              <ImageIcon className="w-3 h-3" /> Add Photo
+                              <ImageIcon className="w-3 h-3" /> Size Photo
                               <input
                                 type="file"
                                 accept="image/*"
                                 onChange={(e) =>
-                                  handleFileToDataUrl(e.target.files?.[0], (imgUrl) =>
-                                    updateVariantRow(v.id, { image: imgUrl })
+                                  handleFileToDataUrl(
+                                    e.target.files?.[0],
+                                    (imgUrl) => updateVariantRow(v.id, { image: imgUrl }),
+                                    ({ detectedSize }) => {
+                                      if (detectedSize && !v.size.trim()) {
+                                        updateVariantRow(v.id, { size: detectedSize });
+                                      }
+                                    }
                                   )
                                 }
                                 className="hidden"
@@ -1291,6 +1765,37 @@ export default function SellerWorkspace({
                 )}
               </div>
 
+              {/* Optional First-Entry Discount Section (Auto-Calculates New Price) */}
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                <div className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1">
+                  <Percent className="w-3.5 h-3.5 text-amber-700" />
+                  Optional Launch / Promo Discount on This Item
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    max="95"
+                    value={firstDiscountPct}
+                    onChange={(e) => setFirstDiscountPct(e.target.value)}
+                    placeholder="Discount % (e.g. 20)"
+                    className="px-2.5 py-1.5 text-xs border rounded-lg bg-white font-extrabold"
+                  />
+                  <input
+                    value={firstDiscountReason}
+                    onChange={(e) => setFirstDiscountReason(e.target.value)}
+                    placeholder="Why? e.g. Black November"
+                    className="px-2.5 py-1.5 text-xs border rounded-lg bg-white"
+                  />
+                </div>
+                <input
+                  value={firstDiscountEndsAt}
+                  onChange={(e) => setFirstDiscountEndsAt(e.target.value)}
+                  placeholder="Optional: When it ends / duration (e.g. Ends Nov 30 or For 3 Days)"
+                  className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white"
+                />
+              </div>
+
               <input
                 required
                 value={prodDeliveryText}
@@ -1304,11 +1809,16 @@ export default function SellerWorkspace({
                   <div className="font-extrabold">
                     Live Price Preview ({prodCategory.trim() || detectProductCategory(prodName, prodDescriptionText) || 'General Items'}):
                   </div>
+                  {liveAnalysis.discountPct > 0 && (
+                    <div className="text-amber-900 font-extrabold">
+                      Original: <span className="line-through">{formatKES(liveAnalysis.rawBasePrice)}</span>{' '}
+                      → {liveAnalysis.discountPct}% Off = {formatKES(liveAnalysis.basePrice)}
+                      {firstDiscountReason ? ` (${firstDiscountReason})` : ''}
+                      {firstDiscountEndsAt ? ` • ${firstDiscountEndsAt}` : ''}
+                    </div>
+                  )}
                   <div className="font-bold text-emerald-800">
                     {prodName || 'Product'}: {liveAnalysis.sizeSummary}
-                  </div>
-                  <div className="text-[10px] text-slate-700">
-                    Delivery: <strong>{liveAnalysis.deliverySummary}</strong>
                   </div>
                 </div>
               )}
@@ -1351,44 +1861,6 @@ export default function SellerWorkspace({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  ref={prodCamRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={(e) => handleFileToDataUrl(e.target.files?.[0], setProdImage)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => prodCamRef.current?.click()}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Camera className="w-3.5 h-3.5" /> Main Photo
-                </button>
-                <input
-                  ref={prodGalRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleFileToDataUrl(e.target.files?.[0], setProdImage)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => prodGalRef.current?.click()}
-                  className="px-3 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" /> Upload Cover
-                </button>
-                {prodImage && (
-                  <img
-                    src={prodImage}
-                    alt="Preview"
-                    className="w-10 h-10 rounded-lg object-contain bg-slate-100 border"
-                  />
-                )}
-              </div>
               <button
                 type="submit"
                 className="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
@@ -1399,11 +1871,46 @@ export default function SellerWorkspace({
           </div>
 
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
-            <h3 className="text-sm font-extrabold">
-              Your Categorized Products &amp; Stock Levels ({shop?.products?.length || 0})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold">
+                Your Categorized Products, Prices &amp; Discounts ({shop?.products?.length || 0})
+              </h3>
 
-            {/* Seller Category Filter Pills */}
+              {/* Bulk Select All & Apply Discount Toolbar */}
+              {shop?.products?.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allIds = shop.products.map((p) => p.id);
+                      setBulkSelectedProdIds(
+                        bulkSelectedProdIds.length === allIds.length ? [] : allIds
+                      );
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5 text-sky-700" />
+                    {bulkSelectedProdIds.length === shop.products.length
+                      ? 'Unselect All'
+                      : `Select All (${shop.products.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (bulkSelectedProdIds.length === 0) {
+                        setBulkSelectedProdIds(shop.products.map((p) => p.id));
+                      }
+                      setBulkDiscountModalOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Percent className="w-3.5 h-3.5" />
+                    Apply Discount ({bulkSelectedProdIds.length || shop.products.length} Items)
+                  </button>
+                </div>
+              )}
+            </div>
+
             {shop?.products?.length > 0 && (() => {
               const sellerCats = [
                 'ALL',
@@ -1451,7 +1958,8 @@ export default function SellerWorkspace({
 
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Tap <strong>Record Voice</strong> or type on the left!
+                No products added yet. Scan a photo, tap <strong>Record Voice</strong>, or type on
+                the left!
               </div>
             ) : (() => {
               const enrichedProducts = shop.products.map((p) => ({
@@ -1489,10 +1997,19 @@ export default function SellerWorkspace({
                   {groupItems.map((p) => {
                     const delta = Number(stockDeltas[p.id] || 1);
                     const st = getStockLabel(p);
+                    const hasDiscount = Number(p.originalPrice || 0) > Number(p.price || 0);
+                    const isBulkChecked = bulkSelectedProdIds.includes(p.id);
                     return (
                       <div key={p.id} className="p-3.5 rounded-xl border space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="flex items-center gap-3">
+                            <input
+                              type="checkbox"
+                              checked={isBulkChecked}
+                              onChange={() => toggleBulkSelectProd(p.id)}
+                              title="Select product for bulk discount"
+                              className="w-4 h-4 cursor-pointer"
+                            />
                             {p.image && (
                               <img
                                 src={p.image}
@@ -1501,31 +2018,65 @@ export default function SellerWorkspace({
                               />
                             )}
                             <div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-xs font-extrabold">{p.name}</span>
                                 <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-900 border border-sky-200 text-[9px] font-extrabold">
                                   {groupTitle}
                                 </span>
+                                {hasDiscount && (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">
+                                    {p.discountLabel || 'DISCOUNT ACTIVE'}
+                                  </span>
+                                )}
                               </div>
-                              <div className="text-[11px] text-emerald-800 font-bold">
-                                {p.conversionNote || `${formatKES(p.price)}`} •{' '}
-                                <span className={st.cls}>{st.label}</span>
+                              <div className="text-[11px] text-emerald-800 font-bold flex flex-wrap items-center gap-2 mt-0.5">
+                                {hasDiscount && (
+                                  <span className="line-through text-slate-400">
+                                    {formatKES(p.originalPrice)}
+                                  </span>
+                                )}
+                                <span>
+                                  {p.conversionNote || `${formatKES(p.price)}`} •{' '}
+                                  <span className={st.cls}>{st.label}</span>
+                                </span>
                               </div>
-                              {p.deliveryPolicyText && (
-                                <div className="text-[10px] text-slate-600 font-semibold">
-                                  Delivery: {p.deliveryPolicyText}
+                              {hasDiscount && (p.discountReason || p.discountEndsAt) && (
+                                <div className="text-[10px] font-extrabold text-amber-800 mt-0.5">
+                                  🎉 {p.discountReason || 'Promo Offer'}
+                                  {p.discountEndsAt ? ` • ${p.discountEndsAt}` : ''}
                                 </div>
                               )}
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
-                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
-                          >
-                            <Trash2 className="w-3 h-3" /> Remove
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAddingSizeToProd(p);
+                                setExtraSizeLabel('');
+                                setExtraSizePrice('');
+                                setExtraSizeImage('');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-800 text-slate-900 hover:text-white border border-slate-300 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
+                            >
+                              <Plus className="w-3 h-3" /> Add Size Photo
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openPriceDiscountModal(p)}
+                              className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-700 text-sky-900 hover:text-white border border-sky-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
+                            >
+                              <Tag className="w-3 h-3" /> Price &amp; Discount
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
+                            >
+                              <Trash2 className="w-3 h-3" /> Remove
+                            </button>
+                          </div>
                         </div>
 
                         {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 1 && (
@@ -1544,6 +2095,11 @@ export default function SellerWorkspace({
                                 )}
                                 <span>
                                   {t.size}:{' '}
+                                  {Number(t.originalPrice || 0) > Number(t.price || 0) && (
+                                    <span className="line-through text-slate-400 mr-1">
+                                      {formatKES(t.originalPrice)}
+                                    </span>
+                                  )}
                                   <strong className="text-emerald-800">{formatKES(t.price)}</strong>
                                 </span>
                               </div>
@@ -1608,6 +2164,329 @@ export default function SellerWorkspace({
               ));
             })()}
           </div>
+
+          {/* SINGLE PRODUCT PRICE & % DISCOUNT CALCULATOR MODAL */}
+          {editingPriceProd && (
+            <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSavePriceDiscount}
+                className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 text-xs"
+              >
+                <div className="flex justify-between items-center border-b pb-2.5">
+                  <h4 className="text-sm font-extrabold">
+                    Price &amp; Discount Calculator — {editingPriceProd.name}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPriceProd(null)}
+                    className="font-bold text-slate-500 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Original Price (KES)
+                    </label>
+                    <input
+                      type="number"
+                      value={editOriginalPrice}
+                      onChange={(e) => setEditOriginalPrice(e.target.value)}
+                      placeholder="e.g. 900"
+                      className="w-full px-2.5 py-2 border rounded-xl font-bold text-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-amber-800 mb-1">
+                      Discount % (Optional)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="95"
+                      value={editDiscountPct}
+                      onChange={(e) => handleEditPctChange(e.target.value)}
+                      placeholder="e.g. 20"
+                      className="w-full px-2.5 py-2 border border-amber-400 rounded-xl font-extrabold text-amber-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-emerald-800 mb-1">
+                      New Price (KES) *
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      value={editBasePrice}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditBasePrice(val);
+                        if (editTiersList.length === 1) {
+                          setEditTiersList((prev) =>
+                            prev.map((t, idx) => (idx === 0 ? { ...t, price: val } : t))
+                          );
+                        }
+                      }}
+                      className="w-full px-2.5 py-2 border-2 border-emerald-500 rounded-xl font-extrabold text-emerald-900"
+                    />
+                  </div>
+                </div>
+
+                {Number(editOriginalPrice) > Number(editBasePrice) && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 font-extrabold text-center">
+                    Auto-Calculated: {formatKES(editOriginalPrice)} minus{' '}
+                    {Math.round(
+                      ((Number(editOriginalPrice) - Number(editBasePrice)) /
+                        Number(editOriginalPrice)) *
+                        100
+                    )}
+                    % = <span className="text-emerald-700">{formatKES(editBasePrice)}</span> (Buyer
+                    saves {formatKES(Number(editOriginalPrice) - Number(editBasePrice))})
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <span className="block text-[10px] font-bold text-slate-500">
+                    Quick % Discount Buttons (Click to calculate instantly):
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[5, 10, 15, 20, 25, 30, 50].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => handleEditPctChange(String(pct))}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-700 text-emerald-900 hover:text-white border border-emerald-200 text-[10px] font-extrabold cursor-pointer"
+                      >
+                        -{pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <input
+                    value={editDiscountReason}
+                    onChange={(e) => setEditDiscountReason(e.target.value)}
+                    placeholder="Optional: Why are you giving this discount? (e.g. Black November, End-Month Sale)"
+                    className="w-full px-3 py-2 border rounded-xl font-medium"
+                  />
+                  <input
+                    value={editDiscountEndsAt}
+                    onChange={(e) => setEditDiscountEndsAt(e.target.value)}
+                    placeholder="Optional: When does it end / duration? (Leave blank to stay until changed)"
+                    className="w-full px-3 py-2 border rounded-xl font-medium"
+                  />
+                </div>
+
+                {editTiersList.length > 1 && (
+                  <div className="space-y-2 pt-2 border-t">
+                    <div className="text-[11px] font-extrabold text-slate-800">
+                      Pack / Size Prices:
+                    </div>
+                    {editTiersList.map((t, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                        <span className="col-span-4 font-bold truncate">{t.size}</span>
+                        <input
+                          type="number"
+                          value={t.originalPrice}
+                          onChange={(e) =>
+                            setEditTiersList((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, originalPrice: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder="Old KES"
+                          className="col-span-4 px-2 py-1 border rounded-lg text-[11px]"
+                        />
+                        <input
+                          required
+                          type="number"
+                          value={t.price}
+                          onChange={(e) =>
+                            setEditTiersList((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, price: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder="New KES"
+                          className="col-span-4 px-2 py-1 border border-emerald-400 rounded-lg font-extrabold text-emerald-800 text-[11px]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold cursor-pointer"
+                >
+                  Save Updated Price &amp; Discount Live
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* BULK DISCOUNT MODAL (APPLY % DISCOUNT TO SELECTED OR ALL PRODUCTS AT ONCE) */}
+          {bulkDiscountModalOpen && (
+            <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleApplyBulkDiscount}
+                className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 text-xs"
+              >
+                <div className="flex justify-between items-center border-b pb-2.5">
+                  <h4 className="text-sm font-extrabold">
+                    Bulk Discount ({bulkSelectedProdIds.length} Selected Products)
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setBulkDiscountModalOpen(false)}
+                    className="font-bold text-slate-500 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-slate-600">
+                  Enter a percentage discount (or <code>0</code> to remove discounts) and Smart
+                  Trolley will automatically calculate the new discounted prices for all{' '}
+                  <strong>{bulkSelectedProdIds.length} selected items</strong> at once.
+                </p>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    Percentage Discount to Apply (%) *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    max="95"
+                    value={bulkDiscountPct}
+                    onChange={(e) => setBulkDiscountPct(e.target.value)}
+                    placeholder="e.g. 20"
+                    className="w-full px-3 py-2 border-2 border-amber-400 rounded-xl font-extrabold text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    Optional Reason / Campaign Name
+                  </label>
+                  <input
+                    value={bulkDiscountReason}
+                    onChange={(e) => setBulkDiscountReason(e.target.value)}
+                    placeholder="e.g. Black November Mega Offer, Holiday Clearance..."
+                    className="w-full px-3 py-2 border rounded-xl"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    Optional End Date / Duration (Leave blank to stay until changed)
+                  </label>
+                  <input
+                    value={bulkDiscountEndsAt}
+                    onChange={(e) => setBulkDiscountEndsAt(e.target.value)}
+                    placeholder="e.g. Ends Sunday 8:00 PM or Valid for 7 Days"
+                    className="w-full px-3 py-2 border rounded-xl"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer"
+                >
+                  Apply {bulkDiscountPct || 0}% Discount to {bulkSelectedProdIds.length} Products Now
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* ADD EXTRA QUANTITY / SIZE PHOTO TO EXISTING PRODUCT MODAL */}
+          {addingSizeToProd && (
+            <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveExtraSizeOption}
+                className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 text-xs"
+              >
+                <div className="flex justify-between items-center border-b pb-2.5">
+                  <h4 className="text-sm font-extrabold">
+                    Add Another Quantity / Size Option — {addingSizeToProd.name}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setAddingSizeToProd(null)}
+                    className="font-bold text-slate-500 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-slate-600">
+                  Upload a photo of a different quantity/pack size of{' '}
+                  <strong>{addingSizeToProd.name}</strong> and it will group cleanly under the same
+                  product card!
+                </p>
+
+                <div className="flex items-center gap-2">
+                  <label className="px-3 py-2 rounded-xl bg-slate-900 text-white font-bold flex items-center gap-1.5 cursor-pointer">
+                    <ImageIcon className="w-3.5 h-3.5" /> Scan / Upload Size Photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) =>
+                        handleFileToDataUrl(
+                          e.target.files?.[0],
+                          setExtraSizeImage,
+                          ({ detectedSize }) => {
+                            if (detectedSize && !extraSizeLabel.trim()) {
+                              setExtraSizeLabel(detectedSize);
+                            }
+                          }
+                        )
+                      }
+                      className="hidden"
+                    />
+                  </label>
+                  {extraSizeImage && (
+                    <img
+                      src={extraSizeImage}
+                      alt="Size Preview"
+                      className="w-12 h-12 rounded-xl object-contain bg-slate-50 border"
+                    />
+                  )}
+                </div>
+
+                <input
+                  required
+                  value={extraSizeLabel}
+                  onChange={(e) => setExtraSizeLabel(e.target.value)}
+                  placeholder="Pack / Quantity Size (e.g. 10 Rolls Pack or 5kg Bag) *"
+                  className="w-full px-3 py-2 border rounded-xl font-bold"
+                />
+
+                <input
+                  required
+                  type="number"
+                  value={extraSizePrice}
+                  onChange={(e) => setExtraSizePrice(e.target.value)}
+                  placeholder="Price for this Size (KES) *"
+                  className="w-full px-3 py-2 border rounded-xl font-extrabold text-emerald-800"
+                />
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold cursor-pointer"
+                >
+                  Group Size Under {addingSizeToProd.name}
+                </button>
+              </form>
+            </div>
+          )}
         </div>
       )}
 
@@ -1980,7 +2859,11 @@ export default function SellerWorkspace({
                 <div className="space-y-1 text-xs">
                   <div className="flex flex-wrap items-center gap-2 font-extrabold">
                     <span>
-                      {ord.id} • {ord.isDirectOffEscrow ? 'Direct Paybill Order' : `Seller Net: ${formatKES(ord.sellerNetPayout)}`} ({ord.buyerName})
+                      {ord.id} •{' '}
+                      {ord.isDirectOffEscrow
+                        ? 'Direct Paybill Order'
+                        : `Seller Net: ${formatKES(ord.sellerNetPayout)}`}{' '}
+                      ({ord.buyerName})
                     </span>
                     {ord.deliveryModeLabel && (
                       <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px]">

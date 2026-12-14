@@ -33,8 +33,33 @@ import {
 } from './lib/soundNotifier.js';
 
 const STORAGE_KEY = 'smart_trolley_production_clean_v1';
+const ACCOUNTS_BACKUP_KEY = 'smart_trolley_accounts_registry_v1';
 const TONE_PREF_KEY = 'smart_trolley_notification_tone_v1';
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+function readSavedAccountsRegistry() {
+  try {
+    const raw = localStorage.getItem(ACCOUNTS_BACKUP_KEY);
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedAccountsRegistry(list) {
+  try {
+    const slim = (list || []).map((a) => ({
+      ...a,
+      docFront: a.docFront ? 'uploaded' : '',
+      docBack: a.docBack ? 'uploaded' : '',
+      avatar: a.avatar && a.avatar.length > 40000 ? '' : a.avatar
+    }));
+    localStorage.setItem(ACCOUNTS_BACKUP_KEY, JSON.stringify(slim));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export default function App() {
   const portalMode = getPortalMode();
@@ -136,13 +161,22 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Load initial state from localStorage safely
   useEffect(() => {
     try {
+      const backupAccs = readSavedAccountsRegistry();
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        if (backupAccs.length > 0) setAccounts(backupAccs);
+        return;
+      }
       const d = JSON.parse(raw);
-      if (Array.isArray(d.accounts)) setAccounts(d.accounts);
+      const mergedMap = new Map();
+      backupAccs.forEach((a) => a?.id && mergedMap.set(a.id, a));
+      (Array.isArray(d.accounts) ? d.accounts : []).forEach((a) => {
+        if (a?.id) mergedMap.set(a.id, a);
+      });
+      setAccounts(Array.from(mergedMap.values()));
+
       if (d.currentAccountId) setCurrentAccountId(d.currentAccountId);
       if (d.activeEmail) setActiveEmail(d.activeEmail);
       if (Array.isArray(d.shops)) setShops(d.shops);
@@ -245,7 +279,6 @@ export default function App() {
     }
   }, []);
 
-  // Cloud Realtime Sync + Merge without overwriting newly registered local accounts
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
@@ -408,8 +441,8 @@ export default function App() {
     };
   }, [isShopWeb, currentAccountId, notificationTone]);
 
-  // Quota-Safe Persistence to localStorage so Shop Registration & KYC Photos never fail
   useEffect(() => {
+    writeSavedAccountsRegistry(accounts);
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -521,10 +554,10 @@ export default function App() {
 
   const rawAccount =
     accounts.find((a) => a.id === currentAccountId) ||
-    (!isShopWeb && activeEmail
+    (activeEmail
       ? accounts.find(
           (a) =>
-            a.role === 'customer' &&
+            (isShopWeb ? a.role === 'merchant' : a.role === 'customer') &&
             String(a.email || '').toLowerCase() === String(activeEmail).toLowerCase()
         )
       : null) ||
@@ -545,12 +578,16 @@ export default function App() {
     return false;
   };
 
-  const handleRegisterAccount = async (newAcc) => {
+  const handleRegisterAccount = (newAcc) => {
     const stampedAcc = { ...newAcc, lastAuthenticatedAt: Date.now() };
-    setAccounts((prev) => [...prev.filter((a) => a.id !== stampedAcc.id), stampedAcc]);
+    setAccounts((prev) => {
+      const next = [...prev.filter((a) => a.id !== stampedAcc.id), stampedAcc];
+      writeSavedAccountsRegistry(next);
+      return next;
+    });
     setActiveEmail(stampedAcc.email);
     setCurrentAccountId(stampedAcc.id);
-    await upsertCloudAccount(stampedAcc);
+    upsertCloudAccount(stampedAcc);
 
     if (stampedAcc.role === 'merchant') {
       const shopId = `shop-${stampedAcc.id}`;
@@ -581,7 +618,7 @@ export default function App() {
         products: []
       };
       setShops((prev) => [createdShop, ...prev.filter((s) => s.id !== shopId)]);
-      await upsertCloudShop(createdShop);
+      upsertCloudShop(createdShop);
     }
   };
 
@@ -776,7 +813,8 @@ export default function App() {
 
   const isSellerSessionExpired =
     currentAccount?.role === 'merchant' &&
-    Date.now() - Number(currentAccount.lastAuthenticatedAt || 0) >= TWENTY_FOUR_HOURS_MS;
+    Boolean(currentAccount.lastAuthenticatedAt) &&
+    Date.now() - Number(currentAccount.lastAuthenticatedAt) >= TWENTY_FOUR_HOURS_MS;
 
   if (isSellerSessionExpired) {
     return (
@@ -883,6 +921,31 @@ export default function App() {
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
     triggerSuccessRedirect(`Completed: "${prod.name}" is now live on all devices!`);
+  };
+
+  const handleUpdateProduct = (prodId, patch) => {
+    if (!ownedSellerShop) return;
+    const updatedShop = {
+      ...ownedSellerShop,
+      products: ownedSellerShop.products.map((p) =>
+        p.id === prodId ? { ...p, ...patch } : p
+      )
+    };
+    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
+    upsertCloudShop(updatedShop);
+    notify('Product price, discount & pack options updated live!');
+  };
+
+  const handleBulkUpdateProducts = (prodIds, transformFn) => {
+    if (!ownedSellerShop || !Array.isArray(prodIds) || prodIds.length === 0) return;
+    const idSet = new Set(prodIds);
+    const updatedShop = {
+      ...ownedSellerShop,
+      products: ownedSellerShop.products.map((p) => (idSet.has(p.id) ? transformFn(p) : p))
+    };
+    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
+    upsertCloudShop(updatedShop);
+    notify(`Updated discounts across ${prodIds.length} products live!`);
   };
 
   const handleDeleteProduct = (prodId) => {
@@ -1451,6 +1514,8 @@ export default function App() {
             triggerSuccessRedirect('Completed: Shop Profile, Paybill & Hours Saved!');
           }}
           onAddProduct={handleAddProduct}
+          onUpdateProduct={handleUpdateProduct}
+          onBulkUpdateProducts={handleBulkUpdateProducts}
           onDeleteProduct={handleDeleteProduct}
           onAdjustStock={handleAdjustStock}
           onSetExactStock={handleSetExactStock}

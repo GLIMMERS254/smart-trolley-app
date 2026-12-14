@@ -10,9 +10,29 @@ import {
   ShieldCheck,
   Sparkles,
   Tag,
-  CheckCheck
+  CheckCheck,
+  MapPin,
+  Clock,
+  Store,
+  X
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
+
+function parseLocationSearchQuery(rawQuery) {
+  const clean = String(rawQuery || '').trim().toLowerCase();
+  if (!clean) return { itemTerm: '', locationTerm: '' };
+
+  const match = clean.match(
+    /^(.*?)\s+\b(?:around|near|in|at|within|from)\b\s+([a-z0-9\s,.-]+)$/i
+  );
+  if (match) {
+    return {
+      itemTerm: match[1].trim(),
+      locationTerm: match[2].trim()
+    };
+  }
+  return { itemTerm: clean, locationTerm: '' };
+}
 
 export default function BuyerWorkspace({
   isGuest = false,
@@ -44,6 +64,7 @@ export default function BuyerWorkspace({
   const [sortBy, setSortBy] = useState('featured');
   const [selectedTierByProd, setSelectedTierByProd] = useState({});
   const [activeShopId, setActiveShopId] = useState(shops[0]?.id || '');
+  const [viewingShopProfileId, setViewingShopProfileId] = useState(null);
   const [enquiringProduct, setEnquiringProduct] = useState(null);
   const [chatText, setChatText] = useState('');
   const [offerPriceInput, setOfferPriceInput] = useState('');
@@ -188,6 +209,9 @@ export default function BuyerWorkspace({
     if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|toilex|rosy)\b/.test(text)) {
       return 'Tissue Papers';
     }
+    if (/\b(?:rice|mchele|pishori|biryani|basmati|sindano)\b/.test(text)) {
+      return 'Rice & Cereals';
+    }
     if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil)\b/.test(text)) {
       return 'Cooking Oils & Fats';
     }
@@ -232,41 +256,96 @@ export default function BuyerWorkspace({
     };
   };
 
-  const filteredShops = shops
-    .filter((s) => {
-      if (selectedCategory !== 'ALL' && s.category !== selectedCategory) return false;
-      if (sortBy === 'verified' && !s.kycVerified) return false;
-      return true;
-    })
-    .map((s) => {
-      const q = search.trim().toLowerCase();
-      let prods = [...(s.products || [])];
-      if (q) {
-        const matched = prods.filter(
-          (p) =>
-            p.name.toLowerCase().includes(q) ||
-            resolveBuyerProductGroup(p).toLowerCase().includes(q) ||
-            (p.conversionNote || '').toLowerCase().includes(q) ||
-            s.area.toLowerCase().includes(q) ||
-            s.name.toLowerCase().includes(q)
-        );
-        prods =
-          matched.length > 0
-            ? matched
-            : s.name.toLowerCase().includes(q) || s.area.toLowerCase().includes(q)
-            ? prods
-            : [];
+  const parsedSearch = parseLocationSearchQuery(search);
+
+  const sortProductList = (list) => {
+    const copy = [...list];
+    if (sortBy === 'price_asc') {
+      copy.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+    } else if (sortBy === 'price_desc') {
+      copy.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+    } else if (sortBy === 'discounts') {
+      copy.sort((a, b) => {
+        const discA = Number(a.originalPrice || 0) > Number(a.price || 0) ? 1 : 0;
+        const discB = Number(b.originalPrice || 0) > Number(b.price || 0) ? 1 : 0;
+        return discB - discA;
+      });
+    }
+    return copy;
+  };
+
+  const baseCategoryShops = shops.filter((s) => {
+    if (selectedCategory !== 'ALL' && s.category !== selectedCategory) return false;
+    if (sortBy === 'verified' && !s.kycVerified) return false;
+    return true;
+  });
+
+  const matchProductsForTerm = (shopObj, term) => {
+    const prods = [...(shopObj.products || [])];
+    if (!term) return prods;
+    const matched = prods.filter(
+      (p) =>
+        p.name.toLowerCase().includes(term) ||
+        resolveBuyerProductGroup(p).toLowerCase().includes(term) ||
+        (p.discountReason || '').toLowerCase().includes(term) ||
+        (p.conversionNote || '').toLowerCase().includes(term) ||
+        shopObj.area.toLowerCase().includes(term) ||
+        shopObj.name.toLowerCase().includes(term)
+    );
+    if (matched.length > 0) return matched;
+    if (
+      shopObj.name.toLowerCase().includes(term) ||
+      shopObj.area.toLowerCase().includes(term) ||
+      (shopObj.pinnedAddress || '').toLowerCase().includes(term)
+    ) {
+      return prods;
+    }
+    return [];
+  };
+
+  let isFallbackNearbyResult = false;
+
+  const filteredShops = (() => {
+    const { itemTerm, locationTerm } = parsedSearch;
+
+    if (locationTerm) {
+      const exactLocationShops = baseCategoryShops
+        .filter((s) => {
+          const locBlob = `${s.area || ''} ${s.pinnedAddress || ''} ${s.name || ''}`.toLowerCase();
+          return locBlob.includes(locationTerm);
+        })
+        .map((s) => ({
+          ...s,
+          products: sortProductList(matchProductsForTerm(s, itemTerm)),
+          matchedLocationBadge: `In ${s.area || locationTerm}`
+        }))
+        .filter((s) => s.products.length > 0);
+
+      if (exactLocationShops.length > 0) {
+        return exactLocationShops;
       }
 
-      if (sortBy === 'price_asc') {
-        prods.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
-      } else if (sortBy === 'price_desc') {
-        prods.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
-      }
+      const nearbyProductShops = baseCategoryShops
+        .map((s) => ({
+          ...s,
+          products: sortProductList(matchProductsForTerm(s, itemTerm)),
+          matchedLocationBadge: `Nearby / Alternative Shop (${s.area || 'Nairobi'})`
+        }))
+        .filter((s) => s.products.length > 0);
 
-      return { ...s, products: prods };
-    })
-    .filter((s) => (s.products || []).length > 0);
+      if (nearbyProductShops.length > 0) {
+        isFallbackNearbyResult = true;
+        return nearbyProductShops;
+      }
+    }
+
+    return baseCategoryShops
+      .map((s) => ({
+        ...s,
+        products: sortProductList(matchProductsForTerm(s, itemTerm))
+      }))
+      .filter((s) => s.products.length > 0);
+  })();
 
   const handleEnquireSingleProduct = (shop, product, chosenVariant = null) => {
     const labelName = chosenVariant ? `${product.name} (${chosenVariant.size})` : product.name;
@@ -279,6 +358,7 @@ export default function BuyerWorkspace({
     ) {
       return;
     }
+    setViewingShopProfileId(null);
     setActiveShopId(shop.id);
     setEnquiringProduct({
       shopId: shop.id,
@@ -338,6 +418,173 @@ export default function BuyerWorkspace({
     notify('Cart Catalogue & price offer sent to Shop Chat!');
   };
 
+  const profiledShop = shops.find((s) => s.id === viewingShopProfileId) || null;
+
+  const renderProductCard = (shop, p, sectionName) => {
+    const st = getCustomerStockLabel(p);
+    const tiers = Array.isArray(p.sizeTiers) ? p.sizeTiers : [];
+    const activeTierIdx = Number(selectedTierByProd[p.id] || 0);
+    const activeTier = tiers[activeTierIdx] || null;
+    const displayImage = activeTier?.image || p.image;
+    const displayPrice = activeTier?.price ?? p.price;
+    const displayOriginalPrice = activeTier?.originalPrice ?? p.originalPrice;
+    const hasDiscount = Number(displayOriginalPrice || 0) > Number(displayPrice || 0);
+    const cartTargetKey = tiers.length > 1 && activeTier ? `${p.id}::${activeTierIdx}` : p.id;
+
+    return (
+      <div
+        key={p.id}
+        className="border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between hover:border-slate-400 transition bg-white"
+      >
+        <div>
+          {displayImage && (
+            <div className="w-full h-56 bg-slate-50 border-b border-slate-100 flex items-center justify-center p-2 relative">
+              {hasDiscount && (
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-extrabold shadow-xs">
+                  {p.discountLabel ||
+                    `SAVE ${Math.round(
+                      ((Number(displayOriginalPrice) - Number(displayPrice)) /
+                        Number(displayOriginalPrice)) *
+                        100
+                    )}%`}
+                </span>
+              )}
+              <img
+                src={displayImage}
+                alt={activeTier ? `${p.name} - ${activeTier.size}` : p.name}
+                className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg transition-all ${
+                  st.out ? 'opacity-50 grayscale' : ''
+                }`}
+              />
+            </div>
+          )}
+          <div className="p-3.5 space-y-1.5">
+            <div className="flex justify-between items-center text-[10px]">
+              <span className={st.cls}>{st.text}</span>
+              <span className="text-slate-500 font-bold">{sectionName}</span>
+            </div>
+            <h4 className="text-xs font-extrabold text-slate-950">{p.name}</h4>
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <span className="text-base font-extrabold text-slate-950">
+                {formatKES(displayPrice)}
+              </span>
+              {hasDiscount && (
+                <span className="text-xs font-bold line-through text-slate-400">
+                  {formatKES(displayOriginalPrice)}
+                </span>
+              )}
+              {activeTier && tiers.length > 1 && (
+                <span className="text-[11px] font-bold text-sky-800">({activeTier.size})</span>
+              )}
+            </div>
+
+            {hasDiscount && (p.discountReason || p.discountEndsAt) && (
+              <div className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[10px] font-extrabold text-amber-950">
+                🎉 {p.discountReason || 'Special Discount'}
+                {p.discountEndsAt ? ` • ${p.discountEndsAt}` : ''}
+              </div>
+            )}
+
+            {tiers.length > 1 && (
+              <div className="pt-1 space-y-1">
+                <div className="text-[10px] font-bold text-slate-500">Select Pack / Size:</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {tiers.map((t, idx) => {
+                    const isSelected = activeTierIdx === idx;
+                    return (
+                      <button
+                        key={`${p.id}-opt-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          setSelectedTierByProd((prev) => ({
+                            ...prev,
+                            [p.id]: idx
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
+                          isSelected
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {t.image && (
+                          <img
+                            src={t.image}
+                            alt={t.size}
+                            className="w-4 h-4 rounded-xs object-contain bg-white"
+                          />
+                        )}
+                        <span>
+                          {t.size} • {formatKES(t.price)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {p.deliveryPolicyText && (
+              <div className="text-[10px] text-slate-500 pt-0.5">{p.deliveryPolicyText}</div>
+            )}
+          </div>
+        </div>
+
+        <div className="p-3 pt-0 space-y-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={st.out}
+              onClick={() => {
+                if (isGuest && onRequireAuth && !onRequireAuth(`add ${p.name} to your cart`)) {
+                  return;
+                }
+                onUpdateCart(cartTargetKey, 1);
+                const addedLabel = activeTier ? `${p.name} (${activeTier.size})` : p.name;
+                notify(`Added ${addedLabel} to Cart (${totalCartCount + 1} items).`);
+              }}
+              className="py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+            >
+              {st.out ? 'Out of Stock' : '+ Add Cart'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleEnquireSingleProduct(shop, p, tiers.length > 1 ? activeTier : null)
+              }
+              className="py-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Tag className="w-3 h-3" /> Enquire / Offer
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={st.out}
+            onClick={() => {
+              if (isGuest && onRequireAuth && !onRequireAuth(`purchase ${p.name}`)) {
+                return;
+              }
+              setViewingShopProfileId(null);
+              onOpenCheckout({
+                type: 'direct',
+                shopId: shop.id,
+                productId: p.id,
+                variantIndex: activeTierIdx,
+                overridePrice: displayPrice,
+                variantLabel: activeTier?.size || '',
+                qty: 1
+              });
+            }}
+            className="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
+          >
+            Buy {activeTier && tiers.length > 1 ? activeTier.size : 'Direct'} (
+            {formatKES(displayPrice)})
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
       {isGuest && (
@@ -361,7 +608,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* Top Buyer Navigation Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
           {[
@@ -388,7 +634,7 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
-      {/* TAB 1: BROWSE SHOPS & CATEGORIZED SHOP CATALOGUES */}
+      {/* TAB 1: BROWSE SHOPS & LOCATION-AWARE SEARCH */}
       {tab === 'market' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-2xl border space-y-3">
@@ -396,7 +642,7 @@ export default function BuyerWorkspace({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search products, categories (e.g. Tissue Papers), shops, or areas..."
+                placeholder='Search e.g. "rice around kasarani", "tissue near westlands", or shop name...'
                 className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
               />
 
@@ -408,6 +654,7 @@ export default function BuyerWorkspace({
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold bg-slate-50"
                 >
                   <option value="featured">Sort: Featured Shops</option>
+                  <option value="discounts">Discounts &amp; Black November Deals First</option>
                   <option value="price_asc">Price: Lowest to Highest</option>
                   <option value="price_desc">Price: Highest to Lowest</option>
                   <option value="verified">Pro Verified Shops Only</option>
@@ -446,6 +693,25 @@ export default function BuyerWorkspace({
             )}
           </div>
 
+          {isFallbackNearbyResult && parsedSearch.locationTerm && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                No shop directly inside{' '}
+                <strong className="capitalize">{parsedSearch.locationTerm}</strong> has{' '}
+                <strong>&ldquo;{parsedSearch.itemTerm}&rdquo;</strong> listed yet — showing{' '}
+                <strong>{filteredShops.length} nearby &amp; alternative shops</strong> that deliver
+                there!
+              </div>
+              <button
+                type="button"
+                onClick={() => setSearch(parsedSearch.itemTerm)}
+                className="px-3 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 font-extrabold cursor-pointer"
+              >
+                Show All Locations
+              </button>
+            </div>
+          )}
+
           {filteredShops.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
               No matching shops or products found yet. Try clearing your search filter.
@@ -459,21 +725,32 @@ export default function BuyerWorkspace({
                   className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs"
                 >
                   <div className="p-4 bg-slate-50 border-b flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setViewingShopProfileId(shop.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setViewingShopProfileId(shop.id);
+                      }}
+                      className="flex items-center gap-3 cursor-pointer group text-left"
+                      title="Click to view full Shop Profile, Timelines & Catalogue"
+                    >
                       {shop.avatar ? (
                         <img
                           src={shop.avatar}
                           alt={shop.name}
-                          className="w-12 h-12 rounded-xl object-cover border"
+                          className="w-12 h-12 rounded-xl object-cover border group-hover:ring-2 group-hover:ring-emerald-600 transition"
                         />
                       ) : (
-                        <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center text-xs font-extrabold">
+                        <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center text-xs font-extrabold group-hover:bg-emerald-800 transition">
                           {shop.name.slice(0, 2).toUpperCase()}
                         </div>
                       )}
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-extrabold">{shop.name}</h3>
+                          <h3 className="text-sm font-extrabold group-hover:text-emerald-800 underline-offset-2 group-hover:underline">
+                            {shop.name}
+                          </h3>
                           {shop.kycVerified && (
                             <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-900 text-white flex items-center gap-1">
                               <Sparkles className="w-2.5 h-2.5 text-amber-300" /> PRO VERIFIED
@@ -487,6 +764,11 @@ export default function BuyerWorkspace({
                           >
                             {sched.label}
                           </span>
+                          {shop.matchedLocationBadge && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-100 text-sky-900">
+                              {shop.matchedLocationBadge}
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-slate-600 mt-0.5">
                           {shop.pinnedAddress} •{' '}
@@ -496,28 +778,38 @@ export default function BuyerWorkspace({
                         </p>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (
-                          isGuest &&
-                          onRequireAuth &&
-                          !onRequireAuth(`enquire and bargain with ${shop.name}`)
-                        ) {
-                          return;
-                        }
-                        setActiveShopId(shop.id);
-                        setEnquiringProduct(null);
-                        setTab('inbox');
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
-                      Chat &amp; Bargain Shop
-                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setViewingShopProfileId(shop.id)}
+                        className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Store className="w-3.5 h-3.5 text-sky-700" />
+                        Shop Profile &amp; Hours
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            isGuest &&
+                            onRequireAuth &&
+                            !onRequireAuth(`enquire and bargain with ${shop.name}`)
+                          ) {
+                            return;
+                          }
+                          setActiveShopId(shop.id);
+                          setEnquiringProduct(null);
+                          setTab('inbox');
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
+                        Chat &amp; Bargain
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Shop Catalogue Category Pills (e.g. All Items, Tissue Papers, Beverages...) */}
                   {(() => {
                     const shopProds = shop.products || [];
                     const productGroups = Array.from(
@@ -601,181 +893,9 @@ export default function BuyerWorkspace({
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                              {sectionProducts.map((p) => {
-                                const st = getCustomerStockLabel(p);
-                                const tiers = Array.isArray(p.sizeTiers) ? p.sizeTiers : [];
-                                const activeTierIdx = Number(selectedTierByProd[p.id] || 0);
-                                const activeTier = tiers[activeTierIdx] || null;
-                                const displayImage = activeTier?.image || p.image;
-                                const displayPrice = activeTier?.price ?? p.price;
-                                const cartTargetKey =
-                                  tiers.length > 1 && activeTier
-                                    ? `${p.id}::${activeTierIdx}`
-                                    : p.id;
-
-                                return (
-                                  <div
-                                    key={p.id}
-                                    className="border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between hover:border-slate-400 transition"
-                                  >
-                                    <div>
-                                      {displayImage && (
-                                        <div className="w-full h-56 bg-slate-50 border-b border-slate-100 flex items-center justify-center p-2">
-                                          <img
-                                            src={displayImage}
-                                            alt={
-                                              activeTier
-                                                ? `${p.name} - ${activeTier.size}`
-                                                : p.name
-                                            }
-                                            className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg transition-all ${
-                                              st.out ? 'opacity-50 grayscale' : ''
-                                            }`}
-                                          />
-                                        </div>
-                                      )}
-                                      <div className="p-3.5 space-y-1.5">
-                                        <div className="flex justify-between items-center text-[10px]">
-                                          <span className={st.cls}>{st.text}</span>
-                                          <span className="text-slate-500 font-bold">
-                                            {sectionName}
-                                          </span>
-                                        </div>
-                                        <h4 className="text-xs font-extrabold text-slate-950">
-                                          {p.name}
-                                        </h4>
-                                        <div className="text-base font-extrabold text-slate-950">
-                                          {formatKES(displayPrice)}
-                                          {activeTier && tiers.length > 1 && (
-                                            <span className="ml-1.5 text-[11px] font-bold text-sky-800">
-                                              ({activeTier.size})
-                                            </span>
-                                          )}
-                                        </div>
-
-                                        {tiers.length > 1 && (
-                                          <div className="pt-1 space-y-1">
-                                            <div className="text-[10px] font-bold text-slate-500">
-                                              Select Pack / Size:
-                                            </div>
-                                            <div className="flex flex-wrap gap-1.5">
-                                              {tiers.map((t, idx) => {
-                                                const isSelected = activeTierIdx === idx;
-                                                return (
-                                                  <button
-                                                    key={`${p.id}-opt-${idx}`}
-                                                    type="button"
-                                                    onClick={() =>
-                                                      setSelectedTierByProd((prev) => ({
-                                                        ...prev,
-                                                        [p.id]: idx
-                                                      }))
-                                                    }
-                                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
-                                                      isSelected
-                                                        ? 'bg-slate-900 text-white border-slate-900'
-                                                        : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
-                                                    }`}
-                                                  >
-                                                    {t.image && (
-                                                      <img
-                                                        src={t.image}
-                                                        alt={t.size}
-                                                        className="w-4 h-4 rounded-xs object-contain bg-white"
-                                                      />
-                                                    )}
-                                                    <span>
-                                                      {t.size} • {formatKES(t.price)}
-                                                    </span>
-                                                  </button>
-                                                );
-                                              })}
-                                            </div>
-                                          </div>
-                                        )}
-
-                                        {p.deliveryPolicyText && (
-                                          <div className="text-[10px] text-slate-500 pt-0.5">
-                                            {p.deliveryPolicyText}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    <div className="p-3 pt-0 space-y-1.5">
-                                      <div className="grid grid-cols-2 gap-1.5">
-                                        <button
-                                          type="button"
-                                          disabled={st.out}
-                                          onClick={() => {
-                                            if (
-                                              isGuest &&
-                                              onRequireAuth &&
-                                              !onRequireAuth(`add ${p.name} to your cart`)
-                                            ) {
-                                              return;
-                                            }
-                                            onUpdateCart(cartTargetKey, 1);
-                                            const addedLabel = activeTier
-                                              ? `${p.name} (${activeTier.size})`
-                                              : p.name;
-                                            notify(
-                                              `Added ${addedLabel} to Cart (${
-                                                totalCartCount + 1
-                                              } items).`
-                                            );
-                                          }}
-                                          className="py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
-                                        >
-                                          {st.out ? 'Out of Stock' : '+ Add Cart'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleEnquireSingleProduct(
-                                              shop,
-                                              p,
-                                              tiers.length > 1 ? activeTier : null
-                                            )
-                                          }
-                                          className="py-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
-                                        >
-                                          <Tag className="w-3 h-3" /> Enquire / Offer
-                                        </button>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        disabled={st.out}
-                                        onClick={() => {
-                                          if (
-                                            isGuest &&
-                                            onRequireAuth &&
-                                            !onRequireAuth(`purchase ${p.name}`)
-                                          ) {
-                                            return;
-                                          }
-                                          onOpenCheckout({
-                                            type: 'direct',
-                                            shopId: shop.id,
-                                            productId: p.id,
-                                            variantIndex: activeTierIdx,
-                                            overridePrice: displayPrice,
-                                            variantLabel: activeTier?.size || '',
-                                            qty: 1
-                                          });
-                                        }}
-                                        className="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
-                                      >
-                                        Buy{' '}
-                                        {activeTier && tiers.length > 1
-                                          ? activeTier.size
-                                          : 'Direct'}{' '}
-                                        ({formatKES(displayPrice)})
-                                      </button>
-                                    </div>
-                                  </div>
-                                );
-                              })}
+                              {sectionProducts.map((p) =>
+                                renderProductCard(shop, p, sectionName)
+                              )}
                             </div>
                           </div>
                         ))}
@@ -786,6 +906,136 @@ export default function BuyerWorkspace({
               );
             })
           )}
+        </div>
+      )}
+
+      {/* FULL SHOP PROFILE, TIMELINES & COMPLETE CATALOGUE MODAL */}
+      {profiledShop && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="p-4 sm:p-5 bg-slate-950 text-white flex items-start justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-3.5">
+                {profiledShop.avatar ? (
+                  <img
+                    src={profiledShop.avatar}
+                    alt={profiledShop.name}
+                    className="w-16 h-16 rounded-2xl object-cover border-2 border-emerald-500 shrink-0"
+                  />
+                ) : (
+                  <div className="w-16 h-16 rounded-2xl bg-emerald-700 text-white flex items-center justify-center text-lg font-extrabold shrink-0">
+                    {profiledShop.name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base sm:text-lg font-extrabold">{profiledShop.name}</h2>
+                    {profiledShop.kycVerified && (
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-600 text-white">
+                        PRO VERIFIED
+                      </span>
+                    )}
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-400 text-slate-950">
+                      ★ {Number(profiledShop.rating || 5).toFixed(1)} (
+                      {profiledShop.reviewCount || 0} reviews)
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-1 flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    {profiledShop.pinnedAddress} ({profiledShop.area})
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setViewingShopProfileId(null)}
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
+                  <div className="text-[10px] font-extrabold uppercase text-slate-500 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-emerald-700" />
+                    Operating Hours &amp; Timelines
+                  </div>
+                  <div className="font-extrabold text-slate-900">
+                    {getShopScheduleBadge(profiledShop).label}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
+                  <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                    Delivery Policy
+                  </div>
+                  <div className="font-extrabold text-slate-900">
+                    {profiledShop.deliveryCostBearer === 'seller'
+                      ? 'Free Delivery (Covered by Seller)'
+                      : `Buyer Pays Delivery (+${formatKES(profiledShop.deliveryFeeKes)})`}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
+                  <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                    Payment &amp; Escrow
+                  </div>
+                  <div className="font-extrabold text-emerald-800">
+                    6-Hour M-Pesa Escrow Supported
+                  </div>
+                  {profiledShop.directPaybillInfo && (
+                    <div className="text-[10px] text-slate-600">
+                      Direct Till/Paybill: <strong>{profiledShop.directPaybillInfo}</strong>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {profiledShop.description && (
+                <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200">
+                  <div className="text-[10px] font-extrabold uppercase text-emerald-900 mb-1">
+                    About {profiledShop.name}
+                  </div>
+                  <p className="text-slate-800 leading-relaxed">{profiledShop.description}</p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t">
+                <h3 className="text-sm font-extrabold text-slate-950">
+                  Full Shop Catalogue ({profiledShop.products?.length || 0} Items)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = profiledShop.id;
+                    if (
+                      isGuest &&
+                      onRequireAuth &&
+                      !onRequireAuth(`enquire and bargain with ${profiledShop.name}`)
+                    ) {
+                      return;
+                    }
+                    setViewingShopProfileId(null);
+                    setActiveShopId(targetId);
+                    setEnquiringProduct(null);
+                    setTab('inbox');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
+                  Message &amp; Bargain With {profiledShop.name}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {(profiledShop.products || []).map((p) =>
+                  renderProductCard(profiledShop, p, resolveBuyerProductGroup(p))
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -898,7 +1148,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: SHOP CHAT WITH PINNED TYPING BOX AT BOTTOM, LIVE TYPING & 2 TICKS */}
+      {/* TAB 3: SHOP CHAT */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden">
           <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col max-h-44 md:max-h-none min-h-0">
