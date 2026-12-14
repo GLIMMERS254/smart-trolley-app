@@ -136,6 +136,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  // Load initial state from localStorage safely
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -244,6 +245,7 @@ export default function App() {
     }
   }, []);
 
+  // Cloud Realtime Sync + Merge without overwriting newly registered local accounts
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
@@ -251,8 +253,27 @@ export default function App() {
       try {
         const cloud = await fetchAllCloudState();
         if (!cloud) return;
-        if (cloud.accounts.length > 0) setAccounts(cloud.accounts);
-        if (cloud.shops.length > 0) setShops(cloud.shops);
+
+        if (cloud.accounts.length > 0) {
+          setAccounts((prev) => {
+            const mergedMap = new Map(prev.map((a) => [a.id, a]));
+            cloud.accounts.forEach((ca) => {
+              mergedMap.set(ca.id, ca);
+            });
+            return Array.from(mergedMap.values());
+          });
+        }
+
+        if (cloud.shops.length > 0) {
+          setShops((prev) => {
+            const mergedMap = new Map(prev.map((s) => [s.id, s]));
+            cloud.shops.forEach((cs) => {
+              mergedMap.set(cs.id, cs);
+            });
+            return Array.from(mergedMap.values());
+          });
+        }
+
         if (Object.keys(cloud.chats).length > 0) {
           setChats((prev) => {
             const merged = { ...prev };
@@ -387,6 +408,7 @@ export default function App() {
     };
   }, [isShopWeb, currentAccountId, notificationTone]);
 
+  // Quota-Safe Persistence to localStorage so Shop Registration & KYC Photos never fail
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -409,7 +431,31 @@ export default function App() {
         })
       );
     } catch {
-      // Ignore storage write errors
+      try {
+        const slimAccounts = accounts.map((a) => ({
+          ...a,
+          docFront: a.docFront ? 'uploaded' : '',
+          docBack: a.docBack ? 'uploaded' : '',
+          avatar: a.avatar && a.avatar.length > 60000 ? '' : a.avatar
+        }));
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            accounts: slimAccounts,
+            currentAccountId,
+            activeEmail,
+            shops,
+            orders,
+            transactions,
+            buyerWallet,
+            sellerLocked,
+            sellerCleared,
+            platformSettings
+          })
+        );
+      } catch {
+        // Ignore storage write errors
+      }
     }
   }, [
     accounts,
@@ -499,25 +545,28 @@ export default function App() {
     return false;
   };
 
-  const handleRegisterAccount = (newAcc) => {
-    setAccounts((prev) => [...prev.filter((a) => a.id !== newAcc.id), newAcc]);
-    setActiveEmail(newAcc.email);
-    upsertCloudAccount(newAcc);
+  const handleRegisterAccount = async (newAcc) => {
+    const stampedAcc = { ...newAcc, lastAuthenticatedAt: Date.now() };
+    setAccounts((prev) => [...prev.filter((a) => a.id !== stampedAcc.id), stampedAcc]);
+    setActiveEmail(stampedAcc.email);
+    setCurrentAccountId(stampedAcc.id);
+    await upsertCloudAccount(stampedAcc);
 
-    if (newAcc.role === 'merchant') {
-      const shopId = `shop-${newAcc.id}`;
+    if (stampedAcc.role === 'merchant') {
+      const shopId = `shop-${stampedAcc.id}`;
       const createdShop = {
         id: shopId,
-        ownerAccountId: newAcc.id,
-        name: newAcc.displayName,
-        area: newAcc.location,
-        pinnedAddress: newAcc.location,
-        category: newAcc.category || 'General Retail & Wholesale',
-        description: newAcc.description || '',
-        avatar: newAcc.avatar || '',
-        kycVerified: !!newAcc.kycVerified,
-        kycDocType: newAcc.docType || 'bn2',
-        kycSummary: newAcc.kycScanResult?.summary || 'Verified Business Document',
+        ownerAccountId: stampedAcc.id,
+        name: stampedAcc.displayName,
+        area: stampedAcc.location,
+        pinnedAddress: stampedAcc.location,
+        category: stampedAcc.category || 'General Retail & Wholesale',
+        description: stampedAcc.description || '',
+        directPaybillInfo: '',
+        avatar: stampedAcc.avatar || '',
+        kycVerified: !!stampedAcc.kycVerified,
+        kycDocType: stampedAcc.docType || 'bn2',
+        kycSummary: stampedAcc.kycScanResult?.summary || 'Verified Business Document',
         scheduleMode: 'open_forever',
         openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
         opensAt: '08:00 AM',
@@ -532,23 +581,22 @@ export default function App() {
         products: []
       };
       setShops((prev) => [createdShop, ...prev.filter((s) => s.id !== shopId)]);
-      upsertCloudShop(createdShop);
+      await upsertCloudShop(createdShop);
     }
   };
 
-  const handleResetPinForEmail = (email, { sellerPin, walletPin }) => {
-    setAccounts((prev) =>
-      prev.map((acc) => {
-        if (acc.email.toLowerCase() !== email.toLowerCase()) return acc;
-        const updated = {
-          ...acc,
-          pin: acc.role === 'merchant' ? sellerPin : acc.pin,
-          walletPin
-        };
-        upsertCloudAccount(updated);
-        return updated;
-      })
-    );
+  const handleResetPinForEmail = async (email, { sellerPin, walletPin }) => {
+    const updatedList = accounts.map((acc) => {
+      if (acc.email.toLowerCase() !== email.toLowerCase()) return acc;
+      const updated = {
+        ...acc,
+        pin: acc.role === 'merchant' ? sellerPin : acc.pin,
+        walletPin
+      };
+      upsertCloudAccount(updated);
+      return updated;
+    });
+    setAccounts(updatedList);
   };
 
   const handleLoginSuccess = (acc) => {
@@ -1150,7 +1198,6 @@ export default function App() {
     setOrders((prev) => [newOrd, ...prev]);
     upsertCloudOrder(newOrd);
 
-    // Only lock funds in Smart Trolley Escrow when NOT paid directly off-escrow to seller's own Paybill
     if (!isDirectOffEscrow) {
       setSellerLocked((b) => b + breakdown.sellerNetTarget);
     }
