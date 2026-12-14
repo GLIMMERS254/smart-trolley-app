@@ -21,39 +21,52 @@ import { formatKES } from '../lib/formatters.js';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-// Extracts human-readable product name & pack/size from an uploaded photo filename
-function parseProductDetailsFromImageFile(fileName = '') {
-  const withoutExt = String(fileName || '')
-    .replace(/\.[^/.]+$/, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b(?:img|image|photo|pic|whatsapp|screenshot|cam|dsc|pxl)\b/gi, '')
-    .replace(/\b\d{6,}\b/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+// Resizes photo cleanly so AI Vision/OCR scans fast and localStorage/Supabase never overflow
+function compressPhotoForVision(file, maxDim = 768, quality = 0.78) {
+  return new Promise((resolve) => {
+    if (!file) {
+      resolve('');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        } catch {
+          resolve(String(reader.result || ''));
+        }
+      };
+      img.onerror = () => resolve(String(reader.result || ''));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+}
 
-  if (!withoutExt || withoutExt.length < 2) {
-    return { detectedName: '', detectedSize: '' };
+async function analyzeImageWithVisionApi(dataUrl) {
+  try {
+    const res = await fetch('/api/ai/scan-product', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: dataUrl })
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.ok ? data : null;
+  } catch {
+    return null;
   }
-
-  const sizeMatch = withoutExt.match(
-    /(\d+(?:\.\d+)?\s*(?:rolls?\s*pack|rolls?|pack|kg|kgs|g|gm|grams|l|ltr|litres|ml|pcs|pieces|crate|box|bale|tray|dozen|bag|sack)s?|\b(?:single\s*(?:pack|roll)|single|small|medium|large|family\s*pack)\b)/i
-  );
-
-  const detectedSize = sizeMatch
-    ? sizeMatch[1].trim().replace(/^./, (c) => c.toUpperCase())
-    : '';
-  const nameOnly = sizeMatch
-    ? withoutExt.replace(sizeMatch[0], '').replace(/\s+/g, ' ').trim()
-    : withoutExt;
-
-  const detectedName = nameOnly
-    ? nameOnly
-        .split(' ')
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ')
-    : '';
-
-  return { detectedName, detectedSize };
 }
 
 export default function SellerWorkspace({
@@ -99,7 +112,7 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Add Product State (includes Photo Scan + First-Entry Discount)
+  // Add Product State (includes Real AI Photo Vision Scan + First-Entry Discount)
   const [entryMode, setEntryMode] = useState('voice');
   const [prodName, setProdName] = useState('');
   const [prodCategory, setProdCategory] = useState('');
@@ -112,6 +125,7 @@ export default function SellerWorkspace({
   const [prodStockTier, setProdStockTier] = useState('large');
   const [prodStock, setProdStock] = useState('40');
   const [prodImage, setProdImage] = useState('');
+  const [isScanningPhoto, setIsScanningPhoto] = useState(false);
   const [photoScanBanner, setPhotoScanBanner] = useState('');
 
   // First-Entry Discount Fields (Optional)
@@ -142,6 +156,7 @@ export default function SellerWorkspace({
   const [extraSizeLabel, setExtraSizeLabel] = useState('');
   const [extraSizePrice, setExtraSizePrice] = useState('');
   const [extraSizeImage, setExtraSizeImage] = useState('');
+  const [isScanningExtraSize, setIsScanningExtraSize] = useState(false);
 
   const [activeThreadId, setActiveThreadId] = useState(shop?.id || '');
   const [replyText, setReplyText] = useState('');
@@ -199,59 +214,88 @@ export default function SellerWorkspace({
     }
   }, [tab, currentThreadId, shopMessages, onMarkChatRead]);
 
-  const handleFileToDataUrl = (file, setter, onScanResult = null) => {
+  const handleFileToDataUrl = async (file, setter) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      setter(dataUrl);
-      if (typeof onScanResult === 'function') {
-        const parsed = parseProductDetailsFromImageFile(file.name);
-        onScanResult(parsed, dataUrl, file.name);
-      }
-    };
-    reader.readAsDataURL(file);
+    const compressed = await compressPhotoForVision(file, 640, 0.76);
+    if (compressed) setter(compressed);
   };
 
-  // Handles scanning/uploading a product photo and auto-extracting product name & pack size
-  const handleMainProductPhotoScan = (file) => {
+  // Real Vision + OCR Photo Analyzer: reads the product name & pack quantity directly from the uploaded image!
+  const handleMainProductPhotoScan = async (file) => {
     if (!file) return;
-    handleFileToDataUrl(file, setProdImage, ({ detectedName, detectedSize }, dataUrl) => {
-      if (detectedName && !prodName.trim()) {
+    setIsScanningPhoto(true);
+    setPhotoScanBanner('🔍 Reading product label, brand name & pack quantity from photo...');
+    try {
+      const dataUrl = await compressPhotoForVision(file, 800, 0.8);
+      if (!dataUrl) return;
+      setProdImage(dataUrl);
+
+      const vision = await analyzeImageWithVisionApi(dataUrl);
+      const detectedName = String(vision?.productName || '').trim();
+      const detectedQty = String(vision?.quantitySize || '').trim();
+      const detectedCat = String(vision?.category || '').trim();
+
+      if (detectedName) {
         setProdName(detectedName);
-        const autoCat = detectProductCategory(detectedName, detectedSize);
-        if (autoCat && !prodCategory.trim()) setProdCategory(autoCat);
       }
-      if (detectedSize) {
+
+      const resolvedAutoCat =
+        detectedCat || detectProductCategory(detectedName || prodName, detectedQty);
+      if (resolvedAutoCat) {
+        setProdCategory(resolvedAutoCat);
+      }
+
+      if (detectedQty) {
         setProdVariants((prev) => {
-          if (prev.some((v) => v.size.toLowerCase() === detectedSize.toLowerCase())) {
-            return prev.map((v) =>
-              v.size.toLowerCase() === detectedSize.toLowerCase() ? { ...v, image: dataUrl } : v
-            );
+          const idx = prev.findIndex(
+            (v) => v.size.toLowerCase() === detectedQty.toLowerCase()
+          );
+          if (idx >= 0) {
+            return prev.map((v, i) => (i === idx ? { ...v, image: dataUrl } : v));
           }
           return [
             ...prev,
             {
               id: `var-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-              size: detectedSize,
+              size: detectedQty,
               price: '',
               image: dataUrl
             }
           ];
         });
       }
-      if (detectedName || detectedSize) {
+
+      if (detectedName || detectedQty) {
         setPhotoScanBanner(
-          `Photo Scanned: ${detectedName || prodName || 'Product'}${
-            detectedSize ? ` • Detected Size: ${detectedSize}` : ''
-          } — Enter your price below!`
+          `✅ Detected from Photo: "${detectedName || prodName || 'Product'}"${
+            detectedQty ? ` • Quantity / Pack Size: ${detectedQty}` : ''
+          } — Enter the price below!`
         );
       } else {
         setPhotoScanBanner(
-          'Photo attached! Type or speak the product name, pack sizes & prices below.'
+          '📸 Photo uploaded! Type or speak the product name, pack size & price below.'
         );
       }
-    });
+    } finally {
+      setIsScanningPhoto(false);
+    }
+  };
+
+  // Scans an extra pack/size photo for an existing product and auto-fills its quantity/size
+  const handleScanExtraSizePhoto = async (file) => {
+    if (!file) return;
+    setIsScanningExtraSize(true);
+    try {
+      const dataUrl = await compressPhotoForVision(file, 800, 0.8);
+      if (!dataUrl) return;
+      setExtraSizeImage(dataUrl);
+      const vision = await analyzeImageWithVisionApi(dataUrl);
+      if (vision?.quantitySize) {
+        setExtraSizeLabel(vision.quantitySize);
+      }
+    } finally {
+      setIsScanningExtraSize(false);
+    }
   };
 
   const toggleDay = (day) => {
@@ -280,7 +324,6 @@ export default function SellerWorkspace({
     setProdVariants((prev) => prev.filter((v) => v.id !== id));
   };
 
-  // Opens single-product price & discount calculator
   const openPriceDiscountModal = (prod) => {
     setEditingPriceProd(prod);
     const activePrice = Number(prod.price || 0);
@@ -303,7 +346,6 @@ export default function SellerWorkspace({
     );
   };
 
-  // Live percentage calculator: e.g. 900 with 20% discount -> automatically calculates 720
   const handleEditPctChange = (pctRaw) => {
     setEditDiscountPct(pctRaw);
     const pct = Math.max(0, Math.min(95, Number(pctRaw || 0)));
@@ -382,7 +424,6 @@ export default function SellerWorkspace({
     setEditingPriceProd(null);
   };
 
-  // Apply bulk percentage discount across selected products or ALL products at once
   const handleApplyBulkDiscount = (e) => {
     e.preventDefault();
     const pct = Math.max(0, Math.min(95, Number(bulkDiscountPct || 0)));
@@ -391,7 +432,6 @@ export default function SellerWorkspace({
     onBulkUpdateProducts(bulkSelectedProdIds, (prod) => {
       const baseOrig = Number(prod.originalPrice || prod.price || 0);
       if (pct <= 0) {
-        // Clear discount and restore original prices
         const restoredTiers = Array.isArray(prod.sizeTiers)
           ? prod.sizeTiers.map((t) => ({
               ...t,
@@ -443,21 +483,21 @@ export default function SellerWorkspace({
     setBulkDiscountModalOpen(false);
   };
 
-  // Adds another quantity/size option + photo onto an existing product (groups as one product with different sizes)
   const handleSaveExtraSizeOption = (e) => {
     e.preventDefault();
     if (!addingSizeToProd || !extraSizeLabel.trim() || Number(extraSizePrice) <= 0 || !onUpdateProduct) {
       return;
     }
-    const existingTiers = Array.isArray(addingSizeToProd.sizeTiers) && addingSizeToProd.sizeTiers.length > 0
-      ? [...addingSizeToProd.sizeTiers]
-      : [
-          {
-            size: 'Standard Pack',
-            price: Number(addingSizeToProd.price || 0),
-            image: addingSizeToProd.image || ''
-          }
-        ];
+    const existingTiers =
+      Array.isArray(addingSizeToProd.sizeTiers) && addingSizeToProd.sizeTiers.length > 0
+        ? [...addingSizeToProd.sizeTiers]
+        : [
+            {
+              size: 'Standard Pack',
+              price: Number(addingSizeToProd.price || 0),
+              image: addingSizeToProd.image || ''
+            }
+          ];
 
     const updatedTiers = [
       ...existingTiers,
@@ -847,7 +887,6 @@ export default function SellerWorkspace({
       }
     }
 
-    // Apply optional First-Entry Discount Percentage automatically (e.g. 900 with 20% -> 720)
     const pct = Math.max(0, Math.min(95, Number(firstDiscountPct || 0)));
     const discountedTiers =
       pct > 0
@@ -1326,7 +1365,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS, PHOTO SCANNING, PACK SIZES & SMART DISCOUNTS */}
+      {/* TAB 1: PRODUCTS, REAL AI PHOTO VISION SCANNING, PACK SIZES & SMART DISCOUNTS */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5">
@@ -1446,7 +1485,7 @@ export default function SellerWorkspace({
               className="bg-white rounded-2xl border p-5 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold">Add / Scan Product</h3>
+                <h3 className="text-sm font-extrabold">Add / Scan Product Photo</h3>
                 <div className="flex rounded-lg border p-0.5 bg-slate-50 text-[10px] font-extrabold">
                   <button
                     type="button"
@@ -1464,17 +1503,17 @@ export default function SellerWorkspace({
                       entryMode === 'type' ? 'bg-slate-900 text-white' : 'text-slate-600'
                     }`}
                   >
-                    Type / Photo Scan
+                    Photo &amp; Text
                   </button>
                 </div>
               </div>
 
-              {/* Scan / Upload Photo First to Auto-Generate Product Name & Size */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              {/* Real Vision + OCR Photo Scanner */}
+              <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
+                  <span className="text-[11px] font-extrabold text-emerald-950 flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                    Scan Photo or Upload Image (Auto-fills Name &amp; Size)
+                    Upload or Snap Product Photo (Auto-Types Name &amp; Quantity)
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1488,10 +1527,12 @@ export default function SellerWorkspace({
                   />
                   <button
                     type="button"
+                    disabled={isScanningPhoto}
                     onClick={() => prodCamRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
-                    <Camera className="w-3.5 h-3.5" /> Scan With Camera
+                    <Camera className="w-3.5 h-3.5" />
+                    {isScanningPhoto ? 'Scanning Photo...' : 'Snap Product'}
                   </button>
                   <input
                     ref={prodGalRef}
@@ -1502,21 +1543,23 @@ export default function SellerWorkspace({
                   />
                   <button
                     type="button"
+                    disabled={isScanningPhoto}
                     onClick={() => prodGalRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg border bg-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-emerald-950 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
-                    <ImageIcon className="w-3.5 h-3.5" /> Upload Product Photo
+                    <ImageIcon className="w-3.5 h-3.5 text-emerald-700" />
+                    {isScanningPhoto ? 'Reading Label...' : 'Upload Photo'}
                   </button>
                   {prodImage && (
                     <img
                       src={prodImage}
                       alt="Preview"
-                      className="w-10 h-10 rounded-lg object-contain bg-white border border-emerald-500"
+                      className="w-11 h-11 rounded-lg object-contain bg-white border-2 border-emerald-500"
                     />
                   )}
                 </div>
                 {photoScanBanner && (
-                  <div className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200">
+                  <div className="text-[11px] font-extrabold text-emerald-900 bg-white px-2.5 py-1.5 rounded-lg border border-emerald-300">
                     {photoScanBanner}
                   </div>
                 )}
@@ -1569,7 +1612,7 @@ export default function SellerWorkspace({
                   const autoCat = detectProductCategory(val, prodDescriptionText);
                   if (autoCat) setProdCategory(autoCat);
                 }}
-                placeholder="Product Name (Use same name to group different pack sizes together) *"
+                placeholder="Product Name (Auto-typed from photo or type/speak here) *"
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
 
@@ -1632,7 +1675,7 @@ export default function SellerWorkspace({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
                     <Layers className="w-3.5 h-3.5 text-sky-700" />
-                    Different Sizes / Quantities &amp; Prices (Photo Per Size)
+                    Detected Quantity / Pack Sizes &amp; Prices
                   </span>
                   <button
                     type="button"
@@ -1645,8 +1688,8 @@ export default function SellerWorkspace({
 
                 {prodVariants.length === 0 ? (
                   <p className="text-[10px] text-slate-500">
-                    Say or type your packs &amp; prices above, or click <strong>+ Add Size</strong>{' '}
-                    to upload photos &amp; prices for different pack sizes of the same product.
+                    Upload a photo or type/speak your packs &amp; prices above, or click{' '}
+                    <strong>+ Add Size</strong> to add different pack quantities &amp; prices.
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -1676,8 +1719,8 @@ export default function SellerWorkspace({
                               type="number"
                               value={v.price}
                               onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
-                              placeholder="Price"
-                              className="w-20 px-2 py-1.5 text-xs border rounded-lg font-extrabold text-emerald-800"
+                              placeholder="Price *"
+                              className="w-20 px-2 py-1.5 text-xs border-2 border-emerald-400 rounded-lg font-extrabold text-emerald-800"
                             />
                           </div>
                           <button
@@ -1698,17 +1741,16 @@ export default function SellerWorkspace({
                                 type="file"
                                 accept="image/*"
                                 capture="environment"
-                                onChange={(e) =>
-                                  handleFileToDataUrl(
-                                    e.target.files?.[0],
-                                    (imgUrl) => updateVariantRow(v.id, { image: imgUrl }),
-                                    ({ detectedSize }) => {
-                                      if (detectedSize && !v.size.trim()) {
-                                        updateVariantRow(v.id, { size: detectedSize });
-                                      }
-                                    }
-                                  )
-                                }
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  const url = await compressPhotoForVision(f, 768, 0.78);
+                                  updateVariantRow(v.id, { image: url });
+                                  const vis = await analyzeImageWithVisionApi(url);
+                                  if (vis?.quantitySize && !v.size.trim()) {
+                                    updateVariantRow(v.id, { size: vis.quantitySize });
+                                  }
+                                }}
                                 className="hidden"
                               />
                             </label>
@@ -1717,17 +1759,16 @@ export default function SellerWorkspace({
                               <input
                                 type="file"
                                 accept="image/*"
-                                onChange={(e) =>
-                                  handleFileToDataUrl(
-                                    e.target.files?.[0],
-                                    (imgUrl) => updateVariantRow(v.id, { image: imgUrl }),
-                                    ({ detectedSize }) => {
-                                      if (detectedSize && !v.size.trim()) {
-                                        updateVariantRow(v.id, { size: detectedSize });
-                                      }
-                                    }
-                                  )
-                                }
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  const url = await compressPhotoForVision(f, 768, 0.78);
+                                  updateVariantRow(v.id, { image: url });
+                                  const vis = await analyzeImageWithVisionApi(url);
+                                  if (vis?.quantitySize && !v.size.trim()) {
+                                    updateVariantRow(v.id, { size: vis.quantitySize });
+                                  }
+                                }}
                                 className="hidden"
                               />
                             </label>
@@ -1736,7 +1777,7 @@ export default function SellerWorkspace({
                           {v.image ? (
                             <div className="flex items-center gap-1.5">
                               <span className="text-[10px] font-extrabold text-emerald-700">
-                                {Number(v.price) > 0 ? formatKES(v.price) : ''}
+                                {Number(v.price) > 0 ? formatKES(v.price) : 'Enter price ↑'}
                               </span>
                               <img
                                 src={v.image}
@@ -1765,7 +1806,7 @@ export default function SellerWorkspace({
                 )}
               </div>
 
-              {/* Optional First-Entry Discount Section (Auto-Calculates New Price) */}
+              {/* Optional First-Entry Discount Section */}
               <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
                 <div className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1">
                   <Percent className="w-3.5 h-3.5 text-amber-700" />
@@ -1807,11 +1848,16 @@ export default function SellerWorkspace({
               {liveAnalysis.basePrice > 0 && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
                   <div className="font-extrabold">
-                    Live Price Preview ({prodCategory.trim() || detectProductCategory(prodName, prodDescriptionText) || 'General Items'}):
+                    Live Price Preview (
+                    {prodCategory.trim() ||
+                      detectProductCategory(prodName, prodDescriptionText) ||
+                      'General Items'}
+                    ):
                   </div>
                   {liveAnalysis.discountPct > 0 && (
                     <div className="text-amber-900 font-extrabold">
-                      Original: <span className="line-through">{formatKES(liveAnalysis.rawBasePrice)}</span>{' '}
+                      Original:{' '}
+                      <span className="line-through">{formatKES(liveAnalysis.rawBasePrice)}</span>{' '}
                       → {liveAnalysis.discountPct}% Off = {formatKES(liveAnalysis.basePrice)}
                       {firstDiscountReason ? ` (${firstDiscountReason})` : ''}
                       {firstDiscountEndsAt ? ` • ${firstDiscountEndsAt}` : ''}
@@ -1876,7 +1922,6 @@ export default function SellerWorkspace({
                 Your Categorized Products, Prices &amp; Discounts ({shop?.products?.length || 0})
               </h3>
 
-              {/* Bulk Select All & Apply Discount Toolbar */}
               {shop?.products?.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -1958,8 +2003,8 @@ export default function SellerWorkspace({
 
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Scan a photo, tap <strong>Record Voice</strong>, or type on
-                the left!
+                No products added yet. Upload a product photo, tap <strong>Record Voice</strong>, or
+                type on the left!
               </div>
             ) : (() => {
               const enrichedProducts = shop.products.map((p) => ({
@@ -2330,7 +2375,7 @@ export default function SellerWorkspace({
             </div>
           )}
 
-          {/* BULK DISCOUNT MODAL (APPLY % DISCOUNT TO SELECTED OR ALL PRODUCTS AT ONCE) */}
+          {/* BULK DISCOUNT MODAL */}
           {bulkDiscountModalOpen && (
             <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
               <form
@@ -2427,28 +2472,19 @@ export default function SellerWorkspace({
                 </div>
 
                 <p className="text-[11px] text-slate-600">
-                  Upload a photo of a different quantity/pack size of{' '}
-                  <strong>{addingSizeToProd.name}</strong> and it will group cleanly under the same
-                  product card!
+                  Upload or snap a photo of a different quantity/pack size of{' '}
+                  <strong>{addingSizeToProd.name}</strong> — Smart Trolley will read the pack size
+                  from the photo and group it cleanly under the same product!
                 </p>
 
                 <div className="flex items-center gap-2">
                   <label className="px-3 py-2 rounded-xl bg-slate-900 text-white font-bold flex items-center gap-1.5 cursor-pointer">
-                    <ImageIcon className="w-3.5 h-3.5" /> Scan / Upload Size Photo
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    {isScanningExtraSize ? 'Reading Pack Size...' : 'Scan / Upload Size Photo'}
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={(e) =>
-                        handleFileToDataUrl(
-                          e.target.files?.[0],
-                          setExtraSizeImage,
-                          ({ detectedSize }) => {
-                            if (detectedSize && !extraSizeLabel.trim()) {
-                              setExtraSizeLabel(detectedSize);
-                            }
-                          }
-                        )
-                      }
+                      onChange={(e) => handleScanExtraSizePhoto(e.target.files?.[0])}
                       className="hidden"
                     />
                   </label>
@@ -2465,7 +2501,7 @@ export default function SellerWorkspace({
                   required
                   value={extraSizeLabel}
                   onChange={(e) => setExtraSizeLabel(e.target.value)}
-                  placeholder="Pack / Quantity Size (e.g. 10 Rolls Pack or 5kg Bag) *"
+                  placeholder="Pack / Quantity Size (Auto-detected from photo or type e.g. 10 Rolls Pack) *"
                   className="w-full px-3 py-2 border rounded-xl font-bold"
                 />
 
