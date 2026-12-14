@@ -15,13 +15,13 @@ import {
   Tag,
   Percent,
   Sparkles,
-  CheckSquare
+  CheckSquare,
+  ScanLine
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-// Resizes photo cleanly so AI Vision/OCR scans fast and localStorage/Supabase never overflow
 function compressPhotoForVision(file, maxDim = 768, quality = 0.78) {
   return new Promise((resolve) => {
     if (!file) {
@@ -112,8 +112,8 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Add Product State (includes Real AI Photo Vision Scan + First-Entry Discount)
-  const [entryMode, setEntryMode] = useState('voice');
+  // Add Product State (AI Photo Detail Detector + Voice + Text)
+  const [entryMode, setEntryMode] = useState('photo');
   const [prodName, setProdName] = useState('');
   const [prodCategory, setProdCategory] = useState('');
   const [sellerInventoryCategoryFilter, setSellerInventoryCategoryFilter] = useState('ALL');
@@ -220,11 +220,11 @@ export default function SellerWorkspace({
     if (compressed) setter(compressed);
   };
 
-  // Real Vision + OCR Photo Analyzer: reads the product name & pack quantity directly from the uploaded image!
+  // Real AI Vision + Label Reader: automatically detects product name, category & pack quantity/size from photo!
   const handleMainProductPhotoScan = async (file) => {
     if (!file) return;
     setIsScanningPhoto(true);
-    setPhotoScanBanner('🔍 Reading product label, brand name & pack quantity from photo...');
+    setPhotoScanBanner('🔍 Smart Trolley AI is reading the product name, brand & pack size from your photo...');
     try {
       const dataUrl = await compressPhotoForVision(file, 800, 0.8);
       if (!dataUrl) return;
@@ -267,13 +267,13 @@ export default function SellerWorkspace({
 
       if (detectedName || detectedQty) {
         setPhotoScanBanner(
-          `✅ Detected from Photo: "${detectedName || prodName || 'Product'}"${
-            detectedQty ? ` • Quantity / Pack Size: ${detectedQty}` : ''
-          } — Enter the price below!`
+          `✅ AI Detected Product Details: "${detectedName || prodName || 'Product'}"${
+            detectedQty ? ` • Pack / Quantity: ${detectedQty}` : ''
+          } — Now just enter the KES price below!`
         );
       } else {
         setPhotoScanBanner(
-          '📸 Photo uploaded! Type or speak the product name, pack size & price below.'
+          '📸 Photo attached! If the label was blurry, type or speak the product name & price below.'
         );
       }
     } finally {
@@ -281,7 +281,6 @@ export default function SellerWorkspace({
     }
   };
 
-  // Scans an extra pack/size photo for an existing product and auto-fills its quantity/size
   const handleScanExtraSizePhoto = async (file) => {
     if (!file) return;
     setIsScanningExtraSize(true);
@@ -1365,7 +1364,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS, REAL AI PHOTO VISION SCANNING, PACK SIZES & SMART DISCOUNTS */}
+      {/* TAB 1: PRODUCTS, AI PHOTO DETAIL DETECTOR, PACK SIZES & SMART DISCOUNTS */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5">
@@ -1392,7 +1391,6 @@ export default function SellerWorkspace({
                   detectProductCategory(prodName, prodDescriptionText) ||
                   'General Items';
 
-                // If a product with the exact same name already exists in this shop, merge new pack sizes/photos into it!
                 const existingSameProduct = (shop?.products || []).find(
                   (p) => p.name.trim().toLowerCase() === prodName.trim().toLowerCase()
                 );
@@ -1484,9 +1482,18 @@ export default function SellerWorkspace({
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
             >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold">Add / Scan Product Photo</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold">Add Product to Shop</h3>
                 <div className="flex rounded-lg border p-0.5 bg-slate-50 text-[10px] font-extrabold">
+                  <button
+                    type="button"
+                    onClick={() => setEntryMode('photo')}
+                    className={`px-2 py-1 rounded-md cursor-pointer ${
+                      entryMode === 'photo' ? 'bg-emerald-700 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    AI Photo Detect
+                  </button>
                   <button
                     type="button"
                     onClick={() => setEntryMode('voice')}
@@ -1503,20 +1510,28 @@ export default function SellerWorkspace({
                       entryMode === 'type' ? 'bg-slate-900 text-white' : 'text-slate-600'
                     }`}
                   >
-                    Photo &amp; Text
+                    Manual Type
                   </button>
                 </div>
               </div>
 
-              {/* Real Vision + OCR Photo Scanner */}
-              <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold text-emerald-950 flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                    Upload or Snap Product Photo (Auto-Types Name &amp; Quantity)
-                  </span>
+              {/* ALWAYS VISIBLE: AI PHOTO PRODUCT DETAIL DETECTOR */}
+              <div className="p-3.5 rounded-xl bg-emerald-50 border-2 border-emerald-300 space-y-2">
+                <div className="flex items-start gap-2">
+                  <ScanLine className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-xs font-extrabold text-emerald-950">
+                      AI Photo Product Detector — No Typing Needed!
+                    </div>
+                    <p className="text-[11px] text-emerald-900 leading-snug mt-0.5">
+                      Snap or upload a photo of your item. Smart Trolley AI automatically detects the{' '}
+                      <strong>Product Name, Brand, Category &amp; Pack Quantity/Size</strong> from
+                      the image so you only enter the price!
+                    </p>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <input
                     ref={prodCamRef}
                     type="file"
@@ -1529,11 +1544,12 @@ export default function SellerWorkspace({
                     type="button"
                     disabled={isScanningPhoto}
                     onClick={() => prodCamRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
-                    <Camera className="w-3.5 h-3.5" />
-                    {isScanningPhoto ? 'Scanning Photo...' : 'Snap Product'}
+                    <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                    {isScanningPhoto ? 'Detecting Details...' : 'Take Photo to Detect Details'}
                   </button>
+
                   <input
                     ref={prodGalRef}
                     type="file"
@@ -1545,21 +1561,23 @@ export default function SellerWorkspace({
                     type="button"
                     disabled={isScanningPhoto}
                     onClick={() => prodGalRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-emerald-950 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
-                    <ImageIcon className="w-3.5 h-3.5 text-emerald-700" />
-                    {isScanningPhoto ? 'Reading Label...' : 'Upload Photo'}
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    {isScanningPhoto ? 'Reading Photo...' : 'Upload Photo to Detect Details'}
                   </button>
+
                   {prodImage && (
                     <img
                       src={prodImage}
-                      alt="Preview"
-                      className="w-11 h-11 rounded-lg object-contain bg-white border-2 border-emerald-500"
+                      alt="Detected Product"
+                      className="w-12 h-12 rounded-xl object-contain bg-white border-2 border-emerald-600"
                     />
                   )}
                 </div>
+
                 {photoScanBanner && (
-                  <div className="text-[11px] font-extrabold text-emerald-900 bg-white px-2.5 py-1.5 rounded-lg border border-emerald-300">
+                  <div className="text-[11px] font-extrabold text-emerald-950 bg-white px-3 py-2 rounded-xl border border-emerald-400 shadow-2xs">
                     {photoScanBanner}
                   </div>
                 )}
@@ -1612,7 +1630,7 @@ export default function SellerWorkspace({
                   const autoCat = detectProductCategory(val, prodDescriptionText);
                   if (autoCat) setProdCategory(autoCat);
                 }}
-                placeholder="Product Name (Auto-typed from photo or type/speak here) *"
+                placeholder="Product Name (Auto-detected from photo or type/speak here) *"
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
 
@@ -1688,7 +1706,7 @@ export default function SellerWorkspace({
 
                 {prodVariants.length === 0 ? (
                   <p className="text-[10px] text-slate-500">
-                    Upload a photo or type/speak your packs &amp; prices above, or click{' '}
+                    Upload a product photo above to auto-detect pack size, or click{' '}
                     <strong>+ Add Size</strong> to add different pack quantities &amp; prices.
                   </p>
                 ) : (
@@ -1755,7 +1773,7 @@ export default function SellerWorkspace({
                               />
                             </label>
                             <label className="px-2 py-1 rounded border bg-slate-50 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer">
-                              <ImageIcon className="w-3 h-3" /> Size Photo
+                              <ImageIcon className="w-3 h-3" /> Detect Size Photo
                               <input
                                 type="file"
                                 accept="image/*"
@@ -2003,8 +2021,8 @@ export default function SellerWorkspace({
 
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Upload a product photo, tap <strong>Record Voice</strong>, or
-                type on the left!
+                No products added yet. Tap <strong>Take Photo to Detect Details</strong> or{' '}
+                <strong>Upload Photo to Detect Details</strong> on the left!
               </div>
             ) : (() => {
               const enrichedProducts = shop.products.map((p) => ({
@@ -2473,14 +2491,14 @@ export default function SellerWorkspace({
 
                 <p className="text-[11px] text-slate-600">
                   Upload or snap a photo of a different quantity/pack size of{' '}
-                  <strong>{addingSizeToProd.name}</strong> — Smart Trolley will read the pack size
-                  from the photo and group it cleanly under the same product!
+                  <strong>{addingSizeToProd.name}</strong> — Smart Trolley AI will detect the pack
+                  size from the photo and group it cleanly under the same product!
                 </p>
 
                 <div className="flex items-center gap-2">
                   <label className="px-3 py-2 rounded-xl bg-slate-900 text-white font-bold flex items-center gap-1.5 cursor-pointer">
                     <ImageIcon className="w-3.5 h-3.5" />
-                    {isScanningExtraSize ? 'Reading Pack Size...' : 'Scan / Upload Size Photo'}
+                    {isScanningExtraSize ? 'Detecting Pack Size...' : 'Upload Photo to Detect Size'}
                     <input
                       type="file"
                       accept="image/*"
