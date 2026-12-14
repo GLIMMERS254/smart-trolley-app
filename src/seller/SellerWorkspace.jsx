@@ -60,6 +60,8 @@ export default function SellerWorkspace({
 
   const [entryMode, setEntryMode] = useState('voice');
   const [prodName, setProdName] = useState('');
+  const [prodCategory, setProdCategory] = useState('');
+  const [sellerInventoryCategoryFilter, setSellerInventoryCategoryFilter] = useState('ALL');
   const [prodDescriptionText, setProdDescriptionText] = useState('');
   const [prodVariants, setProdVariants] = useState([]);
   const [prodDeliveryText, setProdDeliveryText] = useState(
@@ -309,6 +311,37 @@ export default function SellerWorkspace({
     return tiers;
   };
 
+  // Automatically detects product family/category (e.g. Hanan Tissue Paper & Toilex Tissue Paper -> "Tissue Papers")
+  const detectProductCategory = (nameStr = '', descStr = '') => {
+    const text = `${nameStr} ${descStr}`.toLowerCase();
+    if (!text.trim()) return '';
+    if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|toilex|rosy)\b/.test(text)) {
+      return 'Tissue Papers';
+    }
+    if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil)\b/.test(text)) {
+      return 'Cooking Oils & Fats';
+    }
+    if (/\b(?:flour|unga|maize\s*meal|soko|pembe|jogoo|exe|wheat)\b/.test(text)) {
+      return 'Flour & Grains';
+    }
+    if (/\b(?:sugar|sukari|kabras|mumias|salt|chumvi)\b/.test(text)) {
+      return 'Sugar, Salt & Staples';
+    }
+    if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik)\b/.test(text)) {
+      return 'Soaps & Detergents';
+    }
+    if (/\b(?:soda|juice|water|milk|maziwa|tea|majani|coffee|beverage|drink)\b/.test(text)) {
+      return 'Beverages & Dairy';
+    }
+    if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|electronic)\b/.test(text)) {
+      return 'Electronics & Accessories';
+    }
+    if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|fashion|cloth)\b/.test(text)) {
+      return 'Fashion & Footwear';
+    }
+    return '';
+  };
+
   const syncParsedTiersToVariantRows = (parsedTiers) => {
     if (!parsedTiers || parsedTiers.length === 0) return;
     setProdVariants((prev) =>
@@ -356,6 +389,10 @@ export default function SellerWorkspace({
       if (extractedName) {
         extractedName = extractedName.charAt(0).toUpperCase() + extractedName.slice(1);
         setProdName(extractedName);
+        const autoCat = detectProductCategory(extractedName, extractedPrices);
+        if (autoCat && !prodCategory.trim()) {
+          setProdCategory(autoCat);
+        }
       }
       if (extractedPrices) {
         setProdDescriptionText(extractedPrices);
@@ -368,6 +405,10 @@ export default function SellerWorkspace({
         setProdName(extractedName);
       }
       setProdDescriptionText(mainPart);
+      const autoCat = detectProductCategory(extractedName || prodName, mainPart);
+      if (autoCat && !prodCategory.trim()) {
+        setProdCategory(autoCat);
+      }
     }
 
     const parsedTiers = extractSizeTiersFromText(extractedName, extractedPrices);
@@ -559,7 +600,7 @@ export default function SellerWorkspace({
         </span>
       </div>
 
-      {/* DEDICATED SHOP PROFILE TAB (INCLUDES OPTIONAL DIRECT PAYBILL / TILL DETAILS) */}
+      {/* DEDICATED SHOP PROFILE TAB */}
       {tab === 'profile' && (
         <div className="max-w-3xl mx-auto">
           {!isEditingProfile ? (
@@ -939,7 +980,7 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS & INVENTORY */}
+      {/* TAB 1: PRODUCTS & CATEGORIZED INVENTORY */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5">
@@ -961,8 +1002,13 @@ export default function SellerWorkspace({
                               : 4)
                         )
                       );
+                const resolvedCategory =
+                  prodCategory.trim() ||
+                  detectProductCategory(prodName, prodDescriptionText) ||
+                  'General Items';
                 onAddProduct({
                   name: prodName.trim(),
+                  productCategory: resolvedCategory,
                   price: liveAnalysis.basePrice,
                   sizeTiers: liveAnalysis.sizeTiers,
                   conversionNote: liveAnalysis.sizeSummary,
@@ -972,6 +1018,7 @@ export default function SellerWorkspace({
                   image: liveAnalysis.primaryImage
                 });
                 setProdName('');
+                setProdCategory('');
                 setProdDescriptionText('');
                 setProdVariants([]);
                 setProdDeliveryText('Free delivery within town, Buyer caters outside');
@@ -981,7 +1028,9 @@ export default function SellerWorkspace({
                 setVoiceTranscript('');
                 setVoiceStatus('');
                 if (onTriggerSuccessRedirect) {
-                  onTriggerSuccessRedirect('Product & Pack Options Confirmed & Published Live!');
+                  onTriggerSuccessRedirect(
+                    `Product Categorized under "${resolvedCategory}" & Published Live!`
+                  );
                 }
               }}
               className="bg-white rounded-2xl border p-5 space-y-3"
@@ -1051,10 +1100,54 @@ export default function SellerWorkspace({
               <input
                 required
                 value={prodName}
-                onChange={(e) => setProdName(e.target.value)}
-                placeholder="Product Name (e.g. Hanan Tissue Paper) *"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setProdName(val);
+                  const autoCat = detectProductCategory(val, prodDescriptionText);
+                  if (autoCat) setProdCategory(autoCat);
+                }}
+                placeholder="Product Name (e.g. Hanan Tissue Paper or Toilex Tissue Paper) *"
                 className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
               />
+
+              {/* Product Category Grouping Input (Auto-detects e.g. "Tissue Papers" so related items group together) */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold text-slate-600">
+                    Product Category Group (Groups similar items together in catalogue):
+                  </span>
+                  {detectProductCategory(prodName, prodDescriptionText) && (
+                    <span className="font-extrabold text-emerald-700">
+                      Auto-Grouped: {detectProductCategory(prodName, prodDescriptionText)}
+                    </span>
+                  )}
+                </div>
+                <input
+                  value={prodCategory}
+                  onChange={(e) => setProdCategory(e.target.value)}
+                  placeholder="e.g. Tissue Papers, Cooking Oils, Beverages, Electronics..."
+                  list="st-seller-prod-categories"
+                  className="w-full px-3 py-2 text-xs border border-sky-200 bg-sky-50/40 rounded-xl font-extrabold text-slate-900"
+                />
+                <datalist id="st-seller-prod-categories">
+                  {Array.from(
+                    new Set([
+                      'Tissue Papers',
+                      'Cooking Oils & Fats',
+                      'Flour & Grains',
+                      'Soaps & Detergents',
+                      'Beverages & Dairy',
+                      'Electronics & Accessories',
+                      'Fashion & Footwear',
+                      ...(shop?.products || [])
+                        .map((item) => item.productCategory)
+                        .filter(Boolean)
+                    ])
+                  ).map((catOpt) => (
+                    <option key={catOpt} value={catOpt} />
+                  ))}
+                </datalist>
+              </div>
 
               <textarea
                 rows={2}
@@ -1208,7 +1301,9 @@ export default function SellerWorkspace({
 
               {liveAnalysis.basePrice > 0 && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
-                  <div className="font-extrabold">Live Price Preview (Ready to Post):</div>
+                  <div className="font-extrabold">
+                    Live Price Preview ({prodCategory.trim() || detectProductCategory(prodName, prodDescriptionText) || 'General Items'}):
+                  </div>
                   <div className="font-bold text-emerald-800">
                     {prodName || 'Product'}: {liveAnalysis.sizeSummary}
                   </div>
@@ -1305,127 +1400,213 @@ export default function SellerWorkspace({
 
           <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
             <h3 className="text-sm font-extrabold">
-              Your Real Products &amp; Stock Levels ({shop?.products?.length || 0})
+              Your Categorized Products &amp; Stock Levels ({shop?.products?.length || 0})
             </h3>
+
+            {/* Seller Category Filter Pills */}
+            {shop?.products?.length > 0 && (() => {
+              const sellerCats = [
+                'ALL',
+                ...Array.from(
+                  new Set(
+                    shop.products.map(
+                      (item) =>
+                        item.productCategory ||
+                        detectProductCategory(item.name, item.conversionNote) ||
+                        'General Items'
+                    )
+                  )
+                )
+              ];
+              return (
+                <div className="flex flex-wrap gap-1.5 pb-2 border-b border-slate-100">
+                  {sellerCats.map((catName) => {
+                    const count =
+                      catName === 'ALL'
+                        ? shop.products.length
+                        : shop.products.filter(
+                            (item) =>
+                              (item.productCategory ||
+                                detectProductCategory(item.name, item.conversionNote) ||
+                                'General Items') === catName
+                          ).length;
+                    return (
+                      <button
+                        key={catName}
+                        type="button"
+                        onClick={() => setSellerInventoryCategoryFilter(catName)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
+                          sellerInventoryCategoryFilter === catName
+                            ? 'bg-sky-900 text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {catName === 'ALL' ? `All Categories (${count})` : `${catName} (${count})`}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
             {!shop || shop.products.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
                 No products added yet. Tap <strong>Record Voice</strong> or type on the left!
               </div>
-            ) : (
-              shop.products.map((p) => {
-                const delta = Number(stockDeltas[p.id] || 1);
-                const st = getStockLabel(p);
-                return (
-                  <div key={p.id} className="p-3.5 rounded-xl border space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        {p.image && (
-                          <img
-                            src={p.image}
-                            alt={p.name}
-                            className="w-14 h-14 rounded-lg object-contain bg-slate-50 border"
-                          />
-                        )}
-                        <div>
-                          <div className="text-xs font-extrabold">{p.name}</div>
-                          <div className="text-[11px] text-emerald-800 font-bold">
-                            {p.conversionNote || `${formatKES(p.price)}`} •{' '}
-                            <span className={st.cls}>{st.label}</span>
-                          </div>
-                          {p.deliveryPolicyText && (
-                            <div className="text-[10px] text-slate-600 font-semibold">
-                              Delivery: {p.deliveryPolicyText}
-                            </div>
-                          )}
-                        </div>
-                      </div>
+            ) : (() => {
+              const enrichedProducts = shop.products.map((p) => ({
+                ...p,
+                resolvedCat:
+                  p.productCategory ||
+                  detectProductCategory(p.name, p.conversionNote) ||
+                  'General Items'
+              }));
 
-                      <button
-                        type="button"
-                        onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
-                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
-                      >
-                        <Trash2 className="w-3 h-3" /> Remove
-                      </button>
-                    </div>
+              const visibleProducts =
+                sellerInventoryCategoryFilter === 'ALL'
+                  ? enrichedProducts
+                  : enrichedProducts.filter(
+                      (p) => p.resolvedCat === sellerInventoryCategoryFilter
+                    );
 
-                    {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 1 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {p.sizeTiers.map((t, i) => (
-                          <div
-                            key={`${p.id}-tier-${i}`}
-                            className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border text-[10px] font-bold"
-                          >
-                            {t.image && (
+              const groupedByCat = visibleProducts.reduce((acc, item) => {
+                if (!acc[item.resolvedCat]) acc[item.resolvedCat] = [];
+                acc[item.resolvedCat].push(item);
+                return acc;
+              }, {});
+
+              return Object.entries(groupedByCat).map(([groupTitle, groupItems]) => (
+                <div key={groupTitle} className="space-y-2.5">
+                  <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200">
+                    <span className="text-xs font-extrabold text-slate-900">
+                      📂 {groupTitle}
+                    </span>
+                    <span className="text-[10px] font-extrabold text-slate-600">
+                      {groupItems.length} {groupItems.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
+
+                  {groupItems.map((p) => {
+                    const delta = Number(stockDeltas[p.id] || 1);
+                    const st = getStockLabel(p);
+                    return (
+                      <div key={p.id} className="p-3.5 rounded-xl border space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            {p.image && (
                               <img
-                                src={t.image}
-                                alt={t.size}
-                                className="w-6 h-6 rounded object-contain bg-white border"
+                                src={p.image}
+                                alt={p.name}
+                                className="w-14 h-14 rounded-lg object-contain bg-slate-50 border"
                               />
                             )}
-                            <span>
-                              {t.size}:{' '}
-                              <strong className="text-emerald-800">{formatKES(t.price)}</strong>
-                            </span>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-extrabold">{p.name}</span>
+                                <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-900 border border-sky-200 text-[9px] font-extrabold">
+                                  {groupTitle}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-emerald-800 font-bold">
+                                {p.conversionNote || `${formatKES(p.price)}`} •{' '}
+                                <span className={st.cls}>{st.label}</span>
+                              </div>
+                              {p.deliveryPolicyText && (
+                                <div className="text-[10px] text-slate-600 font-semibold">
+                                  Delivery: {p.deliveryPolicyText}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        ))}
-                      </div>
-                    )}
 
-                    <div className="flex flex-wrap gap-1">
-                      {[
-                        ['large', 'Large Stock', 'bg-emerald-700 text-white border-emerald-700', 'border-emerald-300 bg-emerald-50 text-emerald-900'],
-                        ['medium', 'Medium Stock', 'bg-amber-500 text-slate-950 border-amber-500', 'border-amber-300 bg-amber-50 text-amber-900'],
-                        ['low', 'Low Stock', 'bg-orange-600 text-white border-orange-600', 'border-orange-300 bg-orange-50 text-orange-900'],
-                        ['out', 'Out of Stock', 'bg-rose-700 text-white border-rose-700', 'border-rose-300 bg-rose-50 text-rose-900']
-                      ].map(([tKey, tName, activeCls, idleCls]) => (
-                        <button
-                          key={tKey}
-                          type="button"
-                          onClick={() => handleSetTier(p.id, tKey)}
-                          className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
-                            st.tier === tKey ? activeCls : idleCls
-                          }`}
-                        >
-                          {tName}
-                        </button>
-                      ))}
-                    </div>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
+                          >
+                            <Trash2 className="w-3 h-3" /> Remove
+                          </button>
+                        </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs">
-                      <div className="flex items-center gap-1.5">
-                        <span>Qty:</span>
-                        <input
-                          type="number"
-                          min={1}
-                          value={delta}
-                          onChange={(e) =>
-                            setStockDeltas({ ...stockDeltas, [p.id]: Number(e.target.value) })
-                          }
-                          className="w-16 px-2 py-1 text-xs border rounded-lg text-center font-bold"
-                        />
+                        {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 1 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {p.sizeTiers.map((t, i) => (
+                              <div
+                                key={`${p.id}-tier-${i}`}
+                                className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border text-[10px] font-bold"
+                              >
+                                {t.image && (
+                                  <img
+                                    src={t.image}
+                                    alt={t.size}
+                                    className="w-6 h-6 rounded object-contain bg-white border"
+                                  />
+                                )}
+                                <span>
+                                  {t.size}:{' '}
+                                  <strong className="text-emerald-800">{formatKES(t.price)}</strong>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-1">
+                          {[
+                            ['large', 'Large Stock', 'bg-emerald-700 text-white border-emerald-700', 'border-emerald-300 bg-emerald-50 text-emerald-900'],
+                            ['medium', 'Medium Stock', 'bg-amber-500 text-slate-950 border-amber-500', 'border-amber-300 bg-amber-50 text-amber-900'],
+                            ['low', 'Low Stock', 'bg-orange-600 text-white border-orange-600', 'border-orange-300 bg-orange-50 text-orange-900'],
+                            ['out', 'Out of Stock', 'bg-rose-700 text-white border-rose-700', 'border-rose-300 bg-rose-50 text-rose-900']
+                          ].map(([tKey, tName, activeCls, idleCls]) => (
+                            <button
+                              key={tKey}
+                              type="button"
+                              onClick={() => handleSetTier(p.id, tKey)}
+                              className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                                st.tier === tKey ? activeCls : idleCls
+                              }`}
+                            >
+                              {tName}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <span>Qty:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={delta}
+                              onChange={(e) =>
+                                setStockDeltas({ ...stockDeltas, [p.id]: Number(e.target.value) })
+                              }
+                              className="w-16 px-2 py-1 text-xs border rounded-lg text-center font-bold"
+                            />
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onAdjustStock(p.id, -delta)}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-950 text-[11px] font-extrabold cursor-pointer"
+                            >
+                              - Physical Sale
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onAdjustStock(p.id, delta)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold cursor-pointer"
+                            >
+                              + Restock
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onAdjustStock(p.id, -delta)}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-950 text-[11px] font-extrabold cursor-pointer"
-                        >
-                          - Physical Sale
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onAdjustStock(p.id, delta)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold cursor-pointer"
-                        >
-                          + Restock
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+                    );
+                  })}
+                </div>
+              ));
+            })()}
           </div>
         </div>
       )}
@@ -1857,7 +2038,6 @@ export default function SellerWorkspace({
             ))
           )}
 
-          {/* RIDER DISPATCH / HANDOFF LOG MODAL */}
           {dispatchOrderTarget && (
             <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
               <form
