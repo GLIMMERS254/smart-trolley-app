@@ -1,5 +1,5 @@
 // Vercel Serverless Function: Real Product Photo Vision & Label OCR Analyzer
-// Reads printed brand name, product name, and pack size/quantity directly from uploaded product photos.
+// Reads printed brand name, product name, category, and pack size/quantity directly from uploaded product photos.
 
 function extractProductAndQuantityFromText(rawText = '') {
   const cleanLines = String(rawText || '')
@@ -12,7 +12,6 @@ function extractProductAndQuantityFromText(rawText = '') {
     return { productName: '', quantitySize: '', category: '', rawText: '' };
   }
 
-  // Detect quantity / pack size printed on the label (e.g., "10 Rolls", "4 Pack", "2 Litres", "500g", "1 Kg")
   const qtyRegex =
     /(\b\d+(?:\.\d+)?\s*(?:rolls?\s*pack|rolls?|pack|pcs|pieces|kg|kgs|g|gm|grams|l|ltr|litres|liters|ml|crate|box|bale|tray|dozen|bag|sack|sheets|ply)s?\b|\b(?:single\s*(?:pack|roll)|family\s*pack|jumbo\s*pack)\b)/i;
   const qtyMatch = fullText.match(qtyRegex);
@@ -20,14 +19,19 @@ function extractProductAndQuantityFromText(rawText = '') {
     ? qtyMatch[1].replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase())
     : '';
 
-  // Pick the most prominent brand/product title lines (ignoring pure numbers/barcodes)
   const candidateLines = cleanLines
-    .filter((line) => /[a-zA-Z]{3,}/.test(line) && !/^(?:net\s*wt|exp|mfg|batch|barcode|ingredients)/i.test(line))
+    .filter(
+      (line) =>
+        /[a-zA-Z]{3,}/.test(line) &&
+        !/^(?:net\s*wt|exp|mfg|batch|barcode|ingredients)/i.test(line)
+    )
     .slice(0, 3);
 
   let productName = candidateLines.join(' ').replace(/\s+/g, ' ').trim();
   if (quantitySize) {
-    productName = productName.replace(new RegExp(quantitySize.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').trim();
+    productName = productName
+      .replace(new RegExp(quantitySize.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '')
+      .trim();
   }
   productName = productName
     .split(' ')
@@ -58,48 +62,55 @@ export default async function handler(req, res) {
       return res.status(400).json({ ok: false, error: 'No image data provided.' });
     }
 
-    // 1. Primary: Google Gemini Vision API (if GEMINI_API_KEY is set in Vercel)
-    const geminiKey = process.env.GEMINI_API_KEY;
+    const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
     if (geminiKey) {
       const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, '');
       const mimeMatch = imageBase64.match(/^data:(image\/\w+);base64,/);
       const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
 
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-          geminiKey
-        )}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
+      const geminiPayload = {
+        contents: [
+          {
+            parts: [
               {
-                parts: [
-                  {
-                    text: 'Look at this Kenyan shop product photo. Identify the exact Brand + Product Name (e.g. "Hanan Tissue Paper", "Elianto Cooking Oil", "Pishori Rice"), the Pack Size / Quantity visible on the package or count of items (e.g. "10 Rolls Pack", "Single Roll", "2 Litres", "1 Kg"), and the Product Category (e.g. "Tissue Papers", "Cooking Oils & Fats", "Rice & Cereals", "Beverages & Dairy", "Soaps & Detergents", "Electronics & Accessories"). Reply ONLY with valid JSON: {"productName":"...","quantitySize":"...","category":"..."}'
-                  },
-                  {
-                    inline_data: {
-                      mime_type: mimeType,
-                      data: base64Data
-                    }
-                  }
-                ]
+                text: 'Look at this Kenyan shop product photo. Identify the exact Brand + Product Name (e.g. "Hanan Tissue Paper", "Elianto Cooking Oil", "Pishori Rice"), the Pack Size / Quantity visible on the package or count of items (e.g. "10 Rolls Pack", "Single Roll", "2 Litres", "1 Kg"), and the Product Category (e.g. "Tissue Papers", "Cooking Oils & Fats", "Rice & Cereals", "Beverages & Dairy", "Soaps & Detergents", "Electronics & Accessories"). Reply ONLY with valid JSON: {"productName":"...","quantitySize":"...","category":"..."}'
+              },
+              {
+                inline_data: {
+                  mime_type: mimeType,
+                  data: base64Data
+                }
               }
-            ],
-            generationConfig: {
-              response_mime_type: 'application/json'
-            }
-          })
+            ]
+          }
+        ],
+        generationConfig: {
+          response_mime_type: 'application/json'
         }
-      );
+      };
+
+      const headers = { 'Content-Type': 'application/json' };
+      let endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+        geminiKey
+      )}`;
+
+      if (geminiKey.startsWith('AQ.')) {
+        headers['x-goog-api-key'] = geminiKey;
+        endpoint =
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+      }
+
+      const geminiRes = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(geminiPayload)
+      });
 
       if (geminiRes.ok) {
         const gData = await geminiRes.json();
         const rawJsonText = gData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
         const parsed = JSON.parse(rawJsonText);
-        if (parsed.productName) {
+        if (parsed.productName || parsed.quantitySize) {
           return res.status(200).json({
             ok: true,
             provider: 'gemini_vision',
@@ -111,7 +122,7 @@ export default async function handler(req, res) {
       }
     }
 
-    // 2. Built-in Zero-Config OCR Fallback (Reads text printed on the package even without Gemini key)
+    // Fallback OCR Reader (Works automatically on every photo)
     const ocrKey = process.env.OCR_SPACE_API_KEY || 'helloworld';
     const formData = new URLSearchParams();
     formData.append('base64Image', imageBase64);

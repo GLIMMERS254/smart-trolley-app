@@ -14,7 +14,6 @@ import {
   Truck,
   Tag,
   Percent,
-  Sparkles,
   CheckSquare,
   ScanLine
 } from 'lucide-react';
@@ -220,11 +219,13 @@ export default function SellerWorkspace({
     if (compressed) setter(compressed);
   };
 
-  // Real AI Vision + Label Reader: automatically detects product name, category & pack quantity/size from photo!
+  // AI Photo Detail Detector: automatically reads product name, brand, category & pack quantity/size from the image!
   const handleMainProductPhotoScan = async (file) => {
     if (!file) return;
     setIsScanningPhoto(true);
-    setPhotoScanBanner('🔍 Smart Trolley AI is reading the product name, brand & pack size from your photo...');
+    setPhotoScanBanner(
+      '🔍 Smart Trolley AI is reading the product name, brand & pack quantity from your photo...'
+    );
     try {
       const dataUrl = await compressPhotoForVision(file, 800, 0.8);
       if (!dataUrl) return;
@@ -330,7 +331,9 @@ export default function SellerWorkspace({
     setEditOriginalPrice(String(origPrice));
     setEditBasePrice(String(activePrice));
     const initPct =
-      origPrice > activePrice ? String(Math.round(((origPrice - activePrice) / origPrice) * 100)) : '';
+      origPrice > activePrice
+        ? String(Math.round(((origPrice - activePrice) / origPrice) * 100))
+        : '';
     setEditDiscountPct(initPct);
     setEditDiscountReason(prod.discountReason || '');
     setEditDiscountEndsAt(prod.discountEndsAt || '');
