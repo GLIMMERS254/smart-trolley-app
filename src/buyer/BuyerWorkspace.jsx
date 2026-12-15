@@ -13,7 +13,6 @@ import {
   CheckCheck,
   MapPin,
   Clock,
-  Store,
   Shuffle,
   X
 } from 'lucide-react';
@@ -50,7 +49,7 @@ function seededShuffle(items, seed) {
   return arr;
 }
 
-// Interleaves products across different shops in round-robin order so consecutive cards come from different shops
+// Interleaves products across different shops in strict round-robin order so Product 1 is Shop A, Product 2 is Shop B, Product 3 is Shop C, etc.
 function interleaveProductsAcrossShops(shopBuckets, seed) {
   const shuffledShopBuckets = seededShuffle(shopBuckets, seed).map((bucket) => ({
     ...bucket,
@@ -311,6 +310,7 @@ export default function BuyerWorkspace({
     };
   };
 
+  // Dynamic Commodity Category Pills across all shops (e.g. Rice, Beans, Tissue Papers, Cooking Oil)
   const commodityCategories = useMemo(() => {
     const allGroups = new Set();
     (shops || []).forEach((s) => {
@@ -323,6 +323,7 @@ export default function BuyerWorkspace({
 
   const parsedSearch = parseLocationSearchQuery(search);
 
+  // Build randomized, multi-shop interleaved product feed so every client sees different shops following each other
   const { feedEntries, isFallbackNearbyResult } = useMemo(() => {
     const { itemTerm, locationTerm } = parsedSearch;
 
@@ -380,6 +381,7 @@ export default function BuyerWorkspace({
       buckets = buildShopBuckets(shops || []);
     }
 
+    // Interleave across different shops randomly for this client session
     let mixedEntries = interleaveProductsAcrossShops(buckets, feedSeed);
 
     if (sortBy === 'price_asc') {
@@ -498,14 +500,15 @@ export default function BuyerWorkspace({
         className="border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-slate-400 hover:shadow-md transition bg-white"
       >
         <div>
+          {/* Clickable Shop Identity Header at the Top of Every Product Card */}
           {showShopHeader && (
-            <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setViewingShopProfileId(shop.id)}
-                className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
-                title={`View ${shop.name}'s full profile, hours & catalogue`}
-              >
+            <button
+              type="button"
+              onClick={() => setViewingShopProfileId(shop.id)}
+              className="w-full px-3 py-2 bg-slate-50 hover:bg-emerald-50/70 border-b border-slate-100 flex items-center justify-between gap-2 text-left group cursor-pointer transition"
+              title={`Tap to view more about ${shop.name} (Profile, Hours & Full Catalogue)`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
                 {shop.avatar ? (
                   <img
                     src={shop.avatar}
@@ -513,13 +516,13 @@ export default function BuyerWorkspace({
                     className="w-7 h-7 rounded-lg object-cover border shrink-0"
                   />
                 ) : (
-                  <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-[10px] font-extrabold shrink-0">
+                  <div className="w-7 h-7 rounded-lg bg-slate-900 group-hover:bg-emerald-800 text-white flex items-center justify-center text-[10px] font-extrabold shrink-0 transition">
                     {shop.name.slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0">
                   <div className="flex items-center gap-1">
-                    <span className="text-[11px] font-extrabold text-slate-900 truncate group-hover:text-emerald-700 group-hover:underline">
+                    <span className="text-[11px] font-extrabold text-slate-900 truncate group-hover:text-emerald-800 group-hover:underline">
                       {shop.name}
                     </span>
                     {shop.kycVerified && (
@@ -533,16 +536,12 @@ export default function BuyerWorkspace({
                     {shop.area || shop.pinnedAddress} • ★ {Number(shop.rating || 5).toFixed(1)}
                   </div>
                 </div>
-              </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => setViewingShopProfileId(shop.id)}
-                className="px-2 py-1 rounded-lg bg-white hover:bg-slate-900 text-slate-700 hover:text-white border border-slate-200 text-[9px] font-extrabold shrink-0 cursor-pointer transition"
-              >
-                Shop Profile
-              </button>
-            </div>
+              <span className="text-[10px] font-extrabold text-emerald-700 group-hover:translate-x-0.5 transition shrink-0">
+                View Shop →
+              </span>
+            </button>
           )}
 
           {displayImage && (
@@ -731,6 +730,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* Top Buyer Navigation Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
           {[
@@ -757,6 +757,7 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
+      {/* TAB 1: RANDOMIZED MULTI-SHOP PRODUCT DISCOVERY FEED */}
       {tab === 'market' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-2xl border space-y-3">
@@ -807,6 +808,7 @@ export default function BuyerWorkspace({
               )}
             </div>
 
+            {/* General Commodity Category Filter Pills (Rice, Beans, Tissue Papers, Cooking Oil, etc.) */}
             {commodityCategories.length > 1 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
                 <span className="text-[10px] font-extrabold uppercase text-slate-500 mr-1">
@@ -828,28 +830,9 @@ export default function BuyerWorkspace({
                 ))}
               </div>
             )}
-
-            {shops.length > 0 && (
-              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 overflow-x-auto pb-1">
-                <span className="text-[10px] font-extrabold uppercase text-slate-500 shrink-0">
-                  Shops ({shops.length}):
-                </span>
-                {seededShuffle(shops, feedSeed + 7).map((s) => (
-                  <button
-                    key={`pill-${s.id}`}
-                    type="button"
-                    onClick={() => setViewingShopProfileId(s.id)}
-                    className="px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-slate-900 text-slate-800 hover:text-white border border-slate-200 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition"
-                  >
-                    <Store className="w-3 h-3 text-emerald-600" />
-                    <span>{s.name}</span>
-                    <span className="text-[9px] opacity-75">({s.area})</span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
 
+          {/* Nearby Fallback Notice when searched location has no exact match */}
           {isFallbackNearbyResult && parsedSearch.locationTerm && (
             <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -869,6 +852,7 @@ export default function BuyerWorkspace({
             </div>
           )}
 
+          {/* Interleaved Multi-Shop Grid: consecutive cards come from different shops */}
           {feedEntries.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
               No matching products found yet. Try clearing your search or category filter.
@@ -886,6 +870,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* FULL SHOP PROFILE, TIMELINES & COMPLETE CATALOGUE MODAL */}
       {profiledShop && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
           <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
@@ -1017,6 +1002,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* TAB 2: CART & SEND CATALOGUE TO SHOP TO BARGAIN */}
       {tab === 'cart' && (
         <div className="bg-white rounded-2xl border p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -1125,6 +1111,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* TAB 3: SHOP CHAT */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden">
           <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col max-h-44 md:max-h-none min-h-0">
@@ -1466,6 +1453,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* TAB 4: MY ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
@@ -1562,6 +1550,7 @@ export default function BuyerWorkspace({
         </div>
       )}
 
+      {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
         <div className="max-w-md bg-white rounded-2xl border p-5 space-y-3 text-xs">
           <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
