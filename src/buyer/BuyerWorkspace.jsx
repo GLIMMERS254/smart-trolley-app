@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   PhoneCall,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
   MapPin,
   Clock,
   Store,
+  Shuffle,
   X
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
@@ -32,6 +33,45 @@ function parseLocationSearchQuery(rawQuery) {
     };
   }
   return { itemTerm: clean, locationTerm: '' };
+}
+
+// Deterministic per-session seeded PRNG + Fisher-Yates shuffle so every client/session gets a unique mixed feed
+function seededShuffle(items, seed) {
+  const arr = [...items];
+  let s = Math.max(1, Number(seed || 1));
+  const nextRand = () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// Interleaves products across different shops in round-robin order so consecutive cards come from different shops
+function interleaveProductsAcrossShops(shopBuckets, seed) {
+  const shuffledShopBuckets = seededShuffle(shopBuckets, seed).map((bucket) => ({
+    ...bucket,
+    items: seededShuffle(bucket.items, seed + bucket.shop.id.length * 17)
+  }));
+
+  const mixed = [];
+  let round = 0;
+  let addedInRound = true;
+  while (addedInRound) {
+    addedInRound = false;
+    for (let i = 0; i < shuffledShopBuckets.length; i += 1) {
+      const bucket = shuffledShopBuckets[i];
+      if (round < bucket.items.length) {
+        mixed.push(bucket.items[round]);
+        addedInRound = true;
+      }
+    }
+    round += 1;
+  }
+  return mixed;
 }
 
 export default function BuyerWorkspace({
@@ -59,9 +99,11 @@ export default function BuyerWorkspace({
 }) {
   const [tab, setTab] = useState('market');
   const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('ALL');
-  const [selectedProductGroupByShop, setSelectedProductGroupByShop] = useState({});
-  const [sortBy, setSortBy] = useState('featured');
+  const [selectedCommodity, setSelectedCommodity] = useState('ALL');
+  const [sortBy, setSortBy] = useState('random_mix');
+  const [feedSeed, setFeedSeed] = useState(() =>
+    Math.floor(100000 + Math.random() * 899999)
+  );
   const [selectedTierByProd, setSelectedTierByProd] = useState({});
   const [activeShopId, setActiveShopId] = useState(shops[0]?.id || '');
   const [viewingShopProfileId, setViewingShopProfileId] = useState(null);
@@ -98,17 +140,6 @@ export default function BuyerWorkspace({
       onMarkChatRead(currentShop.id);
     }
   }, [tab, currentShop?.id, activeShopMessages, onMarkChatRead]);
-
-  const categories = [
-    'ALL',
-    ...Array.from(
-      new Set(
-        (shops || [])
-          .map((s) => String(s.category || '').trim())
-          .filter(Boolean)
-      )
-    )
-  ];
 
   const handleSelectTab = (nextTab) => {
     if (nextTab === 'market') {
@@ -263,13 +294,13 @@ export default function BuyerWorkspace({
   const getShopScheduleBadge = (shop) => {
     if (shop.tempClosedActive || shop.isOpen === false) {
       return {
-        label: shop.closedNote || 'Closed temporarily until further notice',
+        label: shop.closedNote || 'Closed temporarily',
         cls: 'bg-rose-100 text-rose-800 border border-rose-200'
       };
     }
     if (shop.scheduleMode === 'open_forever') {
       return {
-        label: 'OPEN NOW (24/7)',
+        label: 'OPEN 24/7',
         cls: 'bg-emerald-100 text-emerald-800 border border-emerald-200'
       };
     }
@@ -280,96 +311,97 @@ export default function BuyerWorkspace({
     };
   };
 
+  const commodityCategories = useMemo(() => {
+    const allGroups = new Set();
+    (shops || []).forEach((s) => {
+      (s.products || []).forEach((p) => {
+        allGroups.add(resolveBuyerProductGroup(p));
+      });
+    });
+    return ['ALL', ...Array.from(allGroups)];
+  }, [shops]);
+
   const parsedSearch = parseLocationSearchQuery(search);
 
-  const sortProductList = (list) => {
-    const copy = [...list];
+  const { feedEntries, isFallbackNearbyResult } = useMemo(() => {
+    const { itemTerm, locationTerm } = parsedSearch;
+
+    const buildShopBuckets = (shopList, locationTagBuilder = null) => {
+      const buckets = [];
+      shopList.forEach((s) => {
+        if (sortBy === 'verified' && !s.kycVerified) return;
+        const prods = s.products || [];
+        const matchedItems = prods
+          .filter((p) => {
+            const grp = resolveBuyerProductGroup(p);
+            if (selectedCommodity !== 'ALL' && grp !== selectedCommodity) return false;
+            if (!itemTerm) return true;
+            return (
+              p.name.toLowerCase().includes(itemTerm) ||
+              grp.toLowerCase().includes(itemTerm) ||
+              (p.discountReason || '').toLowerCase().includes(itemTerm) ||
+              (p.conversionNote || '').toLowerCase().includes(itemTerm) ||
+              s.area.toLowerCase().includes(itemTerm) ||
+              s.name.toLowerCase().includes(itemTerm)
+            );
+          })
+          .map((p) => ({
+            shop: s,
+            product: p,
+            commodityGroup: resolveBuyerProductGroup(p),
+            locationTag: locationTagBuilder ? locationTagBuilder(s) : ''
+          }));
+
+        if (matchedItems.length > 0) {
+          buckets.push({ shop: s, items: matchedItems });
+        }
+      });
+      return buckets;
+    };
+
+    let buckets = [];
+    let fallbackUsed = false;
+
+    if (locationTerm) {
+      const inAreaShops = (shops || []).filter((s) => {
+        const locBlob = `${s.area || ''} ${s.pinnedAddress || ''} ${s.name || ''}`.toLowerCase();
+        return locBlob.includes(locationTerm);
+      });
+      buckets = buildShopBuckets(inAreaShops, (s) => `In ${s.area || locationTerm}`);
+
+      if (buckets.length === 0) {
+        buckets = buildShopBuckets(
+          shops || [],
+          (s) => `Nearby / Delivers (${s.area || 'Nairobi'})`
+        );
+        if (buckets.length > 0) fallbackUsed = true;
+      }
+    } else {
+      buckets = buildShopBuckets(shops || []);
+    }
+
+    let mixedEntries = interleaveProductsAcrossShops(buckets, feedSeed);
+
     if (sortBy === 'price_asc') {
-      copy.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+      mixedEntries = [...mixedEntries].sort(
+        (a, b) => Number(a.product.price || 0) - Number(b.product.price || 0)
+      );
     } else if (sortBy === 'price_desc') {
-      copy.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+      mixedEntries = [...mixedEntries].sort(
+        (a, b) => Number(b.product.price || 0) - Number(a.product.price || 0)
+      );
     } else if (sortBy === 'discounts') {
-      copy.sort((a, b) => {
-        const discA = Number(a.originalPrice || 0) > Number(a.price || 0) ? 1 : 0;
-        const discB = Number(b.originalPrice || 0) > Number(b.price || 0) ? 1 : 0;
+      mixedEntries = [...mixedEntries].sort((a, b) => {
+        const discA =
+          Number(a.product.originalPrice || 0) > Number(a.product.price || 0) ? 1 : 0;
+        const discB =
+          Number(b.product.originalPrice || 0) > Number(b.product.price || 0) ? 1 : 0;
         return discB - discA;
       });
     }
-    return copy;
-  };
 
-  const baseCategoryShops = shops.filter((s) => {
-    if (selectedCategory !== 'ALL' && s.category !== selectedCategory) return false;
-    if (sortBy === 'verified' && !s.kycVerified) return false;
-    return true;
-  });
-
-  const matchProductsForTerm = (shopObj, term) => {
-    const prods = [...(shopObj.products || [])];
-    if (!term) return prods;
-    const matched = prods.filter(
-      (p) =>
-        p.name.toLowerCase().includes(term) ||
-        resolveBuyerProductGroup(p).toLowerCase().includes(term) ||
-        (p.discountReason || '').toLowerCase().includes(term) ||
-        (p.conversionNote || '').toLowerCase().includes(term) ||
-        shopObj.area.toLowerCase().includes(term) ||
-        shopObj.name.toLowerCase().includes(term)
-    );
-    if (matched.length > 0) return matched;
-    if (
-      shopObj.name.toLowerCase().includes(term) ||
-      shopObj.area.toLowerCase().includes(term) ||
-      (shopObj.pinnedAddress || '').toLowerCase().includes(term)
-    ) {
-      return prods;
-    }
-    return [];
-  };
-
-  let isFallbackNearbyResult = false;
-
-  const filteredShops = (() => {
-    const { itemTerm, locationTerm } = parsedSearch;
-
-    if (locationTerm) {
-      const exactLocationShops = baseCategoryShops
-        .filter((s) => {
-          const locBlob = `${s.area || ''} ${s.pinnedAddress || ''} ${s.name || ''}`.toLowerCase();
-          return locBlob.includes(locationTerm);
-        })
-        .map((s) => ({
-          ...s,
-          products: sortProductList(matchProductsForTerm(s, itemTerm)),
-          matchedLocationBadge: `In ${s.area || locationTerm}`
-        }))
-        .filter((s) => s.products.length > 0);
-
-      if (exactLocationShops.length > 0) {
-        return exactLocationShops;
-      }
-
-      const nearbyProductShops = baseCategoryShops
-        .map((s) => ({
-          ...s,
-          products: sortProductList(matchProductsForTerm(s, itemTerm)),
-          matchedLocationBadge: `Nearby / Alternative Shop (${s.area || 'Nairobi'})`
-        }))
-        .filter((s) => s.products.length > 0);
-
-      if (nearbyProductShops.length > 0) {
-        isFallbackNearbyResult = true;
-        return nearbyProductShops;
-      }
-    }
-
-    return baseCategoryShops
-      .map((s) => ({
-        ...s,
-        products: sortProductList(matchProductsForTerm(s, itemTerm))
-      }))
-      .filter((s) => s.products.length > 0);
-  })();
+    return { feedEntries: mixedEntries, isFallbackNearbyResult: fallbackUsed };
+  }, [shops, parsedSearch.itemTerm, parsedSearch.locationTerm, selectedCommodity, sortBy, feedSeed]);
 
   const handleEnquireSingleProduct = (shop, product, chosenVariant = null) => {
     const labelName = chosenVariant ? `${product.name} (${chosenVariant.size})` : product.name;
@@ -444,7 +476,12 @@ export default function BuyerWorkspace({
 
   const profiledShop = shops.find((s) => s.id === viewingShopProfileId) || null;
 
-  const renderProductCard = (shop, p, sectionName) => {
+  const renderProductCard = (
+    shop,
+    p,
+    sectionName,
+    { showShopHeader = true, locationTag = '' } = {}
+  ) => {
     const st = getCustomerStockLabel(p);
     const tiers = Array.isArray(p.sizeTiers) ? p.sizeTiers : [];
     const activeTierIdx = Number(selectedTierByProd[p.id] || 0);
@@ -457,12 +494,59 @@ export default function BuyerWorkspace({
 
     return (
       <div
-        key={p.id}
-        className="border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between hover:border-slate-400 transition bg-white"
+        key={`${shop.id}-${p.id}`}
+        className="border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-slate-400 hover:shadow-md transition bg-white"
       >
         <div>
+          {showShopHeader && (
+            <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setViewingShopProfileId(shop.id)}
+                className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
+                title={`View ${shop.name}'s full profile, hours & catalogue`}
+              >
+                {shop.avatar ? (
+                  <img
+                    src={shop.avatar}
+                    alt={shop.name}
+                    className="w-7 h-7 rounded-lg object-cover border shrink-0"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-[10px] font-extrabold shrink-0">
+                    {shop.name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-extrabold text-slate-900 truncate group-hover:text-emerald-700 group-hover:underline">
+                      {shop.name}
+                    </span>
+                    {shop.kycVerified && (
+                      <Sparkles
+                        className="w-3 h-3 text-sky-700 shrink-0"
+                        title="Pro Verified Shop"
+                      />
+                    )}
+                  </div>
+                  <div className="text-[9px] text-slate-500 truncate">
+                    {shop.area || shop.pinnedAddress} • ★ {Number(shop.rating || 5).toFixed(1)}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setViewingShopProfileId(shop.id)}
+                className="px-2 py-1 rounded-lg bg-white hover:bg-slate-900 text-slate-700 hover:text-white border border-slate-200 text-[9px] font-extrabold shrink-0 cursor-pointer transition"
+              >
+                Shop Profile
+              </button>
+            </div>
+          )}
+
           {displayImage && (
-            <div className="w-full h-56 bg-slate-50 border-b border-slate-100 flex items-center justify-center p-2 relative">
+            <div className="w-full h-52 bg-slate-50/70 border-b border-slate-100 flex items-center justify-center p-2 relative">
               {hasDiscount && (
                 <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-extrabold shadow-xs">
                   {p.discountLabel ||
@@ -473,6 +557,9 @@ export default function BuyerWorkspace({
                     )}%`}
                 </span>
               )}
+              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-white/95 border border-slate-200 text-slate-800 text-[9px] font-extrabold">
+                {sectionName}
+              </span>
               <img
                 src={displayImage}
                 alt={activeTier ? `${p.name} - ${activeTier.size}` : p.name}
@@ -482,12 +569,23 @@ export default function BuyerWorkspace({
               />
             </div>
           )}
+
           <div className="p-3.5 space-y-1.5">
-            <div className="flex justify-between items-center text-[10px]">
+            <div className="flex justify-between items-center text-[10px] gap-1">
               <span className={st.cls}>{st.text}</span>
-              <span className="text-slate-500 font-bold">{sectionName}</span>
+              {locationTag ? (
+                <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 font-bold truncate">
+                  {locationTag}
+                </span>
+              ) : (
+                !displayImage && (
+                  <span className="text-slate-500 font-bold">{sectionName}</span>
+                )
+              )}
             </div>
+
             <h4 className="text-xs font-extrabold text-slate-950">{p.name}</h4>
+
             <div className="flex flex-wrap items-baseline gap-1.5">
               <span className="text-base font-extrabold text-slate-950">
                 {formatKES(displayPrice)}
@@ -618,7 +716,8 @@ export default function BuyerWorkspace({
               Welcome to Smart Trolley Marketplace!
             </span>{' '}
             <span className="text-emerald-900">
-              Explore verified shops, choose pack sizes, and pay safely in 6-hour M-Pesa Escrow.
+              Explore randomized deals from verified Kenyan shops, choose pack sizes, and pay
+              safely in 6-hour M-Pesa Escrow.
             </span>
           </div>
           <button
@@ -635,7 +734,7 @@ export default function BuyerWorkspace({
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
           {[
-            ['market', 'Browse Shops'],
+            ['market', 'Discover Products'],
             ['cart', `Cart & Bargain (${totalCartCount})`],
             ['inbox', 'Enquiries & Chat'],
             ['orders', `My Escrow Orders (${orders.length})`],
@@ -658,7 +757,6 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
-      {/* TAB 1: BROWSE SHOPS & LOCATION-AWARE SEARCH */}
       {tab === 'market' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-2xl border space-y-3">
@@ -670,19 +768,31 @@ export default function BuyerWorkspace({
                 className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
               />
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold bg-slate-50"
                 >
-                  <option value="featured">Sort: Featured Shops</option>
-                  <option value="discounts">Discounts &amp; Black November Deals First</option>
+                  <option value="random_mix">Feed: Dynamic Multi-Shop Mix</option>
+                  <option value="discounts">Discounts &amp; Black November First</option>
                   <option value="price_asc">Price: Lowest to Highest</option>
                   <option value="price_desc">Price: Highest to Lowest</option>
                   <option value="verified">Pro Verified Shops Only</option>
                 </select>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSortBy('random_mix');
+                    setFeedSeed(Math.floor(100000 + Math.random() * 899999));
+                  }}
+                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                  title="Shuffle product order across all shops"
+                >
+                  <Shuffle className="w-3.5 h-3.5 text-emerald-700" /> Shuffle Feed
+                </button>
               </div>
 
               {totalCartCount > 0 && (
@@ -697,20 +807,43 @@ export default function BuyerWorkspace({
               )}
             </div>
 
-            {categories.length > 1 && (
-              <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
-                {categories.map((cat) => (
+            {commodityCategories.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                <span className="text-[10px] font-extrabold uppercase text-slate-500 mr-1">
+                  Categories:
+                </span>
+                {commodityCategories.map((cat) => (
                   <button
                     key={cat}
                     type="button"
-                    onClick={() => setSelectedCategory(cat)}
+                    onClick={() => setSelectedCommodity(cat)}
                     className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
-                      selectedCategory === cat
-                        ? 'bg-slate-900 text-white'
+                      selectedCommodity === cat
+                        ? 'bg-emerald-700 text-white'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
-                    {cat === 'ALL' ? 'All Shop Types' : cat}
+                    {cat === 'ALL' ? 'All Products' : cat}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {shops.length > 0 && (
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 overflow-x-auto pb-1">
+                <span className="text-[10px] font-extrabold uppercase text-slate-500 shrink-0">
+                  Shops ({shops.length}):
+                </span>
+                {seededShuffle(shops, feedSeed + 7).map((s) => (
+                  <button
+                    key={`pill-${s.id}`}
+                    type="button"
+                    onClick={() => setViewingShopProfileId(s.id)}
+                    className="px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-slate-900 text-slate-800 hover:text-white border border-slate-200 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition"
+                  >
+                    <Store className="w-3 h-3 text-emerald-600" />
+                    <span>{s.name}</span>
+                    <span className="text-[9px] opacity-75">({s.area})</span>
                   </button>
                 ))}
               </div>
@@ -723,8 +856,8 @@ export default function BuyerWorkspace({
                 No shop directly inside{' '}
                 <strong className="capitalize">{parsedSearch.locationTerm}</strong> has{' '}
                 <strong>&ldquo;{parsedSearch.itemTerm}&rdquo;</strong> listed yet — showing{' '}
-                <strong>{filteredShops.length} nearby &amp; alternative shops</strong> that deliver
-                there!
+                <strong>{feedEntries.length} products from nearby &amp; alternative shops</strong>{' '}
+                that deliver there!
               </div>
               <button
                 type="button"
@@ -736,204 +869,23 @@ export default function BuyerWorkspace({
             </div>
           )}
 
-          {filteredShops.length === 0 ? (
+          {feedEntries.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
-              No matching shops or products found yet. Try clearing your search filter.
+              No matching products found yet. Try clearing your search or category filter.
             </div>
           ) : (
-            filteredShops.map((shop) => {
-              const sched = getShopScheduleBadge(shop);
-              return (
-                <div
-                  key={shop.id}
-                  className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs"
-                >
-                  <div className="p-4 bg-slate-50 border-b flex flex-wrap items-center justify-between gap-3">
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setViewingShopProfileId(shop.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') setViewingShopProfileId(shop.id);
-                      }}
-                      className="flex items-center gap-3 cursor-pointer group text-left"
-                      title="Click to view full Shop Profile, Timelines & Catalogue"
-                    >
-                      {shop.avatar ? (
-                        <img
-                          src={shop.avatar}
-                          alt={shop.name}
-                          className="w-12 h-12 rounded-xl object-cover border group-hover:ring-2 group-hover:ring-emerald-600 transition"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center text-xs font-extrabold group-hover:bg-emerald-800 transition">
-                          {shop.name.slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-extrabold group-hover:text-emerald-800 underline-offset-2 group-hover:underline">
-                            {shop.name}
-                          </h3>
-                          {shop.kycVerified && (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-900 text-white flex items-center gap-1">
-                              <Sparkles className="w-2.5 h-2.5 text-amber-300" /> PRO VERIFIED
-                            </span>
-                          )}
-                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                            ★ {Number(shop.rating || 5).toFixed(1)} ({shop.reviewCount || 0})
-                          </span>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${sched.cls}`}
-                          >
-                            {sched.label}
-                          </span>
-                          {shop.matchedLocationBadge && (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-100 text-sky-900">
-                              {shop.matchedLocationBadge}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-600 mt-0.5">
-                          {shop.pinnedAddress} •{' '}
-                          {shop.deliveryCostBearer === 'seller'
-                            ? 'Free Delivery (Seller Cost)'
-                            : `Buyer Pays Delivery (+${formatKES(shop.deliveryFeeKes)})`}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setViewingShopProfileId(shop.id)}
-                        className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Store className="w-3.5 h-3.5 text-sky-700" />
-                        Shop Profile &amp; Hours
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (
-                            isGuest &&
-                            onRequireAuth &&
-                            !onRequireAuth(`enquire and bargain with ${shop.name}`)
-                          ) {
-                            return;
-                          }
-                          setActiveShopId(shop.id);
-                          setEnquiringProduct(null);
-                          setTab('inbox');
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
-                        Chat &amp; Bargain
-                      </button>
-                    </div>
-                  </div>
-
-                  {(() => {
-                    const shopProds = shop.products || [];
-                    const productGroups = Array.from(
-                      new Set(shopProds.map((item) => resolveBuyerProductGroup(item)))
-                    );
-                    const activeShopGroup = selectedProductGroupByShop[shop.id] || 'ALL';
-                    const visibleShopProds =
-                      activeShopGroup === 'ALL'
-                        ? shopProds
-                        : shopProds.filter(
-                            (item) => resolveBuyerProductGroup(item) === activeShopGroup
-                          );
-
-                    const groupedSections = visibleShopProds.reduce((acc, item) => {
-                      const grp = resolveBuyerProductGroup(item);
-                      if (!acc[grp]) acc[grp] = [];
-                      acc[grp].push(item);
-                      return acc;
-                    }, {});
-
-                    return (
-                      <div className="p-4 space-y-4">
-                        {productGroups.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
-                            <span className="text-[10px] font-extrabold uppercase text-slate-500 mr-1">
-                              Catalogue Categories:
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedProductGroupByShop((prev) => ({
-                                  ...prev,
-                                  [shop.id]: 'ALL'
-                                }))
-                              }
-                              className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
-                                activeShopGroup === 'ALL'
-                                  ? 'bg-emerald-700 text-white'
-                                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                              }`}
-                            >
-                              All Items ({shopProds.length})
-                            </button>
-                            {productGroups.map((grpName) => {
-                              const grpCount = shopProds.filter(
-                                (item) => resolveBuyerProductGroup(item) === grpName
-                              ).length;
-                              return (
-                                <button
-                                  key={`${shop.id}-grp-${grpName}`}
-                                  type="button"
-                                  onClick={() =>
-                                    setSelectedProductGroupByShop((prev) => ({
-                                      ...prev,
-                                      [shop.id]: grpName
-                                    }))
-                                  }
-                                  className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
-                                    activeShopGroup === grpName
-                                      ? 'bg-emerald-700 text-white'
-                                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                  }`}
-                                >
-                                  {grpName} ({grpCount})
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {Object.entries(groupedSections).map(([sectionName, sectionProducts]) => (
-                          <div key={`${shop.id}-sec-${sectionName}`} className="space-y-3">
-                            <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-100/90 border border-slate-200">
-                              <span className="text-xs font-extrabold text-slate-900">
-                                📦 {sectionName}
-                              </span>
-                              <span className="text-[10px] font-bold text-slate-600">
-                                {sectionProducts.length}{' '}
-                                {sectionProducts.length === 1 ? 'option' : 'options'}
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                              {sectionProducts.map((p) =>
-                                renderProductCard(shop, p, sectionName)
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                </div>
-              );
-            })
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {feedEntries.map(({ shop, product, commodityGroup, locationTag }) =>
+                renderProductCard(shop, product, commodityGroup, {
+                  showShopHeader: true,
+                  locationTag
+                })
+              )}
+            </div>
           )}
         </div>
       )}
 
-      {/* FULL SHOP PROFILE, TIMELINES & COMPLETE CATALOGUE MODAL */}
       {profiledShop && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
           <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
@@ -1055,7 +1007,9 @@ export default function BuyerWorkspace({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {(profiledShop.products || []).map((p) =>
-                  renderProductCard(profiledShop, p, resolveBuyerProductGroup(p))
+                  renderProductCard(profiledShop, p, resolveBuyerProductGroup(p), {
+                    showShopHeader: false
+                  })
                 )}
               </div>
             </div>
@@ -1063,7 +1017,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 2: CART & SEND CATALOGUE TO SHOP TO BARGAIN */}
       {tab === 'cart' && (
         <div className="bg-white rounded-2xl border p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -1172,7 +1125,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: SHOP CHAT */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden">
           <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col max-h-44 md:max-h-none min-h-0">
@@ -1514,7 +1466,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 4: MY ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
@@ -1611,7 +1562,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
         <div className="max-w-md bg-white rounded-2xl border p-5 space-y-3 text-xs">
           <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
