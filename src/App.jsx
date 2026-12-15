@@ -122,7 +122,7 @@ export default function App() {
       playNotificationTone(
         nextTone,
         isShopWeb ? 'seller' : 'buyer',
-        'Smart Trolley voice and sound alerts active.'
+        'Smart Trolley alerts active.'
       );
     }
     requestSystemNotificationPermission();
@@ -236,17 +236,27 @@ export default function App() {
       ? latest.type === 'order_paid_notice'
         ? `New Order from ${senderLabel}`
         : latest.type === 'product_enquiry'
-        ? `New Product Enquiry from ${senderLabel}`
-        : `New Message from ${senderLabel}`
+        ? `Product Enquiry from ${senderLabel}`
+        : latest.type === 'voice_note'
+        ? `Voice Note from ${senderLabel}`
+        : latest.type === 'media_attachment'
+        ? `Media from ${senderLabel}`
+        : `Message from ${senderLabel}`
       : latest.type === 'rider_dispatch_notice'
       ? `Rider Dispatched by ${senderLabel}`
       : latest.type === 'payment_link'
-      ? `Payment Link Ready from ${senderLabel}`
-      : `New Reply from ${senderLabel}`;
+      ? `Payment Link from ${senderLabel}`
+      : `Reply from ${senderLabel}`;
 
-    const cleanBody = latest.text || 'Tap to open in Smart Trolley';
+    const cleanBody =
+      latest.text ||
+      (latest.type === 'voice_note'
+        ? '🎤 Voice message'
+        : latest.type === 'media_attachment'
+        ? '📎 Photo / Video'
+        : 'Open in Smart Trolley');
     const spokenPhrase = isShopWeb
-      ? `New ${latest.type === 'product_enquiry' ? 'enquiry' : 'message'} from ${senderLabel}. ${cleanBody}`
+      ? `New message from ${senderLabel}. ${cleanBody}`
       : `Message from ${senderLabel}. ${cleanBody}`;
 
     setUnreadChatCount((c) => c + 1);
@@ -279,7 +289,6 @@ export default function App() {
     }
   }, []);
 
-  // Cloud Realtime Sync + 10-second polling fallback so friends' shops always appear
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
@@ -316,6 +325,7 @@ export default function App() {
               merged[sid] = (cloudList || []).map((cm) => {
                 const localItem = localMap.get(cm.id);
                 return {
+                  ...localItem,
                   ...cm,
                   shopId: sid,
                   delivered: true,
@@ -523,7 +533,7 @@ export default function App() {
   };
 
   const triggerSuccessRedirect = (label, returnHomeFn) => {
-    setCompletionBanner(label || 'Application Completed Successfully');
+    setCompletionBanner(label || 'Completed');
     setTimeout(() => {
       setCompletionBanner('');
       if (typeof returnHomeFn === 'function') returnHomeFn();
@@ -600,6 +610,7 @@ export default function App() {
         name: stampedAcc.displayName,
         area: stampedAcc.location,
         pinnedAddress: stampedAcc.location,
+        ownerPhone: stampedAcc.phone || '',
         category: stampedAcc.category || 'General Retail & Wholesale',
         description: stampedAcc.description || '',
         directPaybillInfo: '',
@@ -652,9 +663,7 @@ export default function App() {
     setShowBuyerAuthModal(false);
     setPendingBuyerActionHint('');
     requestSystemNotificationPermission();
-    notify(
-      `Signed in as ${acc.displayName} (${acc.role === 'customer' ? 'Buyer' : 'Shop Owner'}).`
-    );
+    notify(`Signed in as ${acc.displayName}.`);
   };
 
   const handleLogOut = () => {
@@ -679,7 +688,7 @@ export default function App() {
             amountKes: o.sellerNetPayout,
             paymentMethod: 'Buyer Confirmed Receipt'
           });
-          notify(`Escrow Released to ${o.shopName}! Payout Ref: ${relTxn.txCode}`);
+          notify(`Escrow Released to ${o.shopName}! Ref: ${relTxn.txCode}`);
         } else if (nextStatus === 'REFUNDED_TO_WALLET' && !o.isDirectOffEscrow) {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setBuyerWallet((b) => b + o.buyerPaidTotal);
@@ -883,17 +892,24 @@ export default function App() {
       ? shops.find((s) => s.ownerAccountId === currentAccount.id) || shops[0] || null
       : null;
 
+  const enrichedShopsForBuyer = shops.map((s) => {
+    if (s.ownerPhone) return s;
+    const ownerAcc = accounts.find((a) => a.id === s.ownerAccountId);
+    return ownerAcc?.phone ? { ...s, ownerPhone: ownerAcc.phone } : s;
+  });
+
   const handleSaveShop = (patch) => {
     if (!currentAccount) return;
     setShops((prev) => {
       if (ownedSellerShop) {
-        const updated = { ...ownedSellerShop, ...patch };
+        const updated = { ...ownedSellerShop, ownerPhone: currentAccount.phone || '', ...patch };
         upsertCloudShop(updated);
         return prev.map((s) => (s.id === ownedSellerShop.id ? updated : s));
       }
       const created = {
         id: `shop-${currentAccount.id}`,
         ownerAccountId: currentAccount.id,
+        ownerPhone: currentAccount.phone || '',
         rating: 5.0,
         reviewCount: 0,
         isOpen: true,
@@ -909,7 +925,7 @@ export default function App() {
       upsertCloudShop(created);
       return [created, ...prev];
     });
-    notify('Shop profile, description, photo & schedule saved to cloud!');
+    notify('Shop profile saved!');
   };
 
   const handleAddProduct = (prod) => {
@@ -923,7 +939,7 @@ export default function App() {
     };
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
-    triggerSuccessRedirect(`Completed: "${prod.name}" is now live on all devices!`);
+    triggerSuccessRedirect(`"${prod.name}" published live!`);
   };
 
   const handleUpdateProduct = (prodId, patch) => {
@@ -936,7 +952,7 @@ export default function App() {
     };
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
-    notify('Product price, discount & pack options updated live!');
+    notify('Product updated live!');
   };
 
   const handleBulkUpdateProducts = (prodIds, transformFn) => {
@@ -948,7 +964,7 @@ export default function App() {
     };
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
-    notify(`Updated discounts across ${prodIds.length} products live!`);
+    notify(`Updated discounts across ${prodIds.length} products!`);
   };
 
   const handleDeleteProduct = (prodId) => {
@@ -967,7 +983,7 @@ export default function App() {
       });
       return copy;
     });
-    notify('Product removed completely from your shop.');
+    notify('Product removed.');
   };
 
   const handleAdjustStock = (prodId, delta) => {
@@ -996,7 +1012,7 @@ export default function App() {
       },
       ...prev
     ]);
-    notify('Stock updated across all devices!');
+    notify('Stock updated!');
   };
 
   const handleSetExactStock = (prodId, exactQty, stockTier) => {
@@ -1085,6 +1101,7 @@ export default function App() {
     const targetShopObj = shops.find((s) => s.id === targetShopId);
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const msgId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const senderPhone = currentAccount?.phone || '';
     const msgObj =
       typeof payload === 'string'
         ? {
@@ -1095,6 +1112,7 @@ export default function App() {
               senderRole === 'seller'
                 ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
                 : currentAccount?.displayName || 'Buyer',
+            senderPhone,
             shopName: targetShopObj?.name || '',
             type: 'text',
             text: payload,
@@ -1110,6 +1128,7 @@ export default function App() {
               senderRole === 'seller'
                 ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
                 : currentAccount?.displayName || 'Buyer',
+            senderPhone,
             shopName: targetShopObj?.name || '',
             delivered: true,
             read: false,
@@ -1169,7 +1188,7 @@ export default function App() {
       request: reqObj,
       text: `Payment Link [${txCode}] Ready (${formatKES(agreedTotal + fee)}): ${selectedItems
         .map((i) => `${i.qty}x ${i.name}`)
-        .join(', ')} — Pay once via M-Pesa or Buyer Wallet.`
+        .join(', ')}`
     });
     notify(`Payment link [${txCode}] pushed to Buyer chat!`);
   };
@@ -1307,9 +1326,7 @@ export default function App() {
     }
 
     setCheckoutModal(null);
-    triggerSuccessRedirect(
-      `Order ${orderCode} Confirmed • Transaction Code: ${txn.txCode}`
-    );
+    triggerSuccessRedirect(`Order ${orderCode} Confirmed • Ref: ${txn.txCode}`);
   };
 
   const buyerVisibleOrders = currentAccount
@@ -1369,7 +1386,7 @@ export default function App() {
                 {liveAlertPopup.body}
               </p>
               <div className="text-[10px] font-extrabold text-emerald-300 mt-1">
-                Tap here to open {liveAlertPopup.targetTab === 'orders' ? 'Order' : 'Chat'} →
+                Open {liveAlertPopup.targetTab === 'orders' ? 'Order' : 'Chat'} →
               </div>
             </div>
             <button
@@ -1392,9 +1409,7 @@ export default function App() {
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-2">
               <Bell className="w-3.5 h-3.5 text-emerald-700" />
-              <span className="font-bold text-slate-700">
-                WhatsApp-Style Top Banner, Voice &amp; Screen-Wake Alerts:
-              </span>
+              <span className="font-bold text-slate-700">Live Alerts</span>
               {unreadChatCount > 0 && (
                 <button
                   type="button"
@@ -1406,16 +1421,13 @@ export default function App() {
                   }
                   className="px-2.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
                 >
-                  {unreadChatCount} New — Open Chat →
+                  {unreadChatCount} New
                 </button>
               )}
             </div>
 
             <div className="flex items-center gap-2">
               <Volume2 className="w-3.5 h-3.5 text-slate-600" />
-              <label htmlFor="st-tone-select" className="font-bold text-slate-600">
-                Alert Mode:
-              </label>
               <select
                 id="st-tone-select"
                 value={notificationTone}
@@ -1442,7 +1454,7 @@ export default function App() {
       {completionBanner && (
         <div className="bg-emerald-700 text-white text-xs font-extrabold px-4 py-2.5 flex items-center justify-center gap-2 border-b border-emerald-500 shadow-sm">
           <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
-          <span>{completionBanner} — Returning to Dashboard Home...</span>
+          <span>{completionBanner}</span>
         </div>
       )}
 
@@ -1452,7 +1464,7 @@ export default function App() {
           buyerName={currentAccount?.displayName || 'Guest Explorer'}
           buyerPhone={currentAccount?.phone || ''}
           onRequireAuth={requireBuyerAccount}
-          shops={shops}
+          shops={enrichedShopsForBuyer}
           cart={currentAccount ? cart : {}}
           onUpdateCart={(pid, delta) => {
             if (!requireBuyerAccount('add items to your cart')) return;
@@ -1514,7 +1526,7 @@ export default function App() {
           sellerAccount={currentAccount}
           onSaveShop={(patch) => {
             handleSaveShop(patch);
-            triggerSuccessRedirect('Completed: Shop Profile, Paybill & Hours Saved!');
+            triggerSuccessRedirect('Shop Profile Saved');
           }}
           onAddProduct={handleAddProduct}
           onUpdateProduct={handleUpdateProduct}
@@ -1557,9 +1569,7 @@ export default function App() {
               amountKes: amt,
               paymentMethod: `M-Pesa Payout (${currentAccount.phone})`
             });
-            triggerSuccessRedirect(
-              `${formatKES(amt)} Withdrawn! Transaction Code: ${wdTxn.txCode}`
-            );
+            triggerSuccessRedirect(`${formatKES(amt)} Withdrawn • Ref: ${wdTxn.txCode}`);
           }}
           onTriggerSuccessRedirect={triggerSuccessRedirect}
         />
@@ -1570,7 +1580,7 @@ export default function App() {
           <div className="relative w-full max-w-4xl bg-white rounded-2xl overflow-hidden shadow-2xl">
             <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2 text-xs">
               <span className="font-extrabold text-emerald-300">
-                {pendingBuyerActionHint || 'Sign in or create a free Buyer account to shop & bargain'}
+                {pendingBuyerActionHint || 'Sign in or create a free Buyer account'}
               </span>
               <button
                 type="button"

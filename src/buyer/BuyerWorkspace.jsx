@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   PhoneCall,
   CheckCircle2,
@@ -14,6 +14,9 @@ import {
   MapPin,
   Clock,
   Shuffle,
+  Mic,
+  Square,
+  Paperclip,
   X
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
@@ -34,7 +37,6 @@ function parseLocationSearchQuery(rawQuery) {
   return { itemTerm: clean, locationTerm: '' };
 }
 
-// Deterministic per-session seeded PRNG + Fisher-Yates shuffle so every client/session gets a unique mixed feed
 function seededShuffle(items, seed) {
   const arr = [...items];
   let s = Math.max(1, Number(seed || 1));
@@ -49,7 +51,6 @@ function seededShuffle(items, seed) {
   return arr;
 }
 
-// Interleaves products across different shops in strict round-robin order so Product 1 is Shop A, Product 2 is Shop B, Product 3 is Shop C, etc.
 function interleaveProductsAcrossShops(shopBuckets, seed) {
   const shuffledShopBuckets = seededShuffle(shopBuckets, seed).map((bucket) => ({
     ...bucket,
@@ -71,6 +72,32 @@ function interleaveProductsAcrossShops(shopBuckets, seed) {
     round += 1;
   }
   return mixed;
+}
+
+function compressChatImage(file, maxDim = 800, quality = 0.78) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        } catch {
+          resolve(String(reader.result || ''));
+        }
+      };
+      img.onerror = () => resolve(String(reader.result || ''));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
 }
 
 export default function BuyerWorkspace({
@@ -113,6 +140,14 @@ export default function BuyerWorkspace({
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
+  // Multimedia Chat State (Voice Note + Photo/Video)
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordTimerRef = useRef(null);
+  const chatMediaInputRef = useRef(null);
+
   useEffect(() => {
     if (!navigationTarget) return;
     if (navigationTarget.shopId) {
@@ -140,6 +175,119 @@ export default function BuyerWorkspace({
     }
   }, [tab, currentShop?.id, activeShopMessages, onMarkChatRead]);
 
+  const handleToggleVoiceNote = async () => {
+    if (!currentShop) return;
+    if (isGuest && onRequireAuth && !onRequireAuth('send a voice message')) return;
+
+    if (isRecordingAudio) {
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      clearInterval(recordTimerRef.current);
+      setIsRecordingAudio(false);
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      notify('Microphone is unavailable on this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          const audioDataUrl = String(reader.result || '');
+          if (audioDataUrl) {
+            onSendChat(currentShop.id, {
+              type: 'voice_note',
+              mediaUrl: audioDataUrl,
+              durationSec: recordingSeconds,
+              arrivalPhone: arrivalCallPhone,
+              text: `🎤 Voice message (${recordingSeconds || 1}s)`
+            });
+          }
+          setRecordingSeconds(0);
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingSeconds(1);
+      setIsRecordingAudio(true);
+      recordTimerRef.current = setInterval(() => {
+        setRecordingSeconds((s) => {
+          if (s >= 45) {
+            try {
+              recorder.stop();
+            } catch {
+              // Ignore
+            }
+            clearInterval(recordTimerRef.current);
+            setIsRecordingAudio(false);
+            return 45;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      notify('Allow microphone permission to record voice notes.');
+    }
+  };
+
+  const handleChatMediaSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !currentShop) return;
+    if (isGuest && onRequireAuth && !onRequireAuth('send photos or videos')) return;
+
+    const isVideo = file.type.startsWith('video/');
+    if (isVideo) {
+      if (file.size > 6 * 1024 * 1024) {
+        notify('Please pick a short video under 6MB.');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const videoUrl = String(reader.result || '');
+        if (videoUrl) {
+          onSendChat(currentShop.id, {
+            type: 'media_attachment',
+            mediaKind: 'video',
+            mediaUrl: videoUrl,
+            arrivalPhone: arrivalCallPhone,
+            text: '🎥 Video'
+          });
+        }
+      };
+      reader.readAsDataURL(file);
+    } else {
+      const imgUrl = await compressChatImage(file, 800, 0.78);
+      if (imgUrl) {
+        onSendChat(currentShop.id, {
+          type: 'media_attachment',
+          mediaKind: 'image',
+          mediaUrl: imgUrl,
+          arrivalPhone: arrivalCallPhone,
+          text: '📷 Photo'
+        });
+      }
+    }
+  };
+
   const handleSelectTab = (nextTab) => {
     if (nextTab === 'market') {
       setTab('market');
@@ -147,10 +295,10 @@ export default function BuyerWorkspace({
     }
     if (isGuest && onRequireAuth) {
       const actionMap = {
-        cart: 'view your cart and bargain prices',
-        inbox: 'message shops and make enquiries',
-        orders: 'track your escrow orders',
-        wallet: 'access your Buyer wallet'
+        cart: 'view your cart',
+        inbox: 'message shops',
+        orders: 'track your orders',
+        wallet: 'access your wallet'
       };
       if (!onRequireAuth(actionMap[nextTab] || 'continue')) return;
     }
@@ -171,9 +319,7 @@ export default function BuyerWorkspace({
       kycVerified: s.kycVerified,
       hasPendingLink,
       isTyping,
-      lastText: isTyping
-        ? 'Typing...'
-        : last?.text || 'Tap to enquire & bargain with this shop',
+      lastText: isTyping ? 'Typing...' : last?.text || 'Start chat',
       lastTime: last?.time || ''
     };
   });
@@ -223,7 +369,7 @@ export default function BuyerWorkspace({
       return { text: 'Out of Stock', cls: 'text-rose-600 font-extrabold', out: true };
     }
     if (tier === 'low' || (qty > 0 && qty <= 5)) {
-      return { text: 'Low Stock — Few Left', cls: 'text-orange-700 font-extrabold', out: false };
+      return { text: 'Low Stock', cls: 'text-orange-700 font-extrabold', out: false };
     }
     if (tier === 'medium' || (qty > 5 && qty < 25)) {
       return { text: 'Medium Stock', cls: 'text-amber-700 font-extrabold', out: false };
@@ -231,7 +377,6 @@ export default function BuyerWorkspace({
     return { text: 'In Stock', cls: 'text-emerald-700 font-extrabold', out: false };
   };
 
-  // General commodity grouping (Rice, Beans, Tissue Papers, Cooking Oil, etc. — NOT brand names)
   const resolveBuyerProductGroup = (product) => {
     const text = `${product?.name || ''} ${product?.conversionNote || ''} ${
       product?.productCategory || ''
@@ -310,7 +455,6 @@ export default function BuyerWorkspace({
     };
   };
 
-  // Dynamic Commodity Category Pills across all shops (e.g. Rice, Beans, Tissue Papers, Cooking Oil)
   const commodityCategories = useMemo(() => {
     const allGroups = new Set();
     (shops || []).forEach((s) => {
@@ -323,7 +467,6 @@ export default function BuyerWorkspace({
 
   const parsedSearch = parseLocationSearchQuery(search);
 
-  // Build randomized, multi-shop interleaved product feed so every client sees different shops following each other
   const { feedEntries, isFallbackNearbyResult } = useMemo(() => {
     const { itemTerm, locationTerm } = parsedSearch;
 
@@ -373,7 +516,7 @@ export default function BuyerWorkspace({
       if (buckets.length === 0) {
         buckets = buildShopBuckets(
           shops || [],
-          (s) => `Nearby / Delivers (${s.area || 'Nairobi'})`
+          (s) => `Nearby (${s.area || 'Nairobi'})`
         );
         if (buckets.length > 0) fallbackUsed = true;
       }
@@ -381,7 +524,6 @@ export default function BuyerWorkspace({
       buckets = buildShopBuckets(shops || []);
     }
 
-    // Interleave across different shops randomly for this client session
     let mixedEntries = interleaveProductsAcrossShops(buckets, feedSeed);
 
     if (sortBy === 'price_asc') {
@@ -412,7 +554,7 @@ export default function BuyerWorkspace({
     if (
       isGuest &&
       onRequireAuth &&
-      !onRequireAuth(`enquire about ${labelName} from ${shop.name}`)
+      !onRequireAuth(`enquire about ${labelName}`)
     ) {
       return;
     }
@@ -424,19 +566,17 @@ export default function BuyerWorkspace({
       product: { ...product, name: labelName, price: labelPrice }
     });
     setChatText(
-      `Hi ${shop.name}! Is "${labelName}" (Listed at ${formatKES(
-        labelPrice
-      )}) still available? What is your best final price & delivery time?`
+      `Hi ${shop.name}! Is "${labelName}" (${formatKES(labelPrice)}) available?`
     );
     setTab('inbox');
   };
 
   const handleSendCartCatalogue = () => {
-    if (isGuest && onRequireAuth && !onRequireAuth('send your cart and bargain prices')) {
+    if (isGuest && onRequireAuth && !onRequireAuth('send your cart')) {
       return;
     }
     if (cartItems.length === 0) {
-      notify('Your cart is empty! Add products to your cart first.');
+      notify('Your cart is empty.');
       return;
     }
     const targetShopId = cartItems[0].shopId || currentShop?.id;
@@ -446,14 +586,12 @@ export default function BuyerWorkspace({
     const itemsListText = cartItems.map((it) => `${it.qty}x ${it.name}`).join(', ');
     const offerText =
       proposedOffer > 0
-        ? `Hi! I'd like to order: ${itemsListText} (Listed: ${formatKES(
+        ? `Order: ${itemsListText} (Listed: ${formatKES(
             cartSubtotal
-          )}). My proposed offer price is ${formatKES(proposedOffer)}. Call me on ${
+          )}) • Offer: ${formatKES(proposedOffer)} • Phone: ${arrivalCallPhone || buyerPhone}`
+        : `Cart: ${itemsListText} (${formatKES(cartSubtotal)}) • Phone: ${
             arrivalCallPhone || buyerPhone
-          } when ready.`
-        : `Hi! Here is my Cart Catalogue (${itemsListText}) — Listed Subtotal: ${formatKES(
-            cartSubtotal
-          )}. Let's discuss the best price! Arrival Phone: ${arrivalCallPhone || buyerPhone}`;
+          }`;
 
     onSendChat(targetShopId, {
       type: 'cart_catalogue',
@@ -473,10 +611,13 @@ export default function BuyerWorkspace({
     setActiveShopId(targetShopId);
     setOfferPriceInput('');
     setTab('inbox');
-    notify('Cart Catalogue & price offer sent to Shop Chat!');
   };
 
   const profiledShop = shops.find((s) => s.id === viewingShopProfileId) || null;
+  const shopCallPhone =
+    currentShop?.ownerPhone ||
+    activeShopMessages.find((m) => m.sender === 'seller' && m.senderPhone)?.senderPhone ||
+    '';
 
   const renderProductCard = (
     shop,
@@ -500,13 +641,11 @@ export default function BuyerWorkspace({
         className="border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-slate-400 hover:shadow-md transition bg-white"
       >
         <div>
-          {/* Clickable Shop Identity Header at the Top of Every Product Card */}
           {showShopHeader && (
             <button
               type="button"
               onClick={() => setViewingShopProfileId(shop.id)}
               className="w-full px-3 py-2 bg-slate-50 hover:bg-emerald-50/70 border-b border-slate-100 flex items-center justify-between gap-2 text-left group cursor-pointer transition"
-              title={`Tap to view more about ${shop.name} (Profile, Hours & Full Catalogue)`}
             >
               <div className="flex items-center gap-2 min-w-0">
                 {shop.avatar ? (
@@ -526,10 +665,7 @@ export default function BuyerWorkspace({
                       {shop.name}
                     </span>
                     {shop.kycVerified && (
-                      <Sparkles
-                        className="w-3 h-3 text-sky-700 shrink-0"
-                        title="Pro Verified Shop"
-                      />
+                      <Sparkles className="w-3 h-3 text-sky-700 shrink-0" />
                     )}
                   </div>
                   <div className="text-[9px] text-slate-500 truncate">
@@ -601,14 +737,13 @@ export default function BuyerWorkspace({
 
             {hasDiscount && (p.discountReason || p.discountEndsAt) && (
               <div className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[10px] font-extrabold text-amber-950">
-                🎉 {p.discountReason || 'Special Discount'}
+                🎉 {p.discountReason || 'Special Offer'}
                 {p.discountEndsAt ? ` • ${p.discountEndsAt}` : ''}
               </div>
             )}
 
             {tiers.length > 1 && (
               <div className="pt-1 space-y-1">
-                <div className="text-[10px] font-bold text-slate-500">Select Pack / Size:</div>
                 <div className="flex flex-wrap gap-1.5">
                   {tiers.map((t, idx) => {
                     const isSelected = activeTierIdx === idx;
@@ -662,11 +797,11 @@ export default function BuyerWorkspace({
                 }
                 onUpdateCart(cartTargetKey, 1);
                 const addedLabel = activeTier ? `${p.name} (${activeTier.size})` : p.name;
-                notify(`Added ${addedLabel} to Cart (${totalCartCount + 1} items).`);
+                notify(`Added ${addedLabel} (${totalCartCount + 1})`);
               }}
               className="py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
             >
-              {st.out ? 'Out of Stock' : '+ Add Cart'}
+              {st.out ? 'Out of Stock' : '+ Cart'}
             </button>
             <button
               type="button"
@@ -675,7 +810,7 @@ export default function BuyerWorkspace({
               }
               className="py-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
             >
-              <Tag className="w-3 h-3" /> Enquire / Offer
+              <Tag className="w-3 h-3" /> Enquire
             </button>
           </div>
           <button
@@ -698,7 +833,7 @@ export default function BuyerWorkspace({
             }}
             className="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
           >
-            Buy {activeTier && tiers.length > 1 ? activeTier.size : 'Direct'} (
+            Buy {activeTier && tiers.length > 1 ? activeTier.size : 'Now'} (
             {formatKES(displayPrice)})
           </button>
         </div>
@@ -709,35 +844,26 @@ export default function BuyerWorkspace({
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
       {isGuest && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div>
-            <span className="font-extrabold text-emerald-950">
-              Welcome to Smart Trolley Marketplace!
-            </span>{' '}
-            <span className="text-emerald-900">
-              Explore randomized deals from verified Kenyan shops, choose pack sizes, and pay
-              safely in 6-hour M-Pesa Escrow.
-            </span>
-          </div>
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-extrabold text-emerald-950">Smart Trolley Marketplace</span>
           <button
             type="button"
             onClick={() => onRequireAuth && onRequireAuth('enquire, bargain, and buy')}
             className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <UserPlus className="w-4 h-4" />
-            Create Free Buyer Account / Sign In
+            Sign In / Register
           </button>
         </div>
       )}
 
-      {/* Top Buyer Navigation Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
         <div className="flex flex-wrap gap-1.5">
           {[
-            ['market', 'Discover Products'],
-            ['cart', `Cart & Bargain (${totalCartCount})`],
-            ['inbox', 'Enquiries & Chat'],
-            ['orders', `My Escrow Orders (${orders.length})`],
+            ['market', 'Discover'],
+            ['cart', `Cart (${totalCartCount})`],
+            ['inbox', 'Chat'],
+            ['orders', `Orders (${orders.length})`],
             ['wallet', `Wallet (${formatKES(walletBalance)})`]
           ].map(([id, label]) => (
             <button
@@ -753,11 +879,10 @@ export default function BuyerWorkspace({
           ))}
         </div>
         <span className="text-[11px] font-bold text-emerald-700 px-2 flex items-center gap-1">
-          <ShieldCheck className="w-3.5 h-3.5" /> 6-Hour Escrow Buyer Protection
+          <ShieldCheck className="w-3.5 h-3.5" /> 6-Hour Escrow
         </span>
       </div>
 
-      {/* TAB 1: RANDOMIZED MULTI-SHOP PRODUCT DISCOVERY FEED */}
       {tab === 'market' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-2xl border space-y-3">
@@ -765,7 +890,7 @@ export default function BuyerWorkspace({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder='Search e.g. "rice around kasarani", "beans", "tissue papers", or shop name...'
+                placeholder='Search e.g. "rice around kasarani", "beans", "tissue papers"...'
                 className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
               />
 
@@ -776,11 +901,11 @@ export default function BuyerWorkspace({
                   onChange={(e) => setSortBy(e.target.value)}
                   className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold bg-slate-50"
                 >
-                  <option value="random_mix">Feed: Dynamic Multi-Shop Mix</option>
-                  <option value="discounts">Discounts &amp; Black November First</option>
-                  <option value="price_asc">Price: Lowest to Highest</option>
-                  <option value="price_desc">Price: Highest to Lowest</option>
-                  <option value="verified">Pro Verified Shops Only</option>
+                  <option value="random_mix">Mix Across Shops</option>
+                  <option value="discounts">Discounts First</option>
+                  <option value="price_asc">Price: Low to High</option>
+                  <option value="price_desc">Price: High to Low</option>
+                  <option value="verified">Pro Verified Only</option>
                 </select>
 
                 <button
@@ -790,9 +915,8 @@ export default function BuyerWorkspace({
                     setFeedSeed(Math.floor(100000 + Math.random() * 899999));
                   }}
                   className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-                  title="Shuffle product order across all shops"
                 >
-                  <Shuffle className="w-3.5 h-3.5 text-emerald-700" /> Shuffle Feed
+                  <Shuffle className="w-3.5 h-3.5 text-emerald-700" /> Shuffle
                 </button>
               </div>
 
@@ -803,17 +927,13 @@ export default function BuyerWorkspace({
                   className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
-                  Cart &amp; Bargain ({totalCartCount} • {formatKES(cartSubtotal)})
+                  Cart ({totalCartCount} • {formatKES(cartSubtotal)})
                 </button>
               )}
             </div>
 
-            {/* General Commodity Category Filter Pills (Rice, Beans, Tissue Papers, Cooking Oil, etc.) */}
             {commodityCategories.length > 1 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
-                <span className="text-[10px] font-extrabold uppercase text-slate-500 mr-1">
-                  Categories:
-                </span>
                 {commodityCategories.map((cat) => (
                   <button
                     key={cat}
@@ -825,37 +945,32 @@ export default function BuyerWorkspace({
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
-                    {cat === 'ALL' ? 'All Products' : cat}
+                    {cat === 'ALL' ? 'All' : cat}
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Nearby Fallback Notice when searched location has no exact match */}
           {isFallbackNearbyResult && parsedSearch.locationTerm && (
-            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                No shop directly inside{' '}
-                <strong className="capitalize">{parsedSearch.locationTerm}</strong> has{' '}
-                <strong>&ldquo;{parsedSearch.itemTerm}&rdquo;</strong> listed yet — showing{' '}
-                <strong>{feedEntries.length} products from nearby &amp; alternative shops</strong>{' '}
-                that deliver there!
-              </div>
+            <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Showing nearby shops delivering to{' '}
+                <strong className="capitalize">{parsedSearch.locationTerm}</strong>
+              </span>
               <button
                 type="button"
                 onClick={() => setSearch(parsedSearch.itemTerm)}
                 className="px-3 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 font-extrabold cursor-pointer"
               >
-                Show All Locations
+                All Locations
               </button>
             </div>
           )}
 
-          {/* Interleaved Multi-Shop Grid: consecutive cards come from different shops */}
           {feedEntries.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
-              No matching products found yet. Try clearing your search or category filter.
+              No matching products found.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -870,7 +985,6 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* FULL SHOP PROFILE, TIMELINES & COMPLETE CATALOGUE MODAL */}
       {profiledShop && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
           <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
@@ -897,7 +1011,7 @@ export default function BuyerWorkspace({
                     )}
                     <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-400 text-slate-950">
                       ★ {Number(profiledShop.rating || 5).toFixed(1)} (
-                      {profiledShop.reviewCount || 0} reviews)
+                      {profiledShop.reviewCount || 0})
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-1 flex items-center gap-1">
@@ -921,7 +1035,7 @@ export default function BuyerWorkspace({
                 <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
                   <div className="text-[10px] font-extrabold uppercase text-slate-500 flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5 text-emerald-700" />
-                    Operating Hours &amp; Timelines
+                    Hours
                   </div>
                   <div className="font-extrabold text-slate-900">
                     {getShopScheduleBadge(profiledShop).label}
@@ -930,25 +1044,25 @@ export default function BuyerWorkspace({
 
                 <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
                   <div className="text-[10px] font-extrabold uppercase text-slate-500">
-                    Delivery Policy
+                    Delivery
                   </div>
                   <div className="font-extrabold text-slate-900">
                     {profiledShop.deliveryCostBearer === 'seller'
-                      ? 'Free Delivery (Covered by Seller)'
-                      : `Buyer Pays Delivery (+${formatKES(profiledShop.deliveryFeeKes)})`}
+                      ? 'Free Delivery'
+                      : `Buyer Pays (+${formatKES(profiledShop.deliveryFeeKes)})`}
                   </div>
                 </div>
 
                 <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
                   <div className="text-[10px] font-extrabold uppercase text-slate-500">
-                    Payment &amp; Escrow
+                    Escrow &amp; Direct Till
                   </div>
                   <div className="font-extrabold text-emerald-800">
-                    6-Hour M-Pesa Escrow Supported
+                    6-Hour Escrow Active
                   </div>
                   {profiledShop.directPaybillInfo && (
                     <div className="text-[10px] text-slate-600">
-                      Direct Till/Paybill: <strong>{profiledShop.directPaybillInfo}</strong>
+                      {profiledShop.directPaybillInfo}
                     </div>
                   )}
                 </div>
@@ -956,38 +1070,45 @@ export default function BuyerWorkspace({
 
               {profiledShop.description && (
                 <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200">
-                  <div className="text-[10px] font-extrabold uppercase text-emerald-900 mb-1">
-                    About {profiledShop.name}
-                  </div>
                   <p className="text-slate-800 leading-relaxed">{profiledShop.description}</p>
                 </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t">
                 <h3 className="text-sm font-extrabold text-slate-950">
-                  Full Shop Catalogue ({profiledShop.products?.length || 0} Items)
+                  Shop Catalogue ({profiledShop.products?.length || 0})
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetId = profiledShop.id;
-                    if (
-                      isGuest &&
-                      onRequireAuth &&
-                      !onRequireAuth(`enquire and bargain with ${profiledShop.name}`)
-                    ) {
-                      return;
-                    }
-                    setViewingShopProfileId(null);
-                    setActiveShopId(targetId);
-                    setEnquiringProduct(null);
-                    setTab('inbox');
-                  }}
-                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
-                  Message &amp; Bargain With {profiledShop.name}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  {profiledShop.ownerPhone && (
+                    <a
+                      href={`tel:${profiledShop.ownerPhone}`}
+                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-1.5"
+                    >
+                      <PhoneCall className="w-3.5 h-3.5" /> Call Shop
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = profiledShop.id;
+                      if (
+                        isGuest &&
+                        onRequireAuth &&
+                        !onRequireAuth(`message ${profiledShop.name}`)
+                      ) {
+                        return;
+                      }
+                      setViewingShopProfileId(null);
+                      setActiveShopId(targetId);
+                      setEnquiringProduct(null);
+                      setTab('inbox');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
+                    Message Shop
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1002,19 +1123,12 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 2: CART & SEND CATALOGUE TO SHOP TO BARGAIN */}
       {tab === 'cart' && (
         <div className="bg-white rounded-2xl border p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-            <div>
-              <h2 className="text-base font-extrabold">
-                Your Cart ({totalCartCount} items • Listed Subtotal: {formatKES(cartSubtotal)})
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                Add your proposed offer price below and send your Cart Catalogue straight to the
-                shop&apos;s chat so the seller can send you a custom payment link!
-              </p>
-            </div>
+            <h2 className="text-base font-extrabold">
+              Cart ({totalCartCount} • {formatKES(cartSubtotal)})
+            </h2>
           </div>
 
           {cartItems.length === 0 ? (
@@ -1027,7 +1141,7 @@ export default function BuyerWorkspace({
                     <div>
                       <strong>{it.name}</strong>
                       <div className="text-slate-500">
-                        {formatKES(it.price)} each • {it.shopName}
+                        {formatKES(it.price)} • {it.shopName}
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
@@ -1055,33 +1169,23 @@ export default function BuyerWorkspace({
               </div>
 
               <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
-                <div className="text-xs font-extrabold text-emerald-950">
-                  Bargain &amp; Send Cart Catalogue to {cartItems[0]?.shopName}
-                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                      Your Proposed Offer Price (Optional — KES)
-                    </label>
-                    <input
-                      type="number"
-                      value={offerPriceInput}
-                      onChange={(e) => setOfferPriceInput(e.target.value)}
-                      placeholder={`e.g. ${Math.max(100, Math.round(cartSubtotal * 0.9))}`}
-                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white font-extrabold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                      Phone Number to Call on Arrival *
-                    </label>
-                    <input
-                      value={arrivalCallPhone}
-                      onChange={(e) => setArrivalCallPhone(e.target.value)}
-                      placeholder="+2547..."
-                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white font-bold"
-                    />
-                  </div>
+                  <input
+                    type="number"
+                    value={offerPriceInput}
+                    onChange={(e) => setOfferPriceInput(e.target.value)}
+                    placeholder={`Proposed Offer (Optional — e.g. ${Math.max(
+                      100,
+                      Math.round(cartSubtotal * 0.9)
+                    )})`}
+                    className="w-full px-3 py-2 text-xs border rounded-xl bg-white font-extrabold"
+                  />
+                  <input
+                    value={arrivalCallPhone}
+                    onChange={(e) => setArrivalCallPhone(e.target.value)}
+                    placeholder="Phone on Arrival (+2547...)"
+                    className="w-full px-3 py-2 text-xs border rounded-xl bg-white font-bold"
+                  />
                 </div>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
@@ -1089,7 +1193,7 @@ export default function BuyerWorkspace({
                     onClick={handleSendCartCatalogue}
                     className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
                   >
-                    Send Cart Catalogue &amp; Bargain in Chat →
+                    Send Cart to Chat →
                   </button>
                   <button
                     type="button"
@@ -1102,7 +1206,7 @@ export default function BuyerWorkspace({
                     }
                     className="py-2.5 px-4 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
                   >
-                    Pay Listed Price Now ({formatKES(cartSubtotal)})
+                    Checkout ({formatKES(cartSubtotal)})
                   </button>
                 </div>
               </div>
@@ -1111,12 +1215,12 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: SHOP CHAT */}
+      {/* TAB 3: MULTIMEDIA CHAT (VOICE NOTES, PHOTOS, VIDEOS & VOICE CALL) */}
       {tab === 'inbox' && (
         <div className="bg-white rounded-2xl border grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden">
           <div className="md:col-span-4 border-r border-slate-200 bg-slate-50 flex flex-col max-h-44 md:max-h-none min-h-0">
             <div className="p-3 bg-slate-950 text-white text-xs font-extrabold shrink-0">
-              Shop Enquiries &amp; Chats ({buyerChatThreads.length})
+              Chats ({buyerChatThreads.length})
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-slate-200 min-h-0">
               {buyerChatThreads.map((th) => {
@@ -1143,7 +1247,7 @@ export default function BuyerWorkspace({
                         </span>
                         {th.hasPendingLink && (
                           <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold shrink-0">
-                            PAY LINK
+                            PAY
                           </span>
                         )}
                       </div>
@@ -1166,7 +1270,7 @@ export default function BuyerWorkspace({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-extrabold">
-                    Live Enquiry &amp; Bargain — {currentShop?.name || 'Select a Shop'}
+                    {currentShop?.name || 'Select a Shop'}
                   </div>
                   {sellerTypingInfo && (
                     <div className="text-[11px] font-extrabold text-emerald-300 animate-pulse">
@@ -1174,21 +1278,32 @@ export default function BuyerWorkspace({
                     </div>
                   )}
                 </div>
-                {cartItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleSendCartCatalogue}
-                    className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold cursor-pointer"
-                  >
-                    + Attach Cart Catalogue ({totalCartCount} items)
-                  </button>
-                )}
+
+                <div className="flex items-center gap-2">
+                  {shopCallPhone && (
+                    <a
+                      href={`tel:${shopCallPhone}`}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center gap-1"
+                    >
+                      <PhoneCall className="w-3.5 h-3.5" /> Voice Call
+                    </a>
+                  )}
+                  {cartItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSendCartCatalogue}
+                      className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-extrabold cursor-pointer"
+                    >
+                      + Cart ({totalCartCount})
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-800/90 px-3 py-1.5 rounded-xl border border-slate-700 text-[11px]">
                 <span className="flex items-center gap-1.5 text-emerald-300 font-bold">
                   <PhoneCall className="w-3.5 h-3.5" />
-                  Number to Call on Arrival:
+                  Arrival Phone:
                 </span>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -1205,13 +1320,12 @@ export default function BuyerWorkspace({
                         onSendChat(currentShop.id, {
                           type: 'arrival_phone',
                           arrivalPhone: arrivalCallPhone.trim(),
-                          text: `📞 Arrival Contact Number Confirmed: ${arrivalCallPhone.trim()} (Please call this number when the order arrives).`
+                          text: `📞 ${arrivalCallPhone.trim()}`
                         });
-                        notify('Arrival call number pinned in chat for seller!');
                       }}
                       className="px-2.5 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold cursor-pointer"
                     >
-                      Share Number
+                      Share
                     </button>
                   )}
                 </div>
@@ -1220,37 +1334,20 @@ export default function BuyerWorkspace({
 
             {enquiringProduct && enquiringProduct.shopId === currentShop?.id && (
               <div className="px-4 py-2 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                <div>
-                  <span className="font-extrabold text-sky-950">
-                    Enquiring Item: {enquiringProduct.product.name}
-                  </span>{' '}
-                  <span className="text-sky-800 font-bold">
-                    ({formatKES(enquiringProduct.product.price)})
-                  </span>
-                </div>
+                <span className="font-extrabold text-sky-950">
+                  {enquiringProduct.product.name} ({formatKES(enquiringProduct.product.price)})
+                </span>
                 <button
                   type="button"
                   onClick={() => setEnquiringProduct(null)}
                   className="text-[11px] font-bold text-slate-500 hover:underline cursor-pointer"
                 >
-                  Clear Item
+                  Clear
                 </button>
               </div>
             )}
 
             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5 bg-slate-50">
-              {activeShopMessages.length === 0 && (
-                <div className="p-6 text-center text-xs text-slate-500 space-y-1">
-                  <div className="font-extrabold text-slate-700">
-                    Start an enquiry or bargain with {currentShop?.name}
-                  </div>
-                  <p>
-                    Type in the message box below to ask about pack sizes, wholesale discounts, or
-                    delivery time—then pay safely in 6-hour M-Pesa Escrow once agreed.
-                  </p>
-                </div>
-              )}
-
               {activeShopMessages.map((m) => (
                 <div
                   key={m.id}
@@ -1264,20 +1361,38 @@ export default function BuyerWorkspace({
                     {m.senderName || (m.sender === 'buyer' ? buyerName : currentShop?.name)}
                   </div>
 
-                  {m.type === 'product_enquiry' && m.product ? (
+                  {m.type === 'voice_note' && m.mediaUrl ? (
+                    <div className="space-y-1 min-w-[210px]">
+                      <audio controls src={m.mediaUrl} className="w-full h-8" />
+                      <div className="text-[10px] opacity-80">{m.text}</div>
+                    </div>
+                  ) : m.type === 'media_attachment' && m.mediaUrl ? (
+                    <div className="space-y-1.5">
+                      {m.mediaKind === 'video' ? (
+                        <video
+                          controls
+                          src={m.mediaUrl}
+                          className="max-h-56 rounded-xl bg-black"
+                        />
+                      ) : (
+                        <img
+                          src={m.mediaUrl}
+                          alt="Attachment"
+                          className="max-h-60 rounded-xl object-contain"
+                        />
+                      )}
+                    </div>
+                  ) : m.type === 'product_enquiry' && m.product ? (
                     <div className="space-y-1.5 min-w-[220px]">
                       <div className="font-extrabold border-b border-emerald-400/40 pb-1">
-                        🏷️ Product Enquiry: {m.product.name}
-                      </div>
-                      <div className="text-[11px] font-bold">
-                        Listed Price: {formatKES(m.product.price)}
+                        🏷️ {m.product.name} • {formatKES(m.product.price)}
                       </div>
                       <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
                     </div>
                   ) : m.type === 'cart_catalogue' ? (
                     <div className="space-y-1.5 min-w-[230px]">
                       <div className="font-extrabold border-b border-emerald-400/40 pb-1">
-                        🛒 Cart Catalogue ({m.items?.length || 0} items)
+                        🛒 Cart ({m.items?.length || 0} items)
                       </div>
                       {(m.items || []).map((it) => (
                         <div key={it.id} className="flex justify-between gap-3 text-[11px]">
@@ -1288,32 +1403,24 @@ export default function BuyerWorkspace({
                         </div>
                       ))}
                       <div className="pt-1 border-t border-emerald-400/40 flex justify-between font-extrabold">
-                        <span>Listed Subtotal:</span>
+                        <span>Subtotal:</span>
                         <span>{formatKES(m.subtotal)}</span>
                       </div>
                       {m.proposedOffer && (
                         <div className="p-1.5 rounded bg-emerald-950/60 font-extrabold text-amber-200">
-                          Buyer Offer: {formatKES(m.proposedOffer)}
-                        </div>
-                      )}
-                      {m.arrivalPhone && (
-                        <div className="text-[10px] font-bold">
-                          📞 Arrival Phone: {m.arrivalPhone}
+                          Offer: {formatKES(m.proposedOffer)}
                         </div>
                       )}
                     </div>
                   ) : m.type === 'payment_link' && m.request ? (
                     <div className="space-y-2 min-w-[240px]">
                       <div className="font-extrabold text-emerald-800">
-                        🔗 Agreed Price Payment Link [{m.request.txCode}]
+                        🔗 Payment Link [{m.request.txCode}] • {formatKES(m.request.agreedTotal)}
                       </div>
                       <div className="text-[11px] text-slate-700">
                         {(m.request.items || [])
                           .map((i) => `${i.qty}x ${i.name} (${formatKES(i.lineTotal)})`)
                           .join(', ')}
-                      </div>
-                      <div className="text-[11px] font-bold text-slate-800">
-                        Agreed Total: {formatKES(m.request.agreedTotal)}
                       </div>
                       <button
                         type="button"
@@ -1326,7 +1433,7 @@ export default function BuyerWorkspace({
                         }
                         className="w-full py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
                       >
-                        Pay Agreed Price Once ({formatKES(m.request.agreedTotal)}) →
+                        Pay {formatKES(m.request.agreedTotal)} →
                       </button>
                     </div>
                   ) : (
@@ -1337,7 +1444,6 @@ export default function BuyerWorkspace({
                     <span className="opacity-75">{m.time}</span>
                     {m.sender === 'buyer' && (
                       <span
-                        title={m.read ? 'Read by Shop' : 'Delivered to Shop'}
                         className={`inline-flex items-center gap-0.5 font-extrabold ${
                           m.read ? 'text-lime-400' : 'text-slate-300/80'
                         }`}
@@ -1351,22 +1457,15 @@ export default function BuyerWorkspace({
               ))}
 
               {sellerTypingInfo && (
-                <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-emerald-200 text-xs text-emerald-800 font-bold italic flex items-center gap-2">
-                  <span>{sellerTypingInfo.senderName} is typing...</span>
+                <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-emerald-200 text-xs text-emerald-800 font-bold italic">
+                  {sellerTypingInfo.senderName} is typing...
                 </div>
               )}
 
               {currentShop && paymentRequests[currentShop.id] && (
                 <div className="p-4 rounded-2xl bg-white border-2 border-emerald-600 space-y-2 text-xs">
                   <div className="font-extrabold text-emerald-800">
-                    🔗 Latest Agreed Payment Link From {currentShop.name} •{' '}
-                    {formatKES(paymentRequests[currentShop.id].agreedTotal)} (
-                    {paymentRequests[currentShop.id].status.replace(/_/g, ' ')})
-                  </div>
-                  <div className="text-[11px] text-slate-600">
-                    {(paymentRequests[currentShop.id].items || [])
-                      .map((i) => `${i.qty}x ${i.name}`)
-                      .join(', ')}
+                    🔗 Payment Link • {formatKES(paymentRequests[currentShop.id].agreedTotal)}
                   </div>
                   {paymentRequests[currentShop.id].status === 'PENDING_CUSTOMER_PAYMENT' && (
                     <button
@@ -1374,35 +1473,12 @@ export default function BuyerWorkspace({
                       onClick={() => onOpenCheckout({ type: 'request', shopId: currentShop.id })}
                       className="px-4 py-2 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer"
                     >
-                      Pay Agreed Price Once via M-Pesa or Wallet
+                      Pay Now
                     </button>
                   )}
                 </div>
               )}
             </div>
-
-            {currentShop && (
-              <div className="px-3 pt-2 pb-1 bg-white border-t flex gap-1.5 overflow-x-auto shrink-0">
-                {[
-                  'Is this pack size in stock right now?',
-                  'What is your best wholesale / final price?',
-                  'Can you deliver today?',
-                  'Send payment link — I am ready to pay in escrow!'
-                ].map((quickPrompt) => (
-                  <button
-                    key={quickPrompt}
-                    type="button"
-                    onClick={() => {
-                      setChatText(quickPrompt);
-                      if (onNotifyTyping && currentShop) onNotifyTyping(currentShop.id);
-                    }}
-                    className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {quickPrompt}
-                  </button>
-                ))}
-              </div>
-            )}
 
             <form
               onSubmit={(e) => {
@@ -1429,8 +1505,44 @@ export default function BuyerWorkspace({
                 }
                 setChatText('');
               }}
-              className="p-3 border-t border-slate-200 flex gap-2 bg-white shrink-0"
+              className="p-2.5 border-t border-slate-200 flex items-center gap-1.5 bg-white shrink-0"
             >
+              <input
+                ref={chatMediaInputRef}
+                type="file"
+                accept="image/*,video/*"
+                onChange={handleChatMediaSelected}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => chatMediaInputRef.current?.click()}
+                className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer shrink-0"
+                title="Send Photo or Video"
+              >
+                <Paperclip className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleVoiceNote}
+                className={`p-2.5 rounded-xl cursor-pointer shrink-0 flex items-center gap-1 text-xs font-extrabold ${
+                  isRecordingAudio
+                    ? 'bg-rose-600 text-white animate-pulse'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+                title="Record Voice Note"
+              >
+                {isRecordingAudio ? (
+                  <>
+                    <Square className="w-4 h-4" />
+                    <span>{recordingSeconds}s</span>
+                  </>
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+              </button>
+
               <input
                 value={chatText}
                 onChange={(e) => {
@@ -1439,12 +1551,12 @@ export default function BuyerWorkspace({
                     onNotifyTyping(currentShop.id);
                   }
                 }}
-                placeholder="Type your message, enquiry, or offer price here..."
-                className="flex-1 px-3.5 py-2.5 text-xs border-2 border-slate-300 focus:border-emerald-600 outline-none rounded-xl bg-white text-slate-900"
+                placeholder="Message..."
+                className="flex-1 min-w-0 px-3.5 py-2.5 text-xs border-2 border-slate-300 focus:border-emerald-600 outline-none rounded-xl bg-white text-slate-900"
               />
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer shrink-0"
               >
                 Send
               </button>
@@ -1453,12 +1565,11 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 4: MY ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-4">
           {orders.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
-              No escrow orders yet.
+              No orders yet.
             </div>
           ) : (
             orders.map((ord) => {
@@ -1473,14 +1584,8 @@ export default function BuyerWorkspace({
                       </div>
                       <div className="text-slate-600 mt-0.5">{ord.paymentMethod}</div>
                       <div className="text-slate-700 mt-0.5">
-                        <strong>Delivery Location:</strong> {ord.deliveryLocation} •{' '}
-                        <strong>Call Phone:</strong> {ord.arrivalPhone}
+                        {ord.deliveryLocation} • 📞 {ord.arrivalPhone}
                       </div>
-                      {ord.deliveryNote && (
-                        <div className="text-sky-900 font-semibold mt-0.5">
-                          <strong>Delivery Instructions:</strong> {ord.deliveryNote}
-                        </div>
-                      )}
                     </div>
 
                     <span className="px-3 py-1.5 rounded-xl bg-slate-100 font-extrabold">
@@ -1491,42 +1596,32 @@ export default function BuyerWorkspace({
                   </div>
 
                   {canConfirmReceipt && (
-                    <div className="pt-2 border-t flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500">
-                        Received your package? Tick below to release escrow payment to{' '}
-                        <strong>{ord.shopName}</strong>:
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onAdvanceOrder(ord.id, 'RELEASED')}
-                          className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                          Tick Product Received &amp; Release Funds
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onAdvanceOrder(ord.id, 'DISPUTE_FLAGGED_FOR_ADMIN');
-                            notify(
-                              'Problem reported! Order flagged for Smart Trolley Admin Review.'
-                            );
-                          }}
-                          className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-extrabold flex items-center gap-1 cursor-pointer"
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          Report Problem to Admin
-                        </button>
-                      </div>
+                    <div className="pt-2 border-t flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onAdvanceOrder(ord.id, 'RELEASED')}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        Confirm Received &amp; Release Funds
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAdvanceOrder(ord.id, 'DISPUTE_FLAGGED_FOR_ADMIN');
+                          notify('Flagged for Admin Review.');
+                        }}
+                        className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-extrabold flex items-center gap-1 cursor-pointer"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        Report Issue
+                      </button>
                     </div>
                   )}
 
                   {ord.status === 'RELEASED' && (
                     <div className="pt-2 border-t flex items-center justify-between">
-                      <span className="text-emerald-700 font-extrabold">
-                        ✓ Completed &amp; Funds Released to Seller
-                      </span>
+                      <span className="text-emerald-700 font-extrabold">✓ Completed</span>
                       <div className="flex items-center gap-1">
                         {[1, 2, 3, 4, 5].map((star) => (
                           <button
@@ -1550,11 +1645,10 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
         <div className="max-w-md bg-white rounded-2xl border p-5 space-y-3 text-xs">
           <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
-            <div className="font-bold text-emerald-900">Buyer Escrow Refund &amp; Top-Up Wallet</div>
+            <div className="font-bold text-emerald-900">Buyer Wallet</div>
             <div className="text-2xl font-extrabold text-emerald-950 mt-1">
               {formatKES(walletBalance)}
             </div>
@@ -1563,7 +1657,7 @@ export default function BuyerWorkspace({
             type="number"
             value={wdAmt}
             onChange={(e) => setWdAmt(e.target.value)}
-            placeholder="Withdraw Amount (KES)"
+            placeholder="Amount (KES)"
             className="w-full px-3 py-2 border rounded-xl font-extrabold"
           />
           <input
@@ -1571,7 +1665,7 @@ export default function BuyerWorkspace({
             maxLength={4}
             value={wdPin}
             onChange={(e) => setWdPin(e.target.value.replace(/\D/g, ''))}
-            placeholder="Enter 4-Digit Wallet PIN"
+            placeholder="4-Digit Wallet PIN"
             className="w-full px-3 py-2 border rounded-xl font-mono"
           />
           <button
