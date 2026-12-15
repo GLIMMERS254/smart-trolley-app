@@ -48,6 +48,7 @@ export async function verifyPin(rawInputPin, storedPinOrHash, accountScope = '')
   const stored = String(storedPinOrHash || '').trim();
   if (!cleanInput || !stored) return false;
 
+  // Backward compatibility if an older local account still has a plain 4-digit PIN
   if (!isAlreadyHashed(stored)) {
     return cleanInput === stored;
   }
@@ -55,13 +56,14 @@ export async function verifyPin(rawInputPin, storedPinOrHash, accountScope = '')
   const candidateScoped = await hashPin(cleanInput, accountScope);
   if (candidateScoped === stored) return true;
 
+  // Also check unscoped hash in case account email changed
   const candidateUnscoped = await hashPin(cleanInput, '');
   return candidateUnscoped === stored;
 }
 
 // Generates a unique, audit-ready Kenyan M-Pesa / Escrow Transaction Code
-// Format: STE-20261202-8492A7 (Escrow), STW-... (Withdrawal), STR-... (Refund), STL-... (Link)
-export function generateTransactionCode(prefix = 'STE') {
+// Format: ST-YYYYMMDD-XXXXXX (e.g., ST-20261202-8492A7)
+export function generateTransactionCode(prefix = 'ST') {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -85,7 +87,7 @@ export function generateTransactionCode(prefix = 'STE') {
 }
 
 export function createTransactionRecord({
-  type,
+  type, // 'ESCROW_PAYMENT' | 'ESCROW_RELEASE' | 'REFUND_TO_WALLET' | 'WALLET_WITHDRAWAL'
   orderId = '',
   accountId = '',
   accountName = '',
