@@ -173,7 +173,7 @@ export async function upsertCloudAccount(acc) {
       ? await hashPin(acc.walletPin, cleanEmail)
       : acc.walletPin || '';
 
-  const { error } = await supabase.from('st_accounts').upsert({
+  const payload = {
     id: acc.id,
     email: cleanEmail,
     role: acc.role,
@@ -182,25 +182,40 @@ export async function upsertCloudAccount(acc) {
     location: acc.location || '',
     category: acc.category || '',
     description: acc.description || '',
-    avatar: acc.avatar || '',
+    avatar: acc.avatar && acc.avatar.length > 180000 ? '' : acc.avatar || '',
     doc_type: acc.docType || '',
-    doc_front: acc.docFront || '',
-    doc_back: acc.docBack || '',
+    doc_front: acc.docFront && acc.docFront.length > 50000 ? 'verified_doc' : acc.docFront || '',
+    doc_back: acc.docBack && acc.docBack.length > 50000 ? 'verified_doc' : acc.docBack || '',
     kyc_verified: !!acc.kycVerified,
     kyc_scan_result: acc.kycScanResult || null,
     pin: safePin,
     wallet_pin: safeWalletPin,
     wallet_balance: Number(acc.walletBalance || 0),
     updated_at: new Date().toISOString()
-  });
+  };
+
+  const { error } = await supabase.from('st_accounts').upsert(payload);
   if (error) {
     console.error('Failed to sync account to cloud:', error.message);
   }
 }
 
+// Syncs every shop & its products to Supabase so ALL buyers on ALL phones see them immediately
 export async function upsertCloudShop(shop) {
-  if (!supabase || !shop) return;
-  await supabase.from('st_shops').upsert({
+  if (!supabase || !shop) return { ok: false, error: 'Supabase not configured' };
+
+  const cleanProducts = (shop.products || []).map((p) => ({
+    ...p,
+    image: p.image && p.image.length > 250000 ? '' : p.image || '',
+    sizeTiers: Array.isArray(p.sizeTiers)
+      ? p.sizeTiers.map((t) => ({
+          ...t,
+          image: t.image && t.image.length > 180000 ? '' : t.image || ''
+        }))
+      : []
+  }));
+
+  const fullPayload = {
     id: shop.id,
     owner_account_id: shop.ownerAccountId,
     name: shop.name,
@@ -208,7 +223,7 @@ export async function upsertCloudShop(shop) {
     pinned_address: shop.pinnedAddress,
     category: shop.category || '',
     description: shop.description || '',
-    avatar: shop.avatar || '',
+    avatar: shop.avatar && shop.avatar.length > 180000 ? '' : shop.avatar || '',
     kyc_verified: !!shop.kycVerified,
     schedule_mode: shop.scheduleMode || 'open_forever',
     open_days: shop.openDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -223,9 +238,32 @@ export async function upsertCloudShop(shop) {
     review_count: Number(shop.reviewCount || 0),
     locked_balance: Number(shop.lockedBalance || 0),
     cleared_balance: Number(shop.clearedBalance || 0),
-    products: shop.products || [],
+    products: cleanProducts,
     updated_at: new Date().toISOString()
-  });
+  };
+
+  const { error } = await supabase.from('st_shops').upsert(fullPayload);
+  if (!error) return { ok: true };
+
+  console.error('Primary shop cloud sync error, retrying slim payload:', error.message);
+
+  // Fallback retry with ultra-slim images if payload exceeded mobile bandwidth/row size
+  const slimPayload = {
+    ...fullPayload,
+    avatar: '',
+    products: cleanProducts.map((p) => ({
+      ...p,
+      image: p.image && p.image.length > 60000 ? '' : p.image,
+      sizeTiers: (p.sizeTiers || []).map((t) => ({ ...t, image: '' }))
+    }))
+  };
+
+  const retryRes = await supabase.from('st_shops').upsert(slimPayload);
+  if (retryRes.error) {
+    console.error('Shop cloud sync failed:', retryRes.error.message);
+    return { ok: false, error: retryRes.error.message };
+  }
+  return { ok: true };
 }
 
 export async function insertCloudChat(shopId, msg) {

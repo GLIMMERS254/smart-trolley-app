@@ -279,6 +279,7 @@ export default function App() {
     }
   }, []);
 
+  // Cloud Realtime Sync + 10-second polling fallback so friends' shops always appear
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
@@ -364,6 +365,7 @@ export default function App() {
     };
 
     syncFromCloud();
+    const cloudPollInterval = setInterval(syncFromCloud, 10000);
 
     const channel = supabase
       .channel('smart-trolley-buyer-shop-sync')
@@ -436,6 +438,7 @@ export default function App() {
     realtimeChannelRef.current = channel;
 
     return () => {
+      clearInterval(cloudPollInterval);
       supabase.removeChannel(channel);
       realtimeChannelRef.current = null;
     };
