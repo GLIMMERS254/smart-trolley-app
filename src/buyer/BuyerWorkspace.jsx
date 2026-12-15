@@ -201,37 +201,61 @@ export default function BuyerWorkspace({
     return { text: 'In Stock', cls: 'text-emerald-700 font-extrabold', out: false };
   };
 
+  // General commodity grouping (Rice, Beans, Tissue Papers, Cooking Oil, etc. — NOT brand names)
   const resolveBuyerProductGroup = (product) => {
-    if (product?.productCategory && String(product.productCategory).trim()) {
-      return String(product.productCategory).trim();
+    const text = `${product?.name || ''} ${product?.conversionNote || ''} ${
+      product?.productCategory || ''
+    }`.toLowerCase();
+    if (/\b(?:rice|mchele|pishori|biryani|basmati|bismati|sindano|daawat|pearl)\b/.test(text)) {
+      return 'Rice';
     }
-    const text = `${product?.name || ''} ${product?.conversionNote || ''}`.toLowerCase();
-    if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|toilex|rosy)\b/.test(text)) {
+    if (/\b(?:beans?|maharagwe|rosecoco|nyayo|wairimu|yellow\s*beans|red\s*kidney)\b/.test(text)) {
+      return 'Beans';
+    }
+    if (/\b(?:green\s*grams?|ndengu|lentils?|kamande|peas|njahi)\b/.test(text)) {
+      return 'Lentils & Green Grams';
+    }
+    if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|hannan|toilex|rosy)\b/.test(text)) {
       return 'Tissue Papers';
     }
-    if (/\b(?:rice|mchele|pishori|biryani|basmati|sindano)\b/.test(text)) {
-      return 'Rice & Cereals';
+    if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil|sunflower\s*oil)\b/.test(text)) {
+      return 'Cooking Oil';
     }
-    if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil)\b/.test(text)) {
-      return 'Cooking Oils & Fats';
+    if (/\b(?:maize\s*flour|maize\s*meal|soko|pembe|jogoo|hostess|unga\s*wa\s*ugali)\b/.test(text)) {
+      return 'Maize Flour';
     }
-    if (/\b(?:flour|unga|maize\s*meal|soko|pembe|jogoo|exe|wheat)\b/.test(text)) {
-      return 'Flour & Grains';
+    if (/\b(?:wheat\s*flour|chapati\s*flour|exe|ajab|atta|baking\s*flour)\b/.test(text)) {
+      return 'Wheat Flour';
     }
-    if (/\b(?:sugar|sukari|kabras|mumias|salt|chumvi)\b/.test(text)) {
-      return 'Sugar, Salt & Staples';
+    if (/\b(?:sugar|sukari|kabras|mumias|butali|nzoia)\b/.test(text)) {
+      return 'Sugar';
     }
-    if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik)\b/.test(text)) {
+    if (/\b(?:salt|chumvi|kensalt|kaysalt)\b/.test(text)) {
+      return 'Salt';
+    }
+    if (/\b(?:milk|maziwa|brookside|tuzo|ilama|fresh\s*milk|lala)\b/.test(text)) {
+      return 'Milk';
+    }
+    if (/\b(?:bread|mkate|supaloaf|broadways|festive)\b/.test(text)) {
+      return 'Bread';
+    }
+    if (/\b(?:tea|majani|ketepa|fahari|coffee|nescafe|dormans)\b/.test(text)) {
+      return 'Tea & Coffee';
+    }
+    if (/\b(?:soda|juice|water|minute\s*maid|del\s*monte|dasani|keringet|aquamist)\b/.test(text)) {
+      return 'Beverages & Water';
+    }
+    if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik|persil|toss)\b/.test(text)) {
       return 'Soaps & Detergents';
     }
-    if (/\b(?:soda|juice|water|milk|maziwa|tea|majani|coffee|beverage|drink)\b/.test(text)) {
-      return 'Beverages & Dairy';
+    if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|bulb|extension)\b/.test(text)) {
+      return 'Electronics';
     }
-    if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|electronic)\b/.test(text)) {
-      return 'Electronics & Accessories';
+    if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|skirt|blouse)\b/.test(text)) {
+      return 'Clothing & Shoes';
     }
-    if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|fashion|cloth)\b/.test(text)) {
-      return 'Fashion & Footwear';
+    if (product?.productCategory && String(product.productCategory).trim()) {
+      return String(product.productCategory).trim();
     }
     return 'General Items';
   };
@@ -642,7 +666,7 @@ export default function BuyerWorkspace({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder='Search e.g. "rice around kasarani", "tissue near westlands", or shop name...'
+                placeholder='Search e.g. "rice around kasarani", "beans", "tissue papers", or shop name...'
                 className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
               />
 

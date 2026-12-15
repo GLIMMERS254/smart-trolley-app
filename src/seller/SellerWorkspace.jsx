@@ -15,11 +15,68 @@ import {
   Tag,
   Percent,
   CheckSquare,
-  ScanLine
+  ScanLine,
+  Package,
+  PlusCircle
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+// General product type detector (categorizes by general commodity like "Rice", "Beans", "Tissue Papers", NOT brand names)
+export function detectGeneralProductCategory(nameStr = '', descStr = '') {
+  const text = `${nameStr} ${descStr}`.toLowerCase();
+  if (!text.trim()) return '';
+  if (/\b(?:rice|mchele|pishori|biryani|basmati|bismati|sindano|daawat|pearl)\b/.test(text)) {
+    return 'Rice';
+  }
+  if (/\b(?:beans?|maharagwe|rosecoco|nyayo|wairimu|yellow\s*beans|red\s*kidney)\b/.test(text)) {
+    return 'Beans';
+  }
+  if (/\b(?:green\s*grams?|ndengu|lentils?|kamande|peas|njahi)\b/.test(text)) {
+    return 'Lentils & Green Grams';
+  }
+  if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|hannan|toilex|rosy)\b/.test(text)) {
+    return 'Tissue Papers';
+  }
+  if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil|sunflower\s*oil)\b/.test(text)) {
+    return 'Cooking Oil';
+  }
+  if (/\b(?:maize\s*flour|maize\s*meal|soko|pembe|jogoo|hostess|unga\s*wa\s*ugali)\b/.test(text)) {
+    return 'Maize Flour';
+  }
+  if (/\b(?:wheat\s*flour|chapati\s*flour|exe|ajab|atta|baking\s*flour)\b/.test(text)) {
+    return 'Wheat Flour';
+  }
+  if (/\b(?:sugar|sukari|kabras|mumias|butali|nzoia)\b/.test(text)) {
+    return 'Sugar';
+  }
+  if (/\b(?:salt|chumvi|kensalt|kaysalt)\b/.test(text)) {
+    return 'Salt';
+  }
+  if (/\b(?:milk|maziwa|brookside|tuzo|ilama|fresh\s*milk|lala)\b/.test(text)) {
+    return 'Milk';
+  }
+  if (/\b(?:bread|mkate|supaloaf|broadways|festive)\b/.test(text)) {
+    return 'Bread';
+  }
+  if (/\b(?:tea|majani|ketepa|fahari|coffee|nescafe|dormans)\b/.test(text)) {
+    return 'Tea & Coffee';
+  }
+  if (/\b(?:soda|juice|water|minute\s*maid|del\s*monte|dasani|keringet|aquamist)\b/.test(text)) {
+    return 'Beverages & Water';
+  }
+  if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik|persil|toss)\b/.test(text)) {
+    return 'Soaps & Detergents';
+  }
+  if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|bulb|extension)\b/.test(text)) {
+    return 'Electronics';
+  }
+  if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|skirt|blouse)\b/.test(text)) {
+    return 'Clothing & Shoes';
+  }
+  return '';
+}
 
 function compressPhotoForVision(file, maxDim = 768, quality = 0.78) {
   return new Promise((resolve) => {
@@ -94,6 +151,8 @@ export default function SellerWorkspace({
   onTriggerSuccessRedirect
 }) {
   const [tab, setTab] = useState('studio');
+  // Organized Sub-Section inside Products & Inventory: 'catalogue' | 'add' | 'discounts'
+  const [studioSection, setStudioSection] = useState('catalogue');
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
   const [name, setName] = useState(shop?.name || sellerAccount?.displayName || '');
@@ -111,7 +170,7 @@ export default function SellerWorkspace({
   const [bearer, setBearer] = useState(shop?.deliveryCostBearer || 'buyer');
   const [fee, setFee] = useState(shop?.deliveryFeeKes ?? 150);
 
-  // Add Product State (AI Photo Detail Detector + Voice + Text)
+  // Add Product State
   const [entryMode, setEntryMode] = useState('photo');
   const [prodName, setProdName] = useState('');
   const [prodCategory, setProdCategory] = useState('');
@@ -127,7 +186,7 @@ export default function SellerWorkspace({
   const [isScanningPhoto, setIsScanningPhoto] = useState(false);
   const [photoScanBanner, setPhotoScanBanner] = useState('');
 
-  // First-Entry Discount Fields (Optional)
+  // Optional First-Entry Discount Fields
   const [firstDiscountPct, setFirstDiscountPct] = useState('');
   const [firstDiscountReason, setFirstDiscountReason] = useState('');
   const [firstDiscountEndsAt, setFirstDiscountEndsAt] = useState('');
@@ -143,11 +202,10 @@ export default function SellerWorkspace({
   const [editDiscountEndsAt, setEditDiscountEndsAt] = useState('');
   const [editTiersList, setEditTiersList] = useState([]);
 
-  // Bulk Discount Multi-Select State
+  // Dedicated Discounts Component State
   const [bulkSelectedProdIds, setBulkSelectedProdIds] = useState([]);
-  const [bulkDiscountModalOpen, setBulkDiscountModalOpen] = useState(false);
   const [bulkDiscountPct, setBulkDiscountPct] = useState('20');
-  const [bulkDiscountReason, setBulkDiscountReason] = useState('Black November Sale');
+  const [bulkDiscountReason, setBulkDiscountReason] = useState('Black November Offer');
   const [bulkDiscountEndsAt, setBulkDiscountEndsAt] = useState('');
 
   // Add Extra Size/Pack Photo to an Existing Product Modal
@@ -219,12 +277,12 @@ export default function SellerWorkspace({
     if (compressed) setter(compressed);
   };
 
-  // AI Photo Detail Detector: automatically reads product name, brand, category & pack quantity/size from the image!
+  // AI Photo Detail Detector: detects Product Name, Pack Quantity & General Category (e.g., "Rice", "Beans")
   const handleMainProductPhotoScan = async (file) => {
     if (!file) return;
     setIsScanningPhoto(true);
     setPhotoScanBanner(
-      '🔍 Smart Trolley AI is reading the product name, brand & pack quantity from your photo...'
+      '🔍 Smart Trolley AI is reading the product name, general category & pack quantity from your photo...'
     );
     try {
       const dataUrl = await compressPhotoForVision(file, 800, 0.8);
@@ -241,7 +299,9 @@ export default function SellerWorkspace({
       }
 
       const resolvedAutoCat =
-        detectedCat || detectProductCategory(detectedName || prodName, detectedQty);
+        detectGeneralProductCategory(detectedName || prodName, `${detectedQty} ${detectedCat}`) ||
+        detectedCat ||
+        '';
       if (resolvedAutoCat) {
         setProdCategory(resolvedAutoCat);
       }
@@ -268,13 +328,13 @@ export default function SellerWorkspace({
 
       if (detectedName || detectedQty) {
         setPhotoScanBanner(
-          `✅ AI Detected Product Details: "${detectedName || prodName || 'Product'}"${
-            detectedQty ? ` • Pack / Quantity: ${detectedQty}` : ''
-          } — Now just enter the KES price below!`
+          `✅ AI Detected: "${detectedName || prodName || 'Product'}"${
+            resolvedAutoCat ? ` • Category: ${resolvedAutoCat}` : ''
+          }${detectedQty ? ` • Pack Size: ${detectedQty}` : ''} — Enter your KES price below!`
         );
       } else {
         setPhotoScanBanner(
-          '📸 Photo attached! If the label was blurry, type or speak the product name & price below.'
+          '📸 Photo attached! Enter or speak the product name, general category & price below.'
         );
       }
     } finally {
@@ -429,9 +489,13 @@ export default function SellerWorkspace({
   const handleApplyBulkDiscount = (e) => {
     e.preventDefault();
     const pct = Math.max(0, Math.min(95, Number(bulkDiscountPct || 0)));
-    if (bulkSelectedProdIds.length === 0 || !onBulkUpdateProducts) return;
+    const targetIds =
+      bulkSelectedProdIds.length > 0
+        ? bulkSelectedProdIds
+        : (shop?.products || []).map((p) => p.id);
+    if (targetIds.length === 0 || !onBulkUpdateProducts) return;
 
-    onBulkUpdateProducts(bulkSelectedProdIds, (prod) => {
+    onBulkUpdateProducts(targetIds, (prod) => {
       const baseOrig = Number(prod.originalPrice || prod.price || 0);
       if (pct <= 0) {
         const restoredTiers = Array.isArray(prod.sizeTiers)
@@ -449,7 +513,11 @@ export default function SellerWorkspace({
           discountLabel: '',
           discountReason: '',
           discountEndsAt: '',
-          sizeTiers: restoredTiers
+          sizeTiers: restoredTiers,
+          conversionNote:
+            restoredTiers?.length > 0
+              ? restoredTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • ')
+              : prod.conversionNote
         };
       }
 
@@ -481,8 +549,6 @@ export default function SellerWorkspace({
             : prod.conversionNote
       };
     });
-
-    setBulkDiscountModalOpen(false);
   };
 
   const handleSaveExtraSizeOption = (e) => {
@@ -672,39 +738,6 @@ export default function SellerWorkspace({
     return tiers;
   };
 
-  const detectProductCategory = (nameStr = '', descStr = '') => {
-    const text = `${nameStr} ${descStr}`.toLowerCase();
-    if (!text.trim()) return '';
-    if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|toilex|rosy)\b/.test(text)) {
-      return 'Tissue Papers';
-    }
-    if (/\b(?:rice|mchele|pishori|biryani|basmati|sindano)\b/.test(text)) {
-      return 'Rice & Cereals';
-    }
-    if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil)\b/.test(text)) {
-      return 'Cooking Oils & Fats';
-    }
-    if (/\b(?:flour|unga|maize\s*meal|soko|pembe|jogoo|exe|wheat)\b/.test(text)) {
-      return 'Flour & Grains';
-    }
-    if (/\b(?:sugar|sukari|kabras|mumias|salt|chumvi)\b/.test(text)) {
-      return 'Sugar, Salt & Staples';
-    }
-    if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik)\b/.test(text)) {
-      return 'Soaps & Detergents';
-    }
-    if (/\b(?:soda|juice|water|milk|maziwa|tea|majani|coffee|beverage|drink)\b/.test(text)) {
-      return 'Beverages & Dairy';
-    }
-    if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|electronic)\b/.test(text)) {
-      return 'Electronics & Accessories';
-    }
-    if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|fashion|cloth)\b/.test(text)) {
-      return 'Fashion & Footwear';
-    }
-    return '';
-  };
-
   const syncParsedTiersToVariantRows = (parsedTiers) => {
     if (!parsedTiers || parsedTiers.length === 0) return;
     setProdVariants((prev) =>
@@ -752,7 +785,7 @@ export default function SellerWorkspace({
       if (extractedName) {
         extractedName = extractedName.charAt(0).toUpperCase() + extractedName.slice(1);
         setProdName(extractedName);
-        const autoCat = detectProductCategory(extractedName, extractedPrices);
+        const autoCat = detectGeneralProductCategory(extractedName, extractedPrices);
         if (autoCat && !prodCategory.trim()) {
           setProdCategory(autoCat);
         }
@@ -768,7 +801,7 @@ export default function SellerWorkspace({
         setProdName(extractedName);
       }
       setProdDescriptionText(mainPart);
-      const autoCat = detectProductCategory(extractedName || prodName, mainPart);
+      const autoCat = detectGeneralProductCategory(extractedName || prodName, mainPart);
       if (autoCat && !prodCategory.trim()) {
         setProdCategory(autoCat);
       }
@@ -818,7 +851,7 @@ export default function SellerWorkspace({
         setIsRecordingVoice(true);
         setVoiceTranscript('');
         setVoiceStatus(
-          'Listening... Say product & pack prices (e.g. "Hanan Tissue Paper single pack at 50, 4 roll pack at 180, 10 rolls pack at 420").'
+          'Listening... Say product & pack prices (e.g. "Daawat Basmati Rice 1kg at 220, 5kg at 1100").'
         );
       };
 
@@ -842,15 +875,13 @@ export default function SellerWorkspace({
         setVoiceStatus(
           event.error === 'not-allowed'
             ? 'Microphone permission blocked. Allow microphone access in your browser.'
-            : 'Stopped listening. Each pack price is listed below — add photos only for the ones you want!'
+            : 'Stopped listening. Each pack price is listed below!'
         );
       };
 
       recognition.onend = () => {
         setIsRecordingVoice(false);
-        setVoiceStatus(
-          'Translated! Each pack & price is listed below — attach photos only to the packs you want.'
-        );
+        setVoiceStatus('Translated! Review your pack prices below.');
       };
 
       recognitionRef.current = recognition;
@@ -958,12 +989,17 @@ export default function SellerWorkspace({
     );
   };
 
+  const activeDiscountedCount = (shop?.products || []).filter(
+    (p) => Number(p.originalPrice || 0) > Number(p.price || 0)
+  ).length;
+
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
+      {/* Main Seller Studio Navigation Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-2xs">
         <div className="flex flex-wrap gap-1.5">
           {[
-            ['studio', 'Products & Inventory'],
+            ['studio', 'Catalogue, Products & Discounts'],
             ['profile', 'Shop Profile'],
             ['inbox', 'Customer Enquiries & Chat'],
             ['orders', `Orders & Dispatch (${orders.length})`],
@@ -974,7 +1010,7 @@ export default function SellerWorkspace({
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${
                 tab === id ? 'bg-sky-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -1367,869 +1403,1173 @@ export default function SellerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: PRODUCTS, AI PHOTO DETAIL DETECTOR, PACK SIZES & SMART DISCOUNTS */}
+      {/* ORGANIZED PRODUCTS, CATALOGUE & DEDICATED DISCOUNTS WORKSPACE */}
       {tab === 'studio' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-5">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!prodName.trim() || liveAnalysis.basePrice <= 0) return;
-                const units =
-                  prodStockTier === 'out'
-                    ? 0
-                    : Math.max(
-                        1,
-                        Number(
-                          prodStock ||
-                            (prodStockTier === 'large'
-                              ? 40
-                              : prodStockTier === 'medium'
-                              ? 15
-                              : 4)
-                        )
-                      );
-                const resolvedCategory =
-                  prodCategory.trim() ||
-                  detectProductCategory(prodName, prodDescriptionText) ||
-                  'General Items';
-
-                const existingSameProduct = (shop?.products || []).find(
-                  (p) => p.name.trim().toLowerCase() === prodName.trim().toLowerCase()
-                );
-
-                if (existingSameProduct && onUpdateProduct) {
-                  const prevTiers =
-                    Array.isArray(existingSameProduct.sizeTiers) &&
-                    existingSameProduct.sizeTiers.length > 0
-                      ? [...existingSameProduct.sizeTiers]
-                      : [
-                          {
-                            size: 'Standard Unit',
-                            price: existingSameProduct.price,
-                            image: existingSameProduct.image || ''
-                          }
-                        ];
-
-                  const mergedTiers = [...prevTiers];
-                  liveAnalysis.sizeTiers.forEach((nt) => {
-                    const idx = mergedTiers.findIndex(
-                      (ot) => ot.size.toLowerCase() === nt.size.toLowerCase()
-                    );
-                    if (idx >= 0) {
-                      mergedTiers[idx] = {
-                        ...mergedTiers[idx],
-                        ...nt,
-                        image: nt.image || mergedTiers[idx].image
-                      };
-                    } else {
-                      mergedTiers.push(nt);
-                    }
-                  });
-
-                  onUpdateProduct(existingSameProduct.id, {
-                    sizeTiers: mergedTiers,
-                    image: existingSameProduct.image || liveAnalysis.primaryImage,
-                    conversionNote: mergedTiers
-                      .map((t) => `${t.size} @ ${formatKES(t.price)}`)
-                      .join(' • ')
-                  });
-
-                  if (onTriggerSuccessRedirect) {
-                    onTriggerSuccessRedirect(
-                      `Added new size options to "${existingSameProduct.name}"!`
-                    );
-                  }
-                } else {
-                  const hasFirstDiscount = liveAnalysis.discountPct > 0;
-                  onAddProduct({
-                    name: prodName.trim(),
-                    productCategory: resolvedCategory,
-                    price: liveAnalysis.basePrice,
-                    originalPrice: hasFirstDiscount ? liveAnalysis.rawBasePrice : undefined,
-                    discountPercent: liveAnalysis.discountPct,
-                    discountLabel: hasFirstDiscount ? `SAVE ${liveAnalysis.discountPct}%` : '',
-                    discountReason: hasFirstDiscount ? firstDiscountReason.trim() : '',
-                    discountEndsAt: hasFirstDiscount ? firstDiscountEndsAt.trim() : '',
-                    sizeTiers: liveAnalysis.sizeTiers,
-                    conversionNote: liveAnalysis.sizeSummary,
-                    deliveryPolicyText: liveAnalysis.deliverySummary,
-                    stockTier: prodStockTier,
-                    stock: units,
-                    image: liveAnalysis.primaryImage
-                  });
-
-                  if (onTriggerSuccessRedirect) {
-                    onTriggerSuccessRedirect(
-                      `Product "${prodName.trim()}" Published Live${
-                        hasFirstDiscount ? ` with ${liveAnalysis.discountPct}% Discount!` : '!'
-                      }`
-                    );
-                  }
-                }
-
-                setProdName('');
-                setProdCategory('');
-                setProdDescriptionText('');
-                setProdVariants([]);
-                setProdDeliveryText('Free delivery within town, Buyer caters outside');
-                setProdStockTier('large');
-                setProdStock('40');
-                setProdImage('');
-                setPhotoScanBanner('');
-                setFirstDiscountPct('');
-                setFirstDiscountReason('');
-                setFirstDiscountEndsAt('');
-                setVoiceTranscript('');
-                setVoiceStatus('');
-              }}
-              className="bg-white rounded-2xl border p-5 space-y-3"
+        <div className="space-y-4">
+          {/* 3 Clean Section Switcher Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => setStudioSection('catalogue')}
+              className={`p-3.5 rounded-2xl border text-left flex items-center justify-between cursor-pointer transition ${
+                studioSection === 'catalogue'
+                  ? 'bg-slate-950 text-white border-slate-950 shadow-sm'
+                  : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50'
+              }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold">Add Product to Shop</h3>
-                <div className="flex rounded-lg border p-0.5 bg-slate-50 text-[10px] font-extrabold">
-                  <button
-                    type="button"
-                    onClick={() => setEntryMode('photo')}
-                    className={`px-2 py-1 rounded-md cursor-pointer ${
-                      entryMode === 'photo' ? 'bg-emerald-700 text-white' : 'text-slate-600'
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    studioSection === 'catalogue'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-100 text-slate-800'
+                  }`}
+                >
+                  <Package className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold">1. Organized Shop Catalogue</div>
+                  <div
+                    className={`text-[10px] ${
+                      studioSection === 'catalogue' ? 'text-slate-300' : 'text-slate-500'
                     }`}
                   >
-                    AI Photo Detect
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEntryMode('voice')}
-                    className={`px-2 py-1 rounded-md cursor-pointer ${
-                      entryMode === 'voice' ? 'bg-sky-700 text-white' : 'text-slate-600'
+                    {shop?.products?.length || 0} items grouped by general category
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStudioSection('add')}
+              className={`p-3.5 rounded-2xl border text-left flex items-center justify-between cursor-pointer transition ${
+                studioSection === 'add'
+                  ? 'bg-emerald-800 text-white border-emerald-800 shadow-sm'
+                  : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    studioSection === 'add'
+                      ? 'bg-white text-emerald-900'
+                      : 'bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  <PlusCircle className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold">2. Add Products &amp; AI Photo Scan</div>
+                  <div
+                    className={`text-[10px] ${
+                      studioSection === 'add' ? 'text-emerald-100' : 'text-slate-500'
                     }`}
                   >
-                    Voice Note
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEntryMode('type')}
-                    className={`px-2 py-1 rounded-md cursor-pointer ${
-                      entryMode === 'type' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                    Auto-detects Rice, Beans, Tissue Papers &amp; sizes
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStudioSection('discounts')}
+              className={`p-3.5 rounded-2xl border text-left flex items-center justify-between cursor-pointer transition ${
+                studioSection === 'discounts'
+                  ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                  : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    studioSection === 'discounts'
+                      ? 'bg-white text-amber-800'
+                      : 'bg-amber-50 text-amber-700'
+                  }`}
+                >
+                  <Percent className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold">3. Discounts &amp; Black November</div>
+                  <div
+                    className={`text-[10px] ${
+                      studioSection === 'discounts' ? 'text-amber-100' : 'text-slate-500'
                     }`}
                   >
-                    Manual Type
-                  </button>
-                </div>
-              </div>
-
-              {/* ALWAYS VISIBLE: AI PHOTO PRODUCT DETAIL DETECTOR */}
-              <div className="p-3.5 rounded-xl bg-emerald-50 border-2 border-emerald-300 space-y-2">
-                <div className="flex items-start gap-2">
-                  <ScanLine className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-xs font-extrabold text-emerald-950">
-                      AI Photo Product Detector — No Typing Needed!
-                    </div>
-                    <p className="text-[11px] text-emerald-900 leading-snug mt-0.5">
-                      Snap or upload a photo of your item. Smart Trolley AI automatically detects the{' '}
-                      <strong>Product Name, Brand, Category &amp; Pack Quantity/Size</strong> from
-                      the image so you only enter the price!
-                    </p>
+                    {activeDiscountedCount} active deals • Bulk or single % calculator
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <input
-                    ref={prodCamRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={(e) => handleMainProductPhotoScan(e.target.files?.[0])}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={isScanningPhoto}
-                    onClick={() => prodCamRef.current?.click()}
-                    className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-emerald-400" />
-                    {isScanningPhoto ? 'Detecting Details...' : 'Take Photo to Detect Details'}
-                  </button>
-
-                  <input
-                    ref={prodGalRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleMainProductPhotoScan(e.target.files?.[0])}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={isScanningPhoto}
-                    onClick={() => prodGalRef.current?.click()}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    {isScanningPhoto ? 'Reading Photo...' : 'Upload Photo to Detect Details'}
-                  </button>
-
-                  {prodImage && (
-                    <img
-                      src={prodImage}
-                      alt="Detected Product"
-                      className="w-12 h-12 rounded-xl object-contain bg-white border-2 border-emerald-600"
-                    />
-                  )}
-                </div>
-
-                {photoScanBanner && (
-                  <div className="text-[11px] font-extrabold text-emerald-950 bg-white px-3 py-2 rounded-xl border border-emerald-400 shadow-2xs">
-                    {photoScanBanner}
-                  </div>
-                )}
               </div>
-
-              {entryMode === 'voice' && (
-                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-sky-950">
-                      Say product &amp; pack prices — e.g. &ldquo;Hanan Tissue Paper single pack at
-                      50, 4 roll pack at 180, 10 rolls pack at 420&rdquo;:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleToggleVoiceRecord}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
-                        isRecordingVoice
-                          ? 'bg-rose-600 text-white animate-pulse'
-                          : 'bg-sky-700 hover:bg-sky-600 text-white'
-                      }`}
-                    >
-                      {isRecordingVoice ? (
-                        <>
-                          <Square className="w-3.5 h-3.5" /> Stop Voice
-                        </>
-                      ) : (
-                        <>
-                          <Mic className="w-3.5 h-3.5" /> Record Voice
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  {voiceStatus && (
-                    <div className="text-[11px] font-semibold text-sky-900">{voiceStatus}</div>
-                  )}
-                  {voiceTranscript && (
-                    <div className="text-[11px] text-slate-700 italic bg-white/80 p-2 rounded-lg border border-sky-100">
-                      Heard: &ldquo;{voiceTranscript}&rdquo;
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <input
-                required
-                value={prodName}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setProdName(val);
-                  const autoCat = detectProductCategory(val, prodDescriptionText);
-                  if (autoCat) setProdCategory(autoCat);
-                }}
-                placeholder="Product Name (Auto-detected from photo or type/speak here) *"
-                className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
-              />
-
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-bold text-slate-600">
-                    Product Category Group (Groups similar items together):
-                  </span>
-                  {detectProductCategory(prodName, prodDescriptionText) && (
-                    <span className="font-extrabold text-emerald-700">
-                      Auto-Grouped: {detectProductCategory(prodName, prodDescriptionText)}
-                    </span>
-                  )}
-                </div>
-                <input
-                  value={prodCategory}
-                  onChange={(e) => setProdCategory(e.target.value)}
-                  placeholder="e.g. Tissue Papers, Rice & Cereals, Cooking Oils..."
-                  list="st-seller-prod-categories"
-                  className="w-full px-3 py-2 text-xs border border-sky-200 bg-sky-50/40 rounded-xl font-extrabold text-slate-900"
-                />
-                <datalist id="st-seller-prod-categories">
-                  {Array.from(
-                    new Set([
-                      'Tissue Papers',
-                      'Rice & Cereals',
-                      'Cooking Oils & Fats',
-                      'Flour & Grains',
-                      'Soaps & Detergents',
-                      'Beverages & Dairy',
-                      'Electronics & Accessories',
-                      'Fashion & Footwear',
-                      ...(shop?.products || [])
-                        .map((item) => item.productCategory)
-                        .filter(Boolean)
-                    ])
-                  ).map((catOpt) => (
-                    <option key={catOpt} value={catOpt} />
-                  ))}
-                </datalist>
-              </div>
-
-              <textarea
-                rows={2}
-                required={prodVariants.length === 0}
-                value={prodDescriptionText}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setProdDescriptionText(val);
-                  const parsed = extractSizeTiersFromText(prodName, val);
-                  if (parsed.length > 0) {
-                    syncParsedTiersToVariantRows(parsed);
-                  }
-                }}
-                placeholder="Type or speak packs & prices e.g. Single pack @ 50, 4 roll pack @ 180, 10 rolls pack @ 420 *"
-                className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
-              />
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
-                    <Layers className="w-3.5 h-3.5 text-sky-700" />
-                    Detected Quantity / Pack Sizes &amp; Prices
-                  </span>
-                  <button
-                    type="button"
-                    onClick={addVariantRow}
-                    className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" /> Add Size
-                  </button>
-                </div>
-
-                {prodVariants.length === 0 ? (
-                  <p className="text-[10px] text-slate-500">
-                    Upload a product photo above to auto-detect pack size, or click{' '}
-                    <strong>+ Add Size</strong> to add different pack quantities &amp; prices.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {prodVariants.map((v, idx) => (
-                      <div
-                        key={v.id}
-                        className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <input
-                            required
-                            value={v.size}
-                            onChange={(e) => updateVariantRow(v.id, { size: e.target.value })}
-                            placeholder={
-                              idx === 0
-                                ? 'e.g. Single Pack'
-                                : idx === 1
-                                ? 'e.g. 4 Roll Pack'
-                                : 'e.g. 10 Rolls Pack'
-                            }
-                            className="flex-1 px-2.5 py-1.5 text-xs border rounded-lg font-bold"
-                          />
-                          <div className="flex items-center gap-1">
-                            <span className="text-[10px] font-extrabold text-slate-500">KES</span>
-                            <input
-                              required
-                              type="number"
-                              value={v.price}
-                              onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
-                              placeholder="Price *"
-                              className="w-20 px-2 py-1.5 text-xs border-2 border-emerald-400 rounded-lg font-extrabold text-emerald-800"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removeVariantRow(v.id)}
-                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            title="Remove Pack Option"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                          <div className="flex items-center gap-1.5">
-                            <label className="px-2 py-1 rounded bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer">
-                              <Camera className="w-3 h-3" /> Camera
-                              <input
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                onChange={async (e) => {
-                                  const f = e.target.files?.[0];
-                                  if (!f) return;
-                                  const url = await compressPhotoForVision(f, 768, 0.78);
-                                  updateVariantRow(v.id, { image: url });
-                                  const vis = await analyzeImageWithVisionApi(url);
-                                  if (vis?.quantitySize && !v.size.trim()) {
-                                    updateVariantRow(v.id, { size: vis.quantitySize });
-                                  }
-                                }}
-                                className="hidden"
-                              />
-                            </label>
-                            <label className="px-2 py-1 rounded border bg-slate-50 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer">
-                              <ImageIcon className="w-3 h-3" /> Detect Size Photo
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={async (e) => {
-                                  const f = e.target.files?.[0];
-                                  if (!f) return;
-                                  const url = await compressPhotoForVision(f, 768, 0.78);
-                                  updateVariantRow(v.id, { image: url });
-                                  const vis = await analyzeImageWithVisionApi(url);
-                                  if (vis?.quantitySize && !v.size.trim()) {
-                                    updateVariantRow(v.id, { size: vis.quantitySize });
-                                  }
-                                }}
-                                className="hidden"
-                              />
-                            </label>
-                          </div>
-
-                          {v.image ? (
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-extrabold text-emerald-700">
-                                {Number(v.price) > 0 ? formatKES(v.price) : 'Enter price ↑'}
-                              </span>
-                              <img
-                                src={v.image}
-                                alt={v.size}
-                                className="w-10 h-10 rounded-lg object-contain bg-slate-100 border border-emerald-500"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => updateVariantRow(v.id, { image: '' })}
-                                className="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer"
-                              >
-                                Clear
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[10px] font-semibold text-slate-500">
-                              {Number(v.price) > 0
-                                ? `${formatKES(v.price)} • Photo optional`
-                                : 'Photo optional'}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Optional First-Entry Discount Section */}
-              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-                <div className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1">
-                  <Percent className="w-3.5 h-3.5 text-amber-700" />
-                  Optional Launch / Promo Discount on This Item
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="number"
-                    min="0"
-                    max="95"
-                    value={firstDiscountPct}
-                    onChange={(e) => setFirstDiscountPct(e.target.value)}
-                    placeholder="Discount % (e.g. 20)"
-                    className="px-2.5 py-1.5 text-xs border rounded-lg bg-white font-extrabold"
-                  />
-                  <input
-                    value={firstDiscountReason}
-                    onChange={(e) => setFirstDiscountReason(e.target.value)}
-                    placeholder="Why? e.g. Black November"
-                    className="px-2.5 py-1.5 text-xs border rounded-lg bg-white"
-                  />
-                </div>
-                <input
-                  value={firstDiscountEndsAt}
-                  onChange={(e) => setFirstDiscountEndsAt(e.target.value)}
-                  placeholder="Optional: When it ends / duration (e.g. Ends Nov 30 or For 3 Days)"
-                  className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white"
-                />
-              </div>
-
-              <input
-                required
-                value={prodDeliveryText}
-                onChange={(e) => setProdDeliveryText(e.target.value)}
-                placeholder="Delivery rule e.g. Free within town, Buyer pays KES 150 outside *"
-                className="w-full px-3 py-2 text-xs border rounded-xl"
-              />
-
-              {liveAnalysis.basePrice > 0 && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
-                  <div className="font-extrabold">
-                    Live Price Preview (
-                    {prodCategory.trim() ||
-                      detectProductCategory(prodName, prodDescriptionText) ||
-                      'General Items'}
-                    ):
-                  </div>
-                  {liveAnalysis.discountPct > 0 && (
-                    <div className="text-amber-900 font-extrabold">
-                      Original:{' '}
-                      <span className="line-through">{formatKES(liveAnalysis.rawBasePrice)}</span>{' '}
-                      → {liveAnalysis.discountPct}% Off = {formatKES(liveAnalysis.basePrice)}
-                      {firstDiscountReason ? ` (${firstDiscountReason})` : ''}
-                      {firstDiscountEndsAt ? ` • ${firstDiscountEndsAt}` : ''}
-                    </div>
-                  )}
-                  <div className="font-bold text-emerald-800">
-                    {prodName || 'Product'}: {liveAnalysis.sizeSummary}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-600">
-                  Initial Stock Availability Level:
-                </label>
-                <div className="grid grid-cols-4 gap-1">
-                  {[
-                    ['large', 'Large Stock'],
-                    ['medium', 'Medium Stock'],
-                    ['low', 'Low Stock'],
-                    ['out', 'Out of Stock']
-                  ].map(([tId, tLabel]) => (
-                    <button
-                      key={tId}
-                      type="button"
-                      onClick={() => {
-                        setProdStockTier(tId);
-                        setProdStock(
-                          tId === 'large'
-                            ? '40'
-                            : tId === 'medium'
-                            ? '15'
-                            : tId === 'low'
-                            ? '4'
-                            : '0'
-                        );
-                      }}
-                      className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
-                        prodStockTier === tId
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      {tLabel}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
-              >
-                Confirm &amp; Post Product
-              </button>
-            </form>
+            </button>
           </div>
 
-          <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-extrabold">
-                Your Categorized Products, Prices &amp; Discounts ({shop?.products?.length || 0})
-              </h3>
+          {/* SECTION A: ADD PRODUCTS & AI PHOTO DETECTOR */}
+          {studioSection === 'add' && (
+            <div className="max-w-3xl mx-auto">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!prodName.trim() || liveAnalysis.basePrice <= 0) return;
+                  const units =
+                    prodStockTier === 'out'
+                      ? 0
+                      : Math.max(
+                          1,
+                          Number(
+                            prodStock ||
+                              (prodStockTier === 'large'
+                                ? 40
+                                : prodStockTier === 'medium'
+                                ? 15
+                                : 4)
+                          )
+                        );
+                  const resolvedCategory =
+                    prodCategory.trim() ||
+                    detectGeneralProductCategory(prodName, prodDescriptionText) ||
+                    'General Items';
 
-              {shop?.products?.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const allIds = shop.products.map((p) => p.id);
-                      setBulkSelectedProdIds(
-                        bulkSelectedProdIds.length === allIds.length ? [] : allIds
+                  const existingSameProduct = (shop?.products || []).find(
+                    (p) => p.name.trim().toLowerCase() === prodName.trim().toLowerCase()
+                  );
+
+                  if (existingSameProduct && onUpdateProduct) {
+                    const prevTiers =
+                      Array.isArray(existingSameProduct.sizeTiers) &&
+                      existingSameProduct.sizeTiers.length > 0
+                        ? [...existingSameProduct.sizeTiers]
+                        : [
+                            {
+                              size: 'Standard Unit',
+                              price: existingSameProduct.price,
+                              image: existingSameProduct.image || ''
+                            }
+                          ];
+
+                    const mergedTiers = [...prevTiers];
+                    liveAnalysis.sizeTiers.forEach((nt) => {
+                      const idx = mergedTiers.findIndex(
+                        (ot) => ot.size.toLowerCase() === nt.size.toLowerCase()
                       );
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 text-sky-700" />
-                    {bulkSelectedProdIds.length === shop.products.length
-                      ? 'Unselect All'
-                      : `Select All (${shop.products.length})`}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (bulkSelectedProdIds.length === 0) {
-                        setBulkSelectedProdIds(shop.products.map((p) => p.id));
+                      if (idx >= 0) {
+                        mergedTiers[idx] = {
+                          ...mergedTiers[idx],
+                          ...nt,
+                          image: nt.image || mergedTiers[idx].image
+                        };
+                      } else {
+                        mergedTiers.push(nt);
                       }
-                      setBulkDiscountModalOpen(true);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Percent className="w-3.5 h-3.5" />
-                    Apply Discount ({bulkSelectedProdIds.length || shop.products.length} Items)
-                  </button>
+                    });
+
+                    onUpdateProduct(existingSameProduct.id, {
+                      sizeTiers: mergedTiers,
+                      image: existingSameProduct.image || liveAnalysis.primaryImage,
+                      conversionNote: mergedTiers
+                        .map((t) => `${t.size} @ ${formatKES(t.price)}`)
+                        .join(' • ')
+                    });
+
+                    if (onTriggerSuccessRedirect) {
+                      onTriggerSuccessRedirect(
+                        `Added new size options to "${existingSameProduct.name}"!`,
+                        () => setStudioSection('catalogue')
+                      );
+                    }
+                  } else {
+                    const hasFirstDiscount = liveAnalysis.discountPct > 0;
+                    onAddProduct({
+                      name: prodName.trim(),
+                      productCategory: resolvedCategory,
+                      price: liveAnalysis.basePrice,
+                      originalPrice: hasFirstDiscount ? liveAnalysis.rawBasePrice : undefined,
+                      discountPercent: liveAnalysis.discountPct,
+                      discountLabel: hasFirstDiscount ? `SAVE ${liveAnalysis.discountPct}%` : '',
+                      discountReason: hasFirstDiscount ? firstDiscountReason.trim() : '',
+                      discountEndsAt: hasFirstDiscount ? firstDiscountEndsAt.trim() : '',
+                      sizeTiers: liveAnalysis.sizeTiers,
+                      conversionNote: liveAnalysis.sizeSummary,
+                      deliveryPolicyText: liveAnalysis.deliverySummary,
+                      stockTier: prodStockTier,
+                      stock: units,
+                      image: liveAnalysis.primaryImage
+                    });
+
+                    if (onTriggerSuccessRedirect) {
+                      onTriggerSuccessRedirect(
+                        `Product "${prodName.trim()}" Categorized under "${resolvedCategory}" & Published!`,
+                        () => setStudioSection('catalogue')
+                      );
+                    }
+                  }
+
+                  setProdName('');
+                  setProdCategory('');
+                  setProdDescriptionText('');
+                  setProdVariants([]);
+                  setProdDeliveryText('Free delivery within town, Buyer caters outside');
+                  setProdStockTier('large');
+                  setProdStock('40');
+                  setProdImage('');
+                  setPhotoScanBanner('');
+                  setFirstDiscountPct('');
+                  setFirstDiscountReason('');
+                  setFirstDiscountEndsAt('');
+                  setVoiceTranscript('');
+                  setVoiceStatus('');
+                }}
+                className="bg-white rounded-2xl border p-5 sm:p-6 space-y-4 shadow-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-950">
+                      Add Product to Your Shop Catalogue
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Choose AI Photo Detector, Voice Note, or Manual Entry.
+                    </p>
+                  </div>
+                  <div className="flex rounded-xl border p-1 bg-slate-50 text-[11px] font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => setEntryMode('photo')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                        entryMode === 'photo' ? 'bg-emerald-700 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      AI Photo Detect
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEntryMode('voice')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                        entryMode === 'voice' ? 'bg-sky-700 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Voice Note
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEntryMode('type')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                        entryMode === 'type' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Manual Type
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
 
-            {shop?.products?.length > 0 && (() => {
-              const sellerCats = [
-                'ALL',
-                ...Array.from(
-                  new Set(
-                    shop.products.map(
-                      (item) =>
-                        item.productCategory ||
-                        detectProductCategory(item.name, item.conversionNote) ||
-                        'General Items'
-                    )
-                  )
-                )
-              ];
-              return (
-                <div className="flex flex-wrap gap-1.5 pb-2 border-b border-slate-100">
-                  {sellerCats.map((catName) => {
-                    const count =
-                      catName === 'ALL'
-                        ? shop.products.length
-                        : shop.products.filter(
-                            (item) =>
-                              (item.productCategory ||
-                                detectProductCategory(item.name, item.conversionNote) ||
-                                'General Items') === catName
-                          ).length;
-                    return (
-                      <button
-                        key={catName}
-                        type="button"
-                        onClick={() => setSellerInventoryCategoryFilter(catName)}
-                        className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
-                          sellerInventoryCategoryFilter === catName
-                            ? 'bg-sky-900 text-white'
-                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        {catName === 'ALL' ? `All Categories (${count})` : `${catName} (${count})`}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })()}
-
-            {!shop || shop.products.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
-                No products added yet. Tap <strong>Take Photo to Detect Details</strong> or{' '}
-                <strong>Upload Photo to Detect Details</strong> on the left!
-              </div>
-            ) : (() => {
-              const enrichedProducts = shop.products.map((p) => ({
-                ...p,
-                resolvedCat:
-                  p.productCategory ||
-                  detectProductCategory(p.name, p.conversionNote) ||
-                  'General Items'
-              }));
-
-              const visibleProducts =
-                sellerInventoryCategoryFilter === 'ALL'
-                  ? enrichedProducts
-                  : enrichedProducts.filter(
-                      (p) => p.resolvedCat === sellerInventoryCategoryFilter
-                    );
-
-              const groupedByCat = visibleProducts.reduce((acc, item) => {
-                if (!acc[item.resolvedCat]) acc[item.resolvedCat] = [];
-                acc[item.resolvedCat].push(item);
-                return acc;
-              }, {});
-
-              return Object.entries(groupedByCat).map(([groupTitle, groupItems]) => (
-                <div key={groupTitle} className="space-y-2.5">
-                  <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200">
-                    <span className="text-xs font-extrabold text-slate-900">
-                      📂 {groupTitle}
-                    </span>
-                    <span className="text-[10px] font-extrabold text-slate-600">
-                      {groupItems.length} {groupItems.length === 1 ? 'item' : 'items'}
-                    </span>
+                {/* ALWAYS VISIBLE: AI PHOTO PRODUCT DETAIL DETECTOR */}
+                <div className="p-4 rounded-xl bg-emerald-50 border-2 border-emerald-300 space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <ScanLine className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-extrabold text-emerald-950">
+                        AI Photo Product Detector — Auto-Fills Product Details
+                      </div>
+                      <p className="text-[11px] text-emerald-900 leading-snug mt-0.5">
+                        Snap or upload a product photo. Smart Trolley AI reads the{' '}
+                        <strong>Product Name, General Category (e.g. Rice, Beans, Tissue Papers)</strong>{' '}
+                        and <strong>Pack Quantity/Size</strong> automatically so you only enter the price!
+                      </p>
+                    </div>
                   </div>
 
-                  {groupItems.map((p) => {
-                    const delta = Number(stockDeltas[p.id] || 1);
-                    const st = getStockLabel(p);
-                    const hasDiscount = Number(p.originalPrice || 0) > Number(p.price || 0);
-                    const isBulkChecked = bulkSelectedProdIds.includes(p.id);
-                    return (
-                      <div key={p.id} className="p-3.5 rounded-xl border space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      ref={prodCamRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => handleMainProductPhotoScan(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={isScanningPhoto}
+                      onClick={() => prodCamRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                      {isScanningPhoto ? 'Detecting Details...' : 'Take Photo to Detect Details'}
+                    </button>
+
+                    <input
+                      ref={prodGalRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleMainProductPhotoScan(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={isScanningPhoto}
+                      onClick={() => prodGalRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      {isScanningPhoto ? 'Reading Photo...' : 'Upload Photo to Detect Details'}
+                    </button>
+
+                    {prodImage && (
+                      <img
+                        src={prodImage}
+                        alt="Detected Product"
+                        className="w-12 h-12 rounded-xl object-contain bg-white border-2 border-emerald-600"
+                      />
+                    )}
+                  </div>
+
+                  {photoScanBanner && (
+                    <div className="text-[11px] font-extrabold text-emerald-950 bg-white px-3 py-2 rounded-xl border border-emerald-400">
+                      {photoScanBanner}
+                    </div>
+                  )}
+                </div>
+
+                {entryMode === 'voice' && (
+                  <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-sky-950">
+                        Speak product &amp; pack prices — e.g. &ldquo;Daawat Basmati Rice 1kg at
+                        220, 5kg at 1100&rdquo;:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleToggleVoiceRecord}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
+                          isRecordingVoice
+                            ? 'bg-rose-600 text-white animate-pulse'
+                            : 'bg-sky-700 hover:bg-sky-600 text-white'
+                        }`}
+                      >
+                        {isRecordingVoice ? (
+                          <>
+                            <Square className="w-3.5 h-3.5" /> Stop Voice
+                          </>
+                        ) : (
+                          <>
+                            <Mic className="w-3.5 h-3.5" /> Record Voice
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {voiceStatus && (
+                      <div className="text-[11px] font-semibold text-sky-900">{voiceStatus}</div>
+                    )}
+                    {voiceTranscript && (
+                      <div className="text-[11px] text-slate-700 italic bg-white/80 p-2 rounded-lg border border-sky-100">
+                        Heard: &ldquo;{voiceTranscript}&rdquo;
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Product Name (Brand + Item) *
+                    </label>
+                    <input
+                      required
+                      value={prodName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setProdName(val);
+                        const autoCat = detectGeneralProductCategory(val, prodDescriptionText);
+                        if (autoCat) setProdCategory(autoCat);
+                      }}
+                      placeholder="e.g. Daawat Basmati Rice or Rosecoco Beans *"
+                      className="w-full px-3 py-2 text-xs border rounded-xl font-bold"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] mb-1">
+                      <span className="font-bold text-slate-600">
+                        General Category (e.g. Rice, Beans) *
+                      </span>
+                      {detectGeneralProductCategory(prodName, prodDescriptionText) && (
+                        <span className="font-extrabold text-emerald-700">
+                          Detected: {detectGeneralProductCategory(prodName, prodDescriptionText)}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      value={prodCategory}
+                      onChange={(e) => setProdCategory(e.target.value)}
+                      placeholder="e.g. Rice, Beans, Tissue Papers, Cooking Oil..."
+                      list="st-seller-prod-categories"
+                      className="w-full px-3 py-2 text-xs border border-sky-200 bg-sky-50/40 rounded-xl font-extrabold text-slate-900"
+                    />
+                    <datalist id="st-seller-prod-categories">
+                      {Array.from(
+                        new Set([
+                          'Rice',
+                          'Beans',
+                          'Lentils & Green Grams',
+                          'Tissue Papers',
+                          'Cooking Oil',
+                          'Maize Flour',
+                          'Wheat Flour',
+                          'Sugar',
+                          'Salt',
+                          'Milk',
+                          'Bread',
+                          'Tea & Coffee',
+                          'Beverages & Water',
+                          'Soaps & Detergents',
+                          'Electronics',
+                          'Clothing & Shoes',
+                          ...(shop?.products || [])
+                            .map((item) => item.productCategory)
+                            .filter(Boolean)
+                        ])
+                      ).map((catOpt) => (
+                        <option key={catOpt} value={catOpt} />
+                      ))}
+                    </datalist>
+                  </div>
+                </div>
+
+                <textarea
+                  rows={2}
+                  required={prodVariants.length === 0}
+                  value={prodDescriptionText}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setProdDescriptionText(val);
+                    const parsed = extractSizeTiersFromText(prodName, val);
+                    if (parsed.length > 0) {
+                      syncParsedTiersToVariantRows(parsed);
+                    }
+                  }}
+                  placeholder="Type or speak pack sizes & prices e.g. 1kg @ 220, 2kg @ 430, 5kg @ 1050 *"
+                  className="w-full px-3 py-2 text-xs border rounded-xl font-medium"
+                />
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
+                      <Layers className="w-3.5 h-3.5 text-sky-700" />
+                      Pack Sizes / Quantities &amp; Prices
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addVariantRow}
+                      className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Add Size
+                    </button>
+                  </div>
+
+                  {prodVariants.length === 0 ? (
+                    <p className="text-[10px] text-slate-500">
+                      Upload a product photo above to auto-detect pack size, or click{' '}
+                      <strong>+ Add Size</strong> to add different pack quantities &amp; prices.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {prodVariants.map((v, idx) => (
+                        <div
+                          key={v.id}
+                          className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <input
+                              required
+                              value={v.size}
+                              onChange={(e) => updateVariantRow(v.id, { size: e.target.value })}
+                              placeholder={
+                                idx === 0 ? 'e.g. 1kg Pack' : idx === 1 ? 'e.g. 2kg Pack' : 'e.g. 5kg Pack'
+                              }
+                              className="flex-1 px-2.5 py-1.5 text-xs border rounded-lg font-bold"
+                            />
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px] font-extrabold text-slate-500">KES</span>
+                              <input
+                                required
+                                type="number"
+                                value={v.price}
+                                onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
+                                placeholder="Price *"
+                                className="w-24 px-2 py-1.5 text-xs border-2 border-emerald-400 rounded-lg font-extrabold text-emerald-800"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removeVariantRow(v.id)}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Remove Pack Option"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                            <div className="flex items-center gap-1.5">
+                              <label className="px-2 py-1 rounded bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer">
+                                <Camera className="w-3 h-3" /> Camera
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  capture="environment"
+                                  onChange={async (e) => {
+                                    const f = e.target.files?.[0];
+                                    if (!f) return;
+                                    const url = await compressPhotoForVision(f, 768, 0.78);
+                                    updateVariantRow(v.id, { image: url });
+                                    const vis = await analyzeImageWithVisionApi(url);
+                                    if (vis?.quantitySize && !v.size.trim()) {
+                                      updateVariantRow(v.id, { size: vis.quantitySize });
+                                    }
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                              <label className="px-2 py-1 rounded border bg-slate-50 text-slate-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer">
+                                <ImageIcon className="w-3 h-3" /> Detect Size Photo
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={async (e) => {
+                                    const f = e.target.files?.[0];
+                                    if (!f) return;
+                                    const url = await compressPhotoForVision(f, 768, 0.78);
+                                    updateVariantRow(v.id, { image: url });
+                                    const vis = await analyzeImageWithVisionApi(url);
+                                    if (vis?.quantitySize && !v.size.trim()) {
+                                      updateVariantRow(v.id, { size: vis.quantitySize });
+                                    }
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+
+                            {v.image ? (
+                              <div className="flex items-center gap-1.5">
+                                <img
+                                  src={v.image}
+                                  alt={v.size}
+                                  className="w-10 h-10 rounded-lg object-contain bg-slate-100 border border-emerald-500"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => updateVariantRow(v.id, { image: '' })}
+                                  className="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer"
+                                >
+                                  Clear
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                Photo optional
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional First-Entry Discount */}
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                  <div className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1">
+                    <Percent className="w-3.5 h-3.5 text-amber-700" />
+                    Optional Launch / Promo Discount on This Item
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      max="95"
+                      value={firstDiscountPct}
+                      onChange={(e) => setFirstDiscountPct(e.target.value)}
+                      placeholder="Discount % (e.g. 20)"
+                      className="px-2.5 py-2 text-xs border rounded-lg bg-white font-extrabold"
+                    />
+                    <input
+                      value={firstDiscountReason}
+                      onChange={(e) => setFirstDiscountReason(e.target.value)}
+                      placeholder="Why? e.g. Black November"
+                      className="px-2.5 py-2 text-xs border rounded-lg bg-white"
+                    />
+                    <input
+                      value={firstDiscountEndsAt}
+                      onChange={(e) => setFirstDiscountEndsAt(e.target.value)}
+                      placeholder="Ends? e.g. Nov 30 / 3 Days"
+                      className="px-2.5 py-2 text-xs border rounded-lg bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Delivery Rule *
+                    </label>
+                    <input
+                      required
+                      value={prodDeliveryText}
+                      onChange={(e) => setProdDeliveryText(e.target.value)}
+                      placeholder="Delivery rule e.g. Free within town, Buyer pays KES 150 outside *"
+                      className="w-full px-3 py-2 text-xs border rounded-xl"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Initial Stock Availability Level:
+                    </label>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        ['large', 'Large'],
+                        ['medium', 'Medium'],
+                        ['low', 'Low'],
+                        ['out', 'Out']
+                      ].map(([tId, tLabel]) => (
+                        <button
+                          key={tId}
+                          type="button"
+                          onClick={() => {
+                            setProdStockTier(tId);
+                            setProdStock(
+                              tId === 'large'
+                                ? '40'
+                                : tId === 'medium'
+                                ? '15'
+                                : tId === 'low'
+                                ? '4'
+                                : '0'
+                            );
+                          }}
+                          className={`py-2 px-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                            prodStockTier === tId
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          {tLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {liveAnalysis.basePrice > 0 && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] space-y-1 text-emerald-950">
+                    <div className="font-extrabold">
+                      Live Preview — Category:{' '}
+                      <span className="text-emerald-800">
+                        {prodCategory.trim() ||
+                          detectGeneralProductCategory(prodName, prodDescriptionText) ||
+                          'General Items'}
+                      </span>
+                    </div>
+                    {liveAnalysis.discountPct > 0 && (
+                      <div className="text-amber-900 font-extrabold">
+                        Original:{' '}
+                        <span className="line-through">{formatKES(liveAnalysis.rawBasePrice)}</span>{' '}
+                        → {liveAnalysis.discountPct}% Off = {formatKES(liveAnalysis.basePrice)}
+                      </div>
+                    )}
+                    <div className="font-bold text-emerald-800">
+                      {prodName || 'Product'}: {liveAnalysis.sizeSummary}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Confirm &amp; Publish Product to Catalogue
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* SECTION B: ORGANIZED SHOP CATALOGUE & STOCK */}
+          {studioSection === 'catalogue' && (
+            <div className="bg-white rounded-2xl border p-5 space-y-4 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-950">
+                    Organized Shop Catalogue ({shop?.products?.length || 0} Items)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Items are grouped under their general commodity category (Rice, Beans, Tissue
+                    Papers, etc.) so buyers can browse and filter easily.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStudioSection('add')}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Product
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStudioSection('discounts')}
+                    className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Percent className="w-3.5 h-3.5" /> Manage Discounts
+                  </button>
+                </div>
+              </div>
+
+              {shop?.products?.length > 0 && (() => {
+                const sellerCats = [
+                  'ALL',
+                  ...Array.from(
+                    new Set(
+                      shop.products.map(
+                        (item) =>
+                          detectGeneralProductCategory(item.name, item.conversionNote) ||
+                          item.productCategory ||
+                          'General Items'
+                      )
+                    )
+                  )
+                ];
+                return (
+                  <div className="flex flex-wrap gap-1.5 pb-2 border-b border-slate-100">
+                    {sellerCats.map((catName) => {
+                      const count =
+                        catName === 'ALL'
+                          ? shop.products.length
+                          : shop.products.filter(
+                              (item) =>
+                                (detectGeneralProductCategory(item.name, item.conversionNote) ||
+                                  item.productCategory ||
+                                  'General Items') === catName
+                            ).length;
+                      return (
+                        <button
+                          key={catName}
+                          type="button"
+                          onClick={() => setSellerInventoryCategoryFilter(catName)}
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold cursor-pointer ${
+                            sellerInventoryCategoryFilter === catName
+                              ? 'bg-sky-900 text-white'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          {catName === 'ALL' ? `All Categories (${count})` : `${catName} (${count})`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {!shop || shop.products.length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl space-y-2">
+                  <div>Your shop catalogue is empty.</div>
+                  <button
+                    type="button"
+                    onClick={() => setStudioSection('add')}
+                    className="px-4 py-2 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer"
+                  >
+                    + Add Your First Product Now
+                  </button>
+                </div>
+              ) : (() => {
+                const enrichedProducts = shop.products.map((p) => ({
+                  ...p,
+                  resolvedCat:
+                    detectGeneralProductCategory(p.name, p.conversionNote) ||
+                    p.productCategory ||
+                    'General Items'
+                }));
+
+                const visibleProducts =
+                  sellerInventoryCategoryFilter === 'ALL'
+                    ? enrichedProducts
+                    : enrichedProducts.filter(
+                        (p) => p.resolvedCat === sellerInventoryCategoryFilter
+                      );
+
+                const groupedByCat = visibleProducts.reduce((acc, item) => {
+                  if (!acc[item.resolvedCat]) acc[item.resolvedCat] = [];
+                  acc[item.resolvedCat].push(item);
+                  return acc;
+                }, {});
+
+                return Object.entries(groupedByCat).map(([groupTitle, groupItems]) => (
+                  <div key={groupTitle} className="space-y-3">
+                    <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-100 border border-slate-200">
+                      <span className="text-xs font-extrabold text-slate-900">
+                        📂 {groupTitle}
+                      </span>
+                      <span className="text-[10px] font-extrabold text-slate-600">
+                        {groupItems.length} {groupItems.length === 1 ? 'item' : 'items'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {groupItems.map((p) => {
+                        const delta = Number(stockDeltas[p.id] || 1);
+                        const st = getStockLabel(p);
+                        const hasDiscount = Number(p.originalPrice || 0) > Number(p.price || 0);
+                        return (
+                          <div
+                            key={p.id}
+                            className="p-3.5 rounded-xl border border-slate-200 flex flex-col justify-between space-y-2.5 bg-white"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-center gap-3">
+                                {p.image && (
+                                  <img
+                                    src={p.image}
+                                    alt={p.name}
+                                    className="w-14 h-14 rounded-lg object-contain bg-slate-50 border shrink-0"
+                                  />
+                                )}
+                                <div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs font-extrabold">{p.name}</span>
+                                    <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-900 border border-sky-200 text-[9px] font-extrabold">
+                                      {groupTitle}
+                                    </span>
+                                    {hasDiscount && (
+                                      <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">
+                                        {p.discountLabel || 'DISCOUNT'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-emerald-800 font-bold flex flex-wrap items-center gap-2 mt-0.5">
+                                    {hasDiscount && (
+                                      <span className="line-through text-slate-400">
+                                        {formatKES(p.originalPrice)}
+                                      </span>
+                                    )}
+                                    <span>
+                                      {p.conversionNote || `${formatKES(p.price)}`} •{' '}
+                                      <span className={st.cls}>{st.label}</span>
+                                    </span>
+                                  </div>
+                                  {hasDiscount && (p.discountReason || p.discountEndsAt) && (
+                                    <div className="text-[10px] font-extrabold text-amber-800 mt-0.5">
+                                      🎉 {p.discountReason || 'Promo Offer'}
+                                      {p.discountEndsAt ? ` • ${p.discountEndsAt}` : ''}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 1 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {p.sizeTiers.map((t, i) => (
+                                  <div
+                                    key={`${p.id}-tier-${i}`}
+                                    className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border text-[10px] font-bold"
+                                  >
+                                    {t.image && (
+                                      <img
+                                        src={t.image}
+                                        alt={t.size}
+                                        className="w-5 h-5 rounded object-contain bg-white border"
+                                      />
+                                    )}
+                                    <span>
+                                      {t.size}:{' '}
+                                      {Number(t.originalPrice || 0) > Number(t.price || 0) && (
+                                        <span className="line-through text-slate-400 mr-1">
+                                          {formatKES(t.originalPrice)}
+                                        </span>
+                                      )}
+                                      <strong className="text-emerald-800">
+                                        {formatKES(t.price)}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap gap-1">
+                              {[
+                                ['large', 'Large Stock', 'bg-emerald-700 text-white border-emerald-700', 'border-emerald-300 bg-emerald-50 text-emerald-900'],
+                                ['medium', 'Medium Stock', 'bg-amber-500 text-slate-950 border-amber-500', 'border-amber-300 bg-amber-50 text-amber-900'],
+                                ['low', 'Low Stock', 'bg-orange-600 text-white border-orange-600', 'border-orange-300 bg-orange-50 text-orange-900'],
+                                ['out', 'Out of Stock', 'bg-rose-700 text-white border-rose-700', 'border-rose-300 bg-rose-50 text-rose-900']
+                              ].map(([tKey, tName, activeCls, idleCls]) => (
+                                <button
+                                  key={tKey}
+                                  type="button"
+                                  onClick={() => handleSetTier(p.id, tKey)}
+                                  className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
+                                    st.tier === tKey ? activeCls : idleCls
+                                  }`}
+                                >
+                                  {tName}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs">
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAddingSizeToProd(p);
+                                    setExtraSizeLabel('');
+                                    setExtraSizePrice('');
+                                    setExtraSizeImage('');
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-800 text-slate-900 hover:text-white border text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" /> Add Size
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openPriceDiscountModal(p)}
+                                  className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-700 text-sky-900 hover:text-white border border-sky-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Tag className="w-3 h-3" /> Price / Discount
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
+                                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={delta}
+                                  onChange={(e) =>
+                                    setStockDeltas({ ...stockDeltas, [p.id]: Number(e.target.value) })
+                                  }
+                                  className="w-12 px-1.5 py-1 text-xs border rounded-lg text-center font-bold"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => onAdjustStock(p.id, -delta)}
+                                  className="px-2 py-1 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold cursor-pointer"
+                                >
+                                  - Sale
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onAdjustStock(p.id, delta)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold cursor-pointer"
+                                >
+                                  + Stock
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          )}
+
+          {/* SECTION C: DEDICATED DISCOUNTS & BLACK NOVEMBER COMPONENT */}
+          {studioSection === 'discounts' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Left: Bulk / Campaign Discount Calculator */}
+              <div className="lg:col-span-5">
+                <form
+                  onSubmit={handleApplyBulkDiscount}
+                  className="bg-white rounded-2xl border p-5 space-y-3.5 text-xs shadow-2xs"
+                >
+                  <div className="border-b pb-2.5">
+                    <h3 className="text-sm font-extrabold text-slate-950 flex items-center gap-1.5">
+                      <Percent className="w-4 h-4 text-amber-600" />
+                      Campaign &amp; Bulk Discount Calculator
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Tick specific products on the right (or leave all selected), enter a %
+                      discount (e.g. <code>20</code>), and Smart Trolley calculates all new prices
+                      automatically. Set <code>0</code> to clear discounts.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                      Discount Percentage (%) *
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      max="95"
+                      value={bulkDiscountPct}
+                      onChange={(e) => setBulkDiscountPct(e.target.value)}
+                      placeholder="e.g. 20"
+                      className="w-full px-3 py-2 border-2 border-amber-400 rounded-xl font-extrabold text-sm"
+                    />
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {[10, 15, 20, 25, 30, 50, 0].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setBulkDiscountPct(String(preset))}
+                          className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-600 text-amber-950 hover:text-white border border-amber-200 text-[10px] font-extrabold cursor-pointer"
+                        >
+                          {preset === 0 ? 'Clear (0%)' : `-${preset}%`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                      Optional Reason / Offer Name
+                    </label>
+                    <input
+                      value={bulkDiscountReason}
+                      onChange={(e) => setBulkDiscountReason(e.target.value)}
+                      placeholder="e.g. Black November Offer, End-Month Clearance..."
+                      className="w-full px-3 py-2 border rounded-xl font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                      Optional End Date / Duration (Leave blank to stay until changed)
+                    </label>
+                    <input
+                      value={bulkDiscountEndsAt}
+                      onChange={(e) => setBulkDiscountEndsAt(e.target.value)}
+                      placeholder="e.g. Ends Sunday 8:00 PM or Valid for 5 Days"
+                      className="w-full px-3 py-2 border rounded-xl font-medium"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer"
+                  >
+                    Apply {bulkDiscountPct || 0}% Discount to{' '}
+                    {bulkSelectedProdIds.length || shop?.products?.length || 0} Products
+                  </button>
+                </form>
+              </div>
+
+              {/* Right: Select One, Multiple, or All Products for Discounts */}
+              <div className="lg:col-span-7 bg-white rounded-2xl border p-5 space-y-3.5 text-xs shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                  <div>
+                    <h4 className="text-sm font-extrabold">
+                      Select Products for Discount ({bulkSelectedProdIds.length} Selected)
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Click any product&apos;s <strong>Edit Single Price / %</strong> button to
+                      calculate a single item&apos;s discount (e.g. KES 900 → 20% off = KES 720).
+                    </p>
+                  </div>
+
+                  {shop?.products?.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = shop.products.map((p) => p.id);
+                        setBulkSelectedProdIds(
+                          bulkSelectedProdIds.length === allIds.length ? [] : allIds
+                        );
+                      }}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5 text-sky-700" />
+                      {bulkSelectedProdIds.length === shop.products.length
+                        ? 'Unselect All'
+                        : `Select All (${shop.products.length})`}
+                    </button>
+                  )}
+                </div>
+
+                {!shop || shop.products.length === 0 ? (
+                  <div className="p-8 text-center text-slate-500 border border-dashed rounded-xl">
+                    Add products first in <strong>2. Add Products</strong> to apply discounts.
+                  </div>
+                ) : (
+                  <div className="divide-y">
+                    {shop.products.map((p) => {
+                      const checked = bulkSelectedProdIds.includes(p.id);
+                      const hasDiscount = Number(p.originalPrice || 0) > Number(p.price || 0);
+                      const genCat =
+                        detectGeneralProductCategory(p.name, p.conversionNote) ||
+                        p.productCategory ||
+                        'General Items';
+                      return (
+                        <div
+                          key={p.id}
+                          className="py-3 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <label className="flex items-center gap-3 cursor-pointer">
                             <input
                               type="checkbox"
-                              checked={isBulkChecked}
+                              checked={checked}
                               onChange={() => toggleBulkSelectProd(p.id)}
-                              title="Select product for bulk discount"
                               className="w-4 h-4 cursor-pointer"
                             />
                             {p.image && (
                               <img
                                 src={p.image}
                                 alt={p.name}
-                                className="w-14 h-14 rounded-lg object-contain bg-slate-50 border"
+                                className="w-11 h-11 rounded-lg object-contain bg-slate-50 border"
                               />
                             )}
                             <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-extrabold">{p.name}</span>
-                                <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-900 border border-sky-200 text-[9px] font-extrabold">
-                                  {groupTitle}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-extrabold text-slate-950">{p.name}</span>
+                                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold">
+                                  {genCat}
                                 </span>
                                 {hasDiscount && (
                                   <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">
-                                    {p.discountLabel || 'DISCOUNT ACTIVE'}
+                                    {p.discountLabel}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-emerald-800 font-bold flex flex-wrap items-center gap-2 mt-0.5">
+                              <div className="text-[11px] font-bold text-emerald-800 mt-0.5">
                                 {hasDiscount && (
-                                  <span className="line-through text-slate-400">
+                                  <span className="line-through text-slate-400 mr-1.5">
                                     {formatKES(p.originalPrice)}
                                   </span>
                                 )}
-                                <span>
-                                  {p.conversionNote || `${formatKES(p.price)}`} •{' '}
-                                  <span className={st.cls}>{st.label}</span>
-                                </span>
+                                {formatKES(p.price)}
+                                {hasDiscount && p.discountReason ? ` • ${p.discountReason}` : ''}
+                                {hasDiscount && p.discountEndsAt ? ` (${p.discountEndsAt})` : ''}
                               </div>
-                              {hasDiscount && (p.discountReason || p.discountEndsAt) && (
-                                <div className="text-[10px] font-extrabold text-amber-800 mt-0.5">
-                                  🎉 {p.discountReason || 'Promo Offer'}
-                                  {p.discountEndsAt ? ` • ${p.discountEndsAt}` : ''}
-                                </div>
-                              )}
                             </div>
-                          </div>
+                          </label>
 
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAddingSizeToProd(p);
-                                setExtraSizeLabel('');
-                                setExtraSizePrice('');
-                                setExtraSizeImage('');
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-800 text-slate-900 hover:text-white border border-slate-300 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
-                            >
-                              <Plus className="w-3 h-3" /> Add Size Photo
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openPriceDiscountModal(p)}
-                              className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-700 text-sky-900 hover:text-white border border-sky-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
-                            >
-                              <Tag className="w-3 h-3" /> Price &amp; Discount
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteProduct && onDeleteProduct(p.id)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition"
-                            >
-                              <Trash2 className="w-3 h-3" /> Remove
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openPriceDiscountModal(p)}
+                            className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-700 text-sky-900 hover:text-white border border-sky-200 text-[11px] font-extrabold cursor-pointer transition"
+                          >
+                            Edit Single Price / %
+                          </button>
                         </div>
-
-                        {Array.isArray(p.sizeTiers) && p.sizeTiers.length > 1 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {p.sizeTiers.map((t, i) => (
-                              <div
-                                key={`${p.id}-tier-${i}`}
-                                className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border text-[10px] font-bold"
-                              >
-                                {t.image && (
-                                  <img
-                                    src={t.image}
-                                    alt={t.size}
-                                    className="w-6 h-6 rounded object-contain bg-white border"
-                                  />
-                                )}
-                                <span>
-                                  {t.size}:{' '}
-                                  {Number(t.originalPrice || 0) > Number(t.price || 0) && (
-                                    <span className="line-through text-slate-400 mr-1">
-                                      {formatKES(t.originalPrice)}
-                                    </span>
-                                  )}
-                                  <strong className="text-emerald-800">{formatKES(t.price)}</strong>
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap gap-1">
-                          {[
-                            ['large', 'Large Stock', 'bg-emerald-700 text-white border-emerald-700', 'border-emerald-300 bg-emerald-50 text-emerald-900'],
-                            ['medium', 'Medium Stock', 'bg-amber-500 text-slate-950 border-amber-500', 'border-amber-300 bg-amber-50 text-amber-900'],
-                            ['low', 'Low Stock', 'bg-orange-600 text-white border-orange-600', 'border-orange-300 bg-orange-50 text-orange-900'],
-                            ['out', 'Out of Stock', 'bg-rose-700 text-white border-rose-700', 'border-rose-300 bg-rose-50 text-rose-900']
-                          ].map(([tKey, tName, activeCls, idleCls]) => (
-                            <button
-                              key={tKey}
-                              type="button"
-                              onClick={() => handleSetTier(p.id, tKey)}
-                              className={`px-2 py-1 rounded text-[10px] font-extrabold border cursor-pointer ${
-                                st.tier === tKey ? activeCls : idleCls
-                              }`}
-                            >
-                              {tName}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs">
-                          <div className="flex items-center gap-1.5">
-                            <span>Qty:</span>
-                            <input
-                              type="number"
-                              min={1}
-                              value={delta}
-                              onChange={(e) =>
-                                setStockDeltas({ ...stockDeltas, [p.id]: Number(e.target.value) })
-                              }
-                              className="w-16 px-2 py-1 text-xs border rounded-lg text-center font-bold"
-                            />
-                          </div>
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onAdjustStock(p.id, -delta)}
-                              className="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-950 text-[11px] font-extrabold cursor-pointer"
-                            >
-                              - Physical Sale
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onAdjustStock(p.id, delta)}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold cursor-pointer"
-                            >
-                              + Restock
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ));
-            })()}
-          </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* SINGLE PRODUCT PRICE & % DISCOUNT CALCULATOR MODAL */}
           {editingPriceProd && (
@@ -2315,7 +2655,7 @@ export default function SellerWorkspace({
 
                 <div className="space-y-1">
                   <span className="block text-[10px] font-bold text-slate-500">
-                    Quick % Discount Buttons (Click to calculate instantly):
+                    Quick % Discount Buttons:
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {[5, 10, 15, 20, 25, 30, 50].map((pct) => (
@@ -2335,7 +2675,7 @@ export default function SellerWorkspace({
                   <input
                     value={editDiscountReason}
                     onChange={(e) => setEditDiscountReason(e.target.value)}
-                    placeholder="Optional: Why are you giving this discount? (e.g. Black November, End-Month Sale)"
+                    placeholder="Optional: Why are you giving this discount? (e.g. Black November)"
                     className="w-full px-3 py-2 border rounded-xl font-medium"
                   />
                   <input
@@ -2396,82 +2736,6 @@ export default function SellerWorkspace({
             </div>
           )}
 
-          {/* BULK DISCOUNT MODAL */}
-          {bulkDiscountModalOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
-              <form
-                onSubmit={handleApplyBulkDiscount}
-                className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 text-xs"
-              >
-                <div className="flex justify-between items-center border-b pb-2.5">
-                  <h4 className="text-sm font-extrabold">
-                    Bulk Discount ({bulkSelectedProdIds.length} Selected Products)
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() => setBulkDiscountModalOpen(false)}
-                    className="font-bold text-slate-500 cursor-pointer"
-                  >
-                    Close
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-slate-600">
-                  Enter a percentage discount (or <code>0</code> to remove discounts) and Smart
-                  Trolley will automatically calculate the new discounted prices for all{' '}
-                  <strong>{bulkSelectedProdIds.length} selected items</strong> at once.
-                </p>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                    Percentage Discount to Apply (%) *
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    max="95"
-                    value={bulkDiscountPct}
-                    onChange={(e) => setBulkDiscountPct(e.target.value)}
-                    placeholder="e.g. 20"
-                    className="w-full px-3 py-2 border-2 border-amber-400 rounded-xl font-extrabold text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                    Optional Reason / Campaign Name
-                  </label>
-                  <input
-                    value={bulkDiscountReason}
-                    onChange={(e) => setBulkDiscountReason(e.target.value)}
-                    placeholder="e.g. Black November Mega Offer, Holiday Clearance..."
-                    className="w-full px-3 py-2 border rounded-xl"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                    Optional End Date / Duration (Leave blank to stay until changed)
-                  </label>
-                  <input
-                    value={bulkDiscountEndsAt}
-                    onChange={(e) => setBulkDiscountEndsAt(e.target.value)}
-                    placeholder="e.g. Ends Sunday 8:00 PM or Valid for 7 Days"
-                    className="w-full px-3 py-2 border rounded-xl"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-extrabold cursor-pointer"
-                >
-                  Apply {bulkDiscountPct || 0}% Discount to {bulkSelectedProdIds.length} Products Now
-                </button>
-              </form>
-            </div>
-          )}
-
           {/* ADD EXTRA QUANTITY / SIZE PHOTO TO EXISTING PRODUCT MODAL */}
           {addingSizeToProd && (
             <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
@@ -2522,7 +2786,7 @@ export default function SellerWorkspace({
                   required
                   value={extraSizeLabel}
                   onChange={(e) => setExtraSizeLabel(e.target.value)}
-                  placeholder="Pack / Quantity Size (Auto-detected from photo or type e.g. 10 Rolls Pack) *"
+                  placeholder="Pack / Quantity Size (Auto-detected from photo or type e.g. 5kg Bag) *"
                   className="w-full px-3 py-2 border rounded-xl font-bold"
                 />
 

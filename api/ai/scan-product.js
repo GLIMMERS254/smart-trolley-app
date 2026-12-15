@@ -1,5 +1,59 @@
 // Vercel Serverless Function: Real Product Photo Vision & Label OCR Analyzer
-// Reads printed brand name, product name, category, and pack size/quantity directly from uploaded product photos.
+// Detects Brand + Product Name, Pack Quantity/Size, and General Commodity Category ("Rice", "Beans", "Tissue Papers", etc. — NOT brand names).
+
+function classifyGeneralCommodity(text = '') {
+  const lower = String(text || '').toLowerCase();
+  if (!lower.trim()) return '';
+  if (/\b(?:rice|mchele|pishori|biryani|basmati|bismati|sindano|daawat|pearl)\b/.test(lower)) {
+    return 'Rice';
+  }
+  if (/\b(?:beans?|maharagwe|rosecoco|nyayo|wairimu|yellow\s*beans|red\s*kidney)\b/.test(lower)) {
+    return 'Beans';
+  }
+  if (/\b(?:green\s*grams?|ndengu|lentils?|kamande|peas|njahi)\b/.test(lower)) {
+    return 'Lentils & Green Grams';
+  }
+  if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|hannan|toilex|rosy)\b/.test(lower)) {
+    return 'Tissue Papers';
+  }
+  if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil|sunflower\s*oil)\b/.test(lower)) {
+    return 'Cooking Oil';
+  }
+  if (/\b(?:maize\s*flour|maize\s*meal|soko|pembe|jogoo|hostess|unga\s*wa\s*ugali)\b/.test(lower)) {
+    return 'Maize Flour';
+  }
+  if (/\b(?:wheat\s*flour|chapati\s*flour|exe|ajab|atta|baking\s*flour)\b/.test(lower)) {
+    return 'Wheat Flour';
+  }
+  if (/\b(?:sugar|sukari|kabras|mumias|butali|nzoia)\b/.test(lower)) {
+    return 'Sugar';
+  }
+  if (/\b(?:salt|chumvi|kensalt|kaysalt)\b/.test(lower)) {
+    return 'Salt';
+  }
+  if (/\b(?:milk|maziwa|brookside|tuzo|ilama|fresh\s*milk|lala)\b/.test(lower)) {
+    return 'Milk';
+  }
+  if (/\b(?:bread|mkate|supaloaf|broadways|festive)\b/.test(lower)) {
+    return 'Bread';
+  }
+  if (/\b(?:tea|majani|ketepa|fahari|coffee|nescafe|dormans)\b/.test(lower)) {
+    return 'Tea & Coffee';
+  }
+  if (/\b(?:soda|juice|water|minute\s*maid|del\s*monte|dasani|keringet|aquamist)\b/.test(lower)) {
+    return 'Beverages & Water';
+  }
+  if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik|persil|toss)\b/.test(lower)) {
+    return 'Soaps & Detergents';
+  }
+  if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|bulb|extension)\b/.test(lower)) {
+    return 'Electronics';
+  }
+  if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|skirt|blouse)\b/.test(lower)) {
+    return 'Clothing & Shoes';
+  }
+  return '';
+}
 
 function extractProductAndQuantityFromText(rawText = '') {
   const cleanLines = String(rawText || '')
@@ -39,9 +93,12 @@ function extractProductAndQuantityFromText(rawText = '') {
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
     .join(' ');
 
+  const generalCat = classifyGeneralCommodity(`${productName} ${fullText}`);
+
   return {
     productName,
     quantitySize,
+    category: generalCat,
     rawText: fullText.slice(0, 300)
   };
 }
@@ -73,7 +130,7 @@ export default async function handler(req, res) {
           {
             parts: [
               {
-                text: 'Look at this Kenyan shop product photo. Identify the exact Brand + Product Name (e.g. "Hanan Tissue Paper", "Elianto Cooking Oil", "Pishori Rice"), the Pack Size / Quantity visible on the package or count of items (e.g. "10 Rolls Pack", "Single Roll", "2 Litres", "1 Kg"), and the Product Category (e.g. "Tissue Papers", "Cooking Oils & Fats", "Rice & Cereals", "Beverages & Dairy", "Soaps & Detergents", "Electronics & Accessories"). Reply ONLY with valid JSON: {"productName":"...","quantitySize":"...","category":"..."}'
+                text: 'Look at this Kenyan shop product photo. Identify: 1) "productName": the full Brand + Product Name (e.g. "Daawat Basmati Rice", "Rosecoco Beans", "Hanan Tissue Paper"), 2) "quantitySize": the Pack Size / Quantity visible (e.g. "5kg", "1kg", "10 Rolls Pack", "2 Litres"), and 3) "category": ONLY the general commodity type—NEVER a brand name—such as "Rice", "Beans", "Tissue Papers", "Cooking Oil", "Maize Flour", "Wheat Flour", "Sugar", "Milk", "Soaps & Detergents", "Tea & Coffee", "Beverages & Water", "Electronics", or "Clothing & Shoes". Reply ONLY with valid JSON: {"productName":"...","quantitySize":"...","category":"..."}'
               },
               {
                 inline_data: {
@@ -110,19 +167,23 @@ export default async function handler(req, res) {
         const gData = await geminiRes.json();
         const rawJsonText = gData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
         const parsed = JSON.parse(rawJsonText);
-        if (parsed.productName || parsed.quantitySize) {
+        const pName = String(parsed.productName || '').trim();
+        const qSize = String(parsed.quantitySize || '').trim();
+        const rawCat = String(parsed.category || '').trim();
+        const generalCat = classifyGeneralCommodity(`${pName} ${rawCat}`) || rawCat;
+
+        if (pName || qSize) {
           return res.status(200).json({
             ok: true,
             provider: 'gemini_vision',
-            productName: String(parsed.productName || '').trim(),
-            quantitySize: String(parsed.quantitySize || '').trim(),
-            category: String(parsed.category || '').trim()
+            productName: pName,
+            quantitySize: qSize,
+            category: generalCat
           });
         }
       }
     }
 
-    // Fallback OCR Reader (Works automatically on every photo)
     const ocrKey = process.env.OCR_SPACE_API_KEY || 'helloworld';
     const formData = new URLSearchParams();
     formData.append('base64Image', imageBase64);
@@ -149,7 +210,7 @@ export default async function handler(req, res) {
           provider: 'label_ocr',
           productName: extracted.productName,
           quantitySize: extracted.quantitySize,
-          category: ''
+          category: extracted.category
         });
       }
     }
