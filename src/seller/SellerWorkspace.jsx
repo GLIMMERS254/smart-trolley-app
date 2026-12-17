@@ -180,6 +180,8 @@ export default function SellerWorkspace({
   const [prodStockTier, setProdStockTier] = useState('large');
   const [prodStock, setProdStock] = useState('40');
   const [prodImage, setProdImage] = useState('');
+  const [prodVideoUrl, setProdVideoUrl] = useState('');
+  const [prodVideoCaption, setProdVideoCaption] = useState('');
   const [isScanningPhoto, setIsScanningPhoto] = useState(false);
   const [photoScanBanner, setPhotoScanBanner] = useState('');
 
@@ -207,6 +209,10 @@ export default function SellerWorkspace({
   const [extraSizePrice, setExtraSizePrice] = useState('');
   const [extraSizeImage, setExtraSizeImage] = useState('');
   const [isScanningExtraSize, setIsScanningExtraSize] = useState(false);
+
+  const [videoModalProd, setVideoModalProd] = useState(null);
+  const [modalVideoUrl, setModalVideoUrl] = useState('');
+  const [modalVideoCaption, setModalVideoCaption] = useState('');
 
   const [activeThreadId, setActiveThreadId] = useState(shop?.id || '');
   const [replyText, setReplyText] = useState('');
@@ -267,6 +273,21 @@ export default function SellerWorkspace({
     if (!file) return;
     const compressed = await compressPhotoForVision(file, 640, 0.76);
     if (compressed) setter(compressed);
+  };
+
+  const handleVideoFileToDataUrl = (file, setter) => {
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      if (onTriggerSuccessRedirect) {
+        onTriggerSuccessRedirect('Please pick a short video under 15MB.');
+      }
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result) setter(String(reader.result));
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleMainProductPhotoScan = async (file) => {
@@ -1486,6 +1507,8 @@ export default function SellerWorkspace({
                     onUpdateProduct(existingSameProduct.id, {
                       sizeTiers: mergedTiers,
                       image: existingSameProduct.image || liveAnalysis.primaryImage,
+                      videoUrl: prodVideoUrl || existingSameProduct.videoUrl || '',
+                      videoCaption: prodVideoCaption.trim() || existingSameProduct.videoCaption || '',
                       conversionNote: mergedTiers
                         .map((t) => `${t.size} @ ${formatKES(t.price)}`)
                         .join(' • ')
@@ -1512,7 +1535,9 @@ export default function SellerWorkspace({
                       deliveryPolicyText: liveAnalysis.deliverySummary,
                       stockTier: prodStockTier,
                       stock: units,
-                      image: liveAnalysis.primaryImage
+                      image: liveAnalysis.primaryImage,
+                      videoUrl: prodVideoUrl || '',
+                      videoCaption: prodVideoCaption.trim() || ''
                     });
                     if (onTriggerSuccessRedirect) {
                       onTriggerSuccessRedirect(
@@ -1530,6 +1555,8 @@ export default function SellerWorkspace({
                   setProdStockTier('large');
                   setProdStock('40');
                   setProdImage('');
+                  setProdVideoUrl('');
+                  setProdVideoCaption('');
                   setPhotoScanBanner('');
                   setFirstDiscountPct('');
                   setFirstDiscountReason('');
@@ -1786,6 +1813,46 @@ export default function SellerWorkspace({
                   </div>
                 </div>
 
+                {/* Optional Product Tutorial Video / Reel */}
+                <div className="p-3.5 rounded-xl bg-slate-900 text-white border border-slate-700 space-y-2">
+                  <div className="text-[11px] font-extrabold text-emerald-300">
+                    Optional: Product Reel / How-to-Use Video
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold cursor-pointer">
+                      {prodVideoUrl ? 'Change Video Reel' : 'Upload / Record Video'}
+                      <input
+                        type="file"
+                        accept="video/*"
+                        onChange={(e) => handleVideoFileToDataUrl(e.target.files?.[0], setProdVideoUrl)}
+                        className="hidden"
+                      />
+                    </label>
+                    {prodVideoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setProdVideoUrl('')}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Remove Video
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    value={prodVideoCaption}
+                    onChange={(e) => setProdVideoCaption(e.target.value)}
+                    placeholder='Caption e.g. "How to connect this Smart TV to Wi-Fi"'
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-800 border border-slate-600 text-white placeholder:text-slate-400"
+                  />
+                  {prodVideoUrl && (
+                    <video
+                      src={prodVideoUrl}
+                      controls
+                      className="w-full max-h-40 rounded-lg bg-black mt-1"
+                    />
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
                     required
@@ -2021,6 +2088,17 @@ export default function SellerWorkspace({
                                   className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-700 text-sky-900 hover:text-white border border-sky-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
                                 >
                                   <Tag className="w-3 h-3" /> Price / Discount
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVideoModalProd(p);
+                                    setModalVideoUrl(p.videoUrl || '');
+                                    setModalVideoCaption(p.videoCaption || '');
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-emerald-700 text-emerald-300 hover:text-white border border-slate-700 text-[10px] font-extrabold cursor-pointer"
+                                >
+                                  {p.videoUrl ? 'Edit Video' : '+ Video'}
                                 </button>
                                 {hasDiscount && (
                                   <button
@@ -2359,6 +2437,86 @@ export default function SellerWorkspace({
                   className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold cursor-pointer"
                 >
                   Save Size
+                </button>
+              </form>
+            </div>
+          )}
+
+          {videoModalProd && (
+            <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!onUpdateProduct) return;
+                  onUpdateProduct(videoModalProd.id, {
+                    videoUrl: modalVideoUrl,
+                    videoCaption: modalVideoCaption.trim()
+                  });
+                  if (onTriggerSuccessRedirect) {
+                    onTriggerSuccessRedirect(
+                      modalVideoUrl
+                        ? `Video reel saved for "${videoModalProd.name}"!`
+                        : `Video removed from "${videoModalProd.name}"!`
+                    );
+                  }
+                  setVideoModalProd(null);
+                }}
+                className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 text-xs"
+              >
+                <div className="flex justify-between items-center border-b pb-2.5">
+                  <h4 className="text-sm font-extrabold">
+                    How-to-Use Video — {videoModalProd.name}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setVideoModalProd(null)}
+                    className="font-bold text-slate-500 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold cursor-pointer">
+                    {modalVideoUrl ? 'Replace Video' : 'Upload / Record Video'}
+                    <input
+                      type="file"
+                      accept="video/*"
+                      onChange={(e) => handleVideoFileToDataUrl(e.target.files?.[0], setModalVideoUrl)}
+                      className="hidden"
+                    />
+                  </label>
+                  {modalVideoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setModalVideoUrl('')}
+                      className="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold cursor-pointer"
+                    >
+                      Remove Video
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  value={modalVideoCaption}
+                  onChange={(e) => setModalVideoCaption(e.target.value)}
+                  placeholder='e.g. "How to connect this TV to Wi-Fi"'
+                  className="w-full px-3 py-2 border rounded-xl font-medium"
+                />
+
+                {modalVideoUrl && (
+                  <video
+                    src={modalVideoUrl}
+                    controls
+                    className="w-full max-h-56 rounded-xl bg-black"
+                  />
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold cursor-pointer"
+                >
+                  Save Video to Product &amp; Reels Feed
                 </button>
               </form>
             </div>
