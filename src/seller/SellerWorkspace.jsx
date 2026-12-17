@@ -962,6 +962,7 @@ export default function SellerWorkspace({
         <div className="flex flex-wrap gap-1.5">
           {[
             ['studio', 'Catalogue, Products & Discounts'],
+            ['reels', '▶ Reels & Videos'],
             ['profile', 'Shop Profile'],
             ['inbox', 'Customer Enquiries & Chat'],
             ['orders', `Orders & Dispatch (${orders.length})`],
@@ -984,6 +985,73 @@ export default function SellerWorkspace({
           First 30 Days Free Trial Active
         </span>
       </div>
+
+      {/* DEDICATED SELLER REELS & VIDEOS TAB */}
+      {tab === 'reels' && (
+        <div className="bg-white rounded-2xl border p-5 space-y-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <div>
+              <h3 className="text-base font-extrabold text-slate-950">
+                ▶ Product Reels &amp; How-to-Use Videos
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Attach a short video to any product below so buyers can watch it in the TikTok-style Reels feed.
+              </p>
+            </div>
+          </div>
+
+          {!shop || (shop.products || []).length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500 border border-dashed rounded-xl">
+              Add a product first in <strong>Catalogue, Products &amp; Discounts</strong> to attach a video reel.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {shop.products.map((p) => (
+                <div
+                  key={`seller-reel-${p.id}`}
+                  className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between space-y-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-950 truncate">{p.name}</span>
+                      <span className="text-[10px] font-extrabold text-emerald-700 shrink-0">
+                        {formatKES(p.price)}
+                      </span>
+                    </div>
+                    {p.videoUrl ? (
+                      <video
+                        src={p.videoUrl}
+                        controls
+                        className="w-full h-44 rounded-lg bg-black object-contain"
+                      />
+                    ) : (
+                      <div className="w-full h-32 rounded-lg bg-slate-200/80 border border-dashed border-slate-300 flex items-center justify-center text-[11px] font-bold text-slate-500">
+                        No Video Reel Yet
+                      </div>
+                    )}
+                    {p.videoCaption && (
+                      <p className="text-[11px] text-slate-600 line-clamp-2">{p.videoCaption}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('studio');
+                      setStudioSection('catalogue');
+                      setVideoModalProd(p);
+                      setModalVideoUrl(p.videoUrl || '');
+                      setModalVideoCaption(p.videoCaption || '');
+                    }}
+                    className="w-full py-2 rounded-xl bg-slate-900 hover:bg-emerald-700 text-emerald-300 hover:text-white text-xs font-extrabold cursor-pointer transition"
+                  >
+                    {p.videoUrl ? 'Edit / Replace Video Reel' : '+ Upload Video Reel'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {tab === 'profile' && (
         <div className="max-w-3xl mx-auto">
