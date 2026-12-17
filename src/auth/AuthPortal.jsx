@@ -22,39 +22,6 @@ export function getPortalMode() {
   return envMode === 'seller' || envMode === 'shop' ? 'seller' : 'buyer';
 }
 
-// Compresses camera/gallery photos to ~40KB JPEG so localStorage & Supabase never overflow
-function compressImageToDataUrl(file, maxDim = 480, quality = 0.72) {
-  return new Promise((resolve) => {
-    if (!file) {
-      resolve('');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-          const w = Math.max(1, Math.round(img.width * scale));
-          const h = Math.max(1, Math.round(img.height * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', quality));
-        } catch {
-          resolve('');
-        }
-      };
-      img.onerror = () => resolve('');
-      img.src = String(reader.result || '');
-    };
-    reader.onerror = () => resolve('');
-    reader.readAsDataURL(file);
-  });
-}
-
 export default function AuthPortal({
   accounts = [],
   activeEmail = '',
@@ -89,9 +56,11 @@ export default function AuthPortal({
 
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
+  const kycCameraRef = useRef(null);
+  const kycGalleryRef = useRef(null);
 
   // OTP & PIN setup state
-  const [verifyChannel, setVerifyChannel] = useState('email');
+  const [verifyChannel, setVerifyChannel] = useState('email'); // 'email' | 'sms'
   const [otpCode, setOtpCode] = useState('');
   const [expectedSmsOtp, setExpectedSmsOtp] = useState('');
   const [fallbackOtpHint, setFallbackOtpHint] = useState('');
@@ -150,10 +119,21 @@ export default function AuthPortal({
   }, [normalizedLoginEmail]);
 
   const matchingEmailAccounts = (() => {
+    let backupAccounts = [];
+    try {
+      backupAccounts = JSON.parse(
+        localStorage.getItem('smart_trolley_accounts_registry_v1') || '[]'
+      );
+    } catch {
+      backupAccounts = [];
+    }
+
     const map = new Map();
-    (accounts || []).filter(accountMatchesIdentifier).forEach((a) => {
-      if (a?.id) map.set(a.id, a);
-    });
+    [...(Array.isArray(backupAccounts) ? backupAccounts : []), ...(accounts || [])]
+      .filter(accountMatchesIdentifier)
+      .forEach((a) => {
+        if (a?.id) map.set(a.id, a);
+      });
     (cloudMatchingAccounts || []).filter(accountMatchesIdentifier).forEach((a) => {
       if (a?.id) map.set(a.id, a);
     });
@@ -165,34 +145,48 @@ export default function AuthPortal({
     matchingEmailAccounts[0] ||
     null;
 
-  const handleShopLogoSelected = async (e) => {
+  const handleShopLogoSelected = (e) => {
     const file = e?.target?.files?.[0];
     if (!file) return;
-    const compressed = await compressImageToDataUrl(file, 360, 0.72);
-    if (compressed) {
-      setRegAvatar(compressed);
-      setStatusMsg('Business profile photo / logo optimized & attached.');
-    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setRegAvatar(String(reader.result || ''));
+      setStatusMsg('Business profile photo / logo attached.');
+    };
+    reader.readAsDataURL(file);
   };
 
-  const handleKycDocumentSelected = async (e, side = 'front') => {
-    const file = e?.target?.files?.[0];
+  const runKycDocumentVerification = async (file) => {
     if (!file) return;
     setScanningKyc(true);
-    setStatusMsg('Scanning & optimizing KYC document...');
+    setKycScanResult(null);
+    setStatusMsg('Scanning document authenticity...');
     try {
-      const compressed = await compressImageToDataUrl(file, 640, 0.7);
-      const label = compressed || file.name;
-      if (side === 'front') {
-        setRegDocFront(label);
-      } else {
-        setRegDocBack(label);
-      }
-      setKycScanResult({
-        verdict: 'VERIFIED_REAL',
-        summary: `Verified ${regDocType.toUpperCase()} document (${file.name})`
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
       });
-      setStatusMsg('KYC document verified and ready.');
+      if (!dataUrl) return;
+      setRegDocFront(dataUrl);
+
+      const res = await fetch('/api/ai/verify-kyc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: dataUrl, docType: regDocType })
+      });
+      const result = await res.json();
+      if (result?.ok) {
+        setKycScanResult(result);
+        setStatusMsg(
+          result.verdict === 'VERIFIED_REAL'
+            ? `✅ Verified (${result.issuingCountyOrAuthority || 'Kenya Authority'}): ${result.summary}`
+            : `❌ Rejected: ${result.summary}`
+        );
+      }
+    } catch {
+      setStatusMsg('Could not scan document. Please upload a clear original photo.');
     } finally {
       setScanningKyc(false);
     }
@@ -349,7 +343,6 @@ export default function AuthPortal({
     }
 
     setLoading(true);
-    setStatusMsg('');
     try {
       if (authPurpose === 'reset_pin') {
         const targetEmail = String(loginEmail || '').trim().toLowerCase();
@@ -392,7 +385,7 @@ export default function AuthPortal({
       };
 
       if (typeof onRegisterAccount === 'function') {
-        await onRegisterAccount(createdAccount);
+        onRegisterAccount(createdAccount);
       }
       setLoginEmail(resolvedEmail);
       setCloudMatchingAccounts((prev) => [
@@ -402,8 +395,6 @@ export default function AuthPortal({
       if (typeof onLoginSuccess === 'function') {
         onLoginSuccess(createdAccount);
       }
-    } catch (err) {
-      setStatusMsg(err?.message || 'Could not complete registration. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -792,65 +783,113 @@ export default function AuthPortal({
 
               {isShopWeb && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      required
-                      value={regLocation}
-                      onChange={(e) => setRegLocation(e.target.value)}
-                      placeholder="Shop Location (e.g. Nairobi CBD, Luthuli Ave) *"
-                      className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-medium"
-                    />
-                    <input
-                      required
-                      value={regCategory}
-                      onChange={(e) => setRegCategory(e.target.value)}
-                      placeholder="Shop Category (e.g. Electronics, Household) *"
-                      className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-medium"
-                    />
-                  </div>
-
+                  <input
+                    required
+                    value={regLocation}
+                    onChange={(e) => setRegLocation(e.target.value)}
+                    placeholder="Shop Location / Area *"
+                    className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+                  />
+                  <input
+                    required
+                    value={regCategory}
+                    onChange={(e) => setRegCategory(e.target.value)}
+                    placeholder="Shop Category (e.g. Wholesale, Electronics, Fashion) *"
+                    className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+                  />
                   <textarea
                     rows={2}
                     value={regDescription}
                     onChange={(e) => setRegDescription(e.target.value)}
-                    placeholder="Brief shop description (What you sell, delivery coverage...)"
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
+                    placeholder="Short description of your shop (optional)"
+                    className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
                   />
 
-                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2 text-xs">
-                    <div className="font-extrabold text-sky-950">
-                      Shop KYC Verification Document *
-                    </div>
+                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
+                    <label className="block text-xs font-extrabold text-sky-950">
+                      Shop KYC Document Verification *
+                    </label>
                     <select
                       value={regDocType}
                       onChange={(e) => setRegDocType(e.target.value)}
-                      className="w-full px-3 py-1.5 border rounded-lg bg-white font-bold"
+                      className="w-full px-3 py-2 text-xs border border-sky-300 rounded-xl bg-white font-bold"
                     >
-                      <option value="bn2">Business Name Certificate (BN/2)</option>
-                      <option value="cr12">Company CR12 / Incorporation Cert</option>
-                      <option value="permit">County Single Business Permit</option>
-                      <option value="national_id">Owner Kenyan National ID</option>
+                      <option value="bn2">Business Registration Certificate (BN/2)</option>
+                      <option value="cr12">Certificate of Incorporation / CR12</option>
+                      <option value="sbp">County Single Business Permit (SBP)</option>
+                      <option value="kra">KRA PIN Certificate</option>
+                      <option value="national_id">Kenyan National ID</option>
                     </select>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="px-3 py-1.5 rounded-lg bg-sky-800 text-white text-[11px] font-bold cursor-pointer">
-                        {regDocFront ? '✓ Front Document Attached' : 'Upload Front Document *'}
-                        <input
-                          type="file"
-                          accept="image/*,.pdf"
-                          onChange={(e) => handleKycDocumentSelected(e, 'front')}
-                          className="hidden"
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <input
+                        ref={kycCameraRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => runKycDocumentVerification(e.target.files?.[0])}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={scanningKyc}
+                        onClick={() => kycCameraRef.current?.click()}
+                        className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+                      >
+                        {scanningKyc ? 'Scanning...' : 'Scan With Camera'}
+                      </button>
+
+                      <input
+                        ref={kycGalleryRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => runKycDocumentVerification(e.target.files?.[0])}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={scanningKyc}
+                        onClick={() => kycGalleryRef.current?.click()}
+                        className="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+                      >
+                        {scanningKyc ? 'Verifying...' : 'Upload Document'}
+                      </button>
+
+                      {regDocFront && (
+                        <img
+                          src={regDocFront}
+                          alt="KYC Preview"
+                          className="w-12 h-12 rounded-lg object-cover border border-sky-400"
                         />
-                      </label>
-                      <label className="px-3 py-1.5 rounded-lg border bg-white text-slate-800 text-[11px] font-bold cursor-pointer">
-                        {regDocBack ? '✓ Back Attached' : '+ Back (Optional)'}
-                        <input
-                          type="file"
-                          accept="image/*,.pdf"
-                          onChange={(e) => handleKycDocumentSelected(e, 'back')}
-                          className="hidden"
-                        />
-                      </label>
+                      )}
                     </div>
+
+                    {kycScanResult && (
+                      <div
+                        className={`p-2.5 rounded-xl border text-[11px] space-y-1 ${
+                          kycScanResult.verdict === 'VERIFIED_REAL'
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                            : 'bg-rose-50 border-rose-300 text-rose-950'
+                        }`}
+                      >
+                        <div className="font-extrabold">
+                          {kycScanResult.verdict === 'VERIFIED_REAL'
+                            ? '✅ Authentic Document Verified'
+                            : '❌ Document Rejected'}
+                        </div>
+                        <div>
+                          <strong>County / Authority:</strong>{' '}
+                          {kycScanResult.issuingCountyOrAuthority || 'Not Detected'}
+                        </div>
+                        <div>
+                          <strong>Seal Check:</strong>{' '}
+                          {kycScanResult.sealValid ? 'Valid Official Seal' : 'Missing / Invalid Seal'}{' '}
+                          • <strong>Layout:</strong>{' '}
+                          {kycScanResult.layoutMatchesStandard ? 'Matches Standard' : 'Mismatch'}
+                        </div>
+                        <div className="text-[10px] opacity-90">{kycScanResult.summary}</div>
+                      </div>
+                    )}
                   </div>
                 </>
               )}

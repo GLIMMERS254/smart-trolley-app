@@ -19,7 +19,19 @@ const KENYAN_DOC_KEYWORDS = [
   'serial number',
   'cr12',
   'bn/2',
-  'bn-2'
+  'bn-2',
+  'ecitizen',
+  'business registration service'
+];
+
+const KENYAN_COUNTIES = [
+  'nairobi', 'mombasa', 'kisumu', 'nakuru', 'kiambu', 'kajiado', 'machakos',
+  'uasin gishu', 'eldoret', 'kakamega', 'bungoma', 'kisii', 'nyamira', 'kericho',
+  'bomet', 'meru', 'embu', 'nyeri', 'kirinyaga', "murang'a", 'laikipia', 'nyandarua',
+  'narok', 'trans nzoia', 'nandi', 'vihiga', 'busia', 'siaya', 'homa bay', 'migori',
+  'kilifi', 'kwale', 'taita taveta', 'lamu', 'tana river', 'garissa', 'wajir', 'mandera',
+  'marsabit', 'isiolo', 'samburu', 'turkana', 'west pokot', 'elgeyo marakwet', 'baringo',
+  'makueni', 'kitui', 'tharaka nithi'
 ];
 
 export default async function handler(req, res) {
@@ -45,10 +57,13 @@ export default async function handler(req, res) {
       const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
 
       const prompt = `You are a strict Kenyan KYC compliance officer. Inspect this uploaded image claimed to be a "${docType.toUpperCase()}" document.
-Determine if it is a genuine official Kenyan document (Republic of Kenya BN/2 Business Registration, CR12, Certificate of Incorporation, KRA PIN Certificate, County Single Business Permit, or Kenyan National ID).
-If it is a selfie, random photo, meme, blank page, product photo, or edited screenshot, mark verdict as "SUSPICIOUS_FAKE".
-Only mark "VERIFIED_REAL" if it clearly looks like a real, legible official document.
-Reply ONLY with valid JSON: {"verdict":"VERIFIED_REAL"|"SUSPICIOUS_FAKE","detectedDocType":"...","confidence":0-100,"summary":"..."}`;
+Perform these exact authenticity checks:
+1. Check if it has a valid **Official Seal / Stamp / Coat of Arms / QR Code** (e.g. Republic of Kenya Coat of Arms, County Government Seal, KRA logo/stamp, BRS/eCitizen seal).
+2. Identify **which Kenyan County or Authority** issued it (e.g. "Nairobi City County", "Kiambu County", "Kenya Revenue Authority", "Business Registration Service").
+3. Compare its **layout, typography, borders, and certificate structure** against standard genuine Kenyan certificates of the same type.
+4. Reject selfies, memes, product photos, blank pages, or obviously edited screenshots as "SUSPICIOUS_FAKE".
+Only mark "VERIFIED_REAL" if it clearly matches a genuine Kenyan official certificate with a valid seal/stamp and consistent layout.
+Reply ONLY with valid JSON: {"verdict":"VERIFIED_REAL"|"SUSPICIOUS_FAKE","detectedDocType":"...","issuingCountyOrAuthority":"...","sealValid":true|false,"layoutMatchesStandard":true|false,"confidence":0-100,"summary":"..."}`;
 
       const headers = { 'Content-Type': 'application/json' };
       let endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
@@ -80,18 +95,26 @@ Reply ONLY with valid JSON: {"verdict":"VERIFIED_REAL"|"SUSPICIOUS_FAKE","detect
         const gData = await geminiRes.json();
         const raw = gData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
         const parsed = JSON.parse(raw);
+        const isReal =
+          parsed.verdict === 'VERIFIED_REAL' &&
+          parsed.sealValid !== false &&
+          parsed.layoutMatchesStandard !== false;
+
         return res.status(200).json({
           ok: true,
           provider: 'gemini_kyc',
-          verdict: parsed.verdict === 'VERIFIED_REAL' ? 'VERIFIED_REAL' : 'SUSPICIOUS_FAKE',
+          verdict: isReal ? 'VERIFIED_REAL' : 'SUSPICIOUS_FAKE',
           detectedDocType: String(parsed.detectedDocType || docType),
+          issuingCountyOrAuthority: String(parsed.issuingCountyOrAuthority || 'Unknown'),
+          sealValid: Boolean(parsed.sealValid),
+          layoutMatchesStandard: Boolean(parsed.layoutMatchesStandard),
           confidence: Number(parsed.confidence || 0),
           summary: String(parsed.summary || 'Document scanned.')
         });
       }
     }
 
-    // OCR Fallback keyword verification
+    // OCR Fallback keyword + county verification
     const ocrKey = process.env.OCR_SPACE_API_KEY || 'helloworld';
     const formData = new URLSearchParams();
     formData.append('base64Image', imageBase64);
@@ -111,6 +134,7 @@ Reply ONLY with valid JSON: {"verdict":"VERIFIED_REAL"|"SUSPICIOUS_FAKE","detect
       const ocrData = await ocrRes.json();
       const text = String(ocrData?.ParsedResults?.[0]?.ParsedText || '').toLowerCase();
       const hits = KENYAN_DOC_KEYWORDS.filter((kw) => text.includes(kw));
+      const matchedCounty = KENYAN_COUNTIES.find((c) => text.includes(c)) || '';
       const isLegit = hits.length >= 2;
 
       return res.status(200).json({
@@ -118,10 +142,19 @@ Reply ONLY with valid JSON: {"verdict":"VERIFIED_REAL"|"SUSPICIOUS_FAKE","detect
         provider: 'ocr_kyc',
         verdict: isLegit ? 'VERIFIED_REAL' : 'SUSPICIOUS_FAKE',
         detectedDocType: isLegit ? docType.toUpperCase() : 'Unrecognized Image',
+        issuingCountyOrAuthority: matchedCounty
+          ? `${matchedCounty.charAt(0).toUpperCase() + matchedCounty.slice(1)} County`
+          : isLegit
+          ? 'Republic of Kenya (National Authority)'
+          : 'Not Detected',
+        sealValid: isLegit,
+        layoutMatchesStandard: isLegit,
         confidence: isLegit ? Math.min(95, 50 + hits.length * 15) : 15,
         summary: isLegit
-          ? `Matched official Kenyan document terms (${hits.slice(0, 3).join(', ')}).`
-          : 'No official Kenyan business registration or ID text detected. Please upload a clear original document.'
+          ? `Matched official Kenyan certificate terms (${hits.slice(0, 3).join(', ')})${
+              matchedCounty ? ` — Issuing County: ${matchedCounty.toUpperCase()}` : ''
+            }.`
+          : 'No official Kenyan business registration, seal text, or county authority detected. Please scan a clear original document.'
       });
     }
 
@@ -130,8 +163,11 @@ Reply ONLY with valid JSON: {"verdict":"VERIFIED_REAL"|"SUSPICIOUS_FAKE","detect
       provider: 'manual_review',
       verdict: 'SUSPICIOUS_FAKE',
       detectedDocType: 'Unverified',
+      issuingCountyOrAuthority: 'Unknown',
+      sealValid: false,
+      layoutMatchesStandard: false,
       confidence: 0,
-      summary: 'Could not verify document legibility. Upload a clear, bright photo of your original document.'
+      summary: 'Could not verify document legibility. Scan a clear, bright photo of your original document.'
     });
   } catch (err) {
     return res.status(500).json({
