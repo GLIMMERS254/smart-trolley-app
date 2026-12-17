@@ -532,12 +532,13 @@ export default function App() {
     return record;
   };
 
+  // 3-Second Blurred Full-Screen Success Tick Overlay
   const triggerSuccessRedirect = (label, returnHomeFn) => {
-    setCompletionBanner(label || 'Completed');
+    setCompletionBanner(label || 'Completed Successfully');
     setTimeout(() => {
       setCompletionBanner('');
       if (typeof returnHomeFn === 'function') returnHomeFn();
-    }, 2200);
+    }, 3000);
   };
 
   useEffect(() => {
@@ -952,7 +953,7 @@ export default function App() {
     };
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
-    notify('Product updated live!');
+    triggerSuccessRedirect('Product updated live!');
   };
 
   const handleBulkUpdateProducts = (prodIds, transformFn) => {
@@ -964,7 +965,7 @@ export default function App() {
     };
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
     upsertCloudShop(updatedShop);
-    notify(`Updated discounts across ${prodIds.length} products!`);
+    triggerSuccessRedirect(`Discounts applied to ${prodIds.length} products!`);
   };
 
   const handleDeleteProduct = (prodId) => {
@@ -1452,9 +1453,16 @@ export default function App() {
       )}
 
       {completionBanner && (
-        <div className="bg-emerald-700 text-white text-xs font-extrabold px-4 py-2.5 flex items-center justify-center gap-2 border-b border-emerald-500 shadow-sm">
-          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
-          <span>{completionBanner}</span>
+        <div className="fixed inset-0 z-[100] bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 transition-all">
+          <div className="bg-white border-2 border-emerald-500 rounded-3xl px-8 py-7 shadow-2xl flex flex-col items-center text-center space-y-3 max-w-xs w-full">
+            <div className="w-16 h-16 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/30 animate-bounce">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+            <h3 className="text-base font-extrabold text-slate-900">Success!</h3>
+            <p className="text-xs font-semibold text-emerald-800 leading-snug">
+              {completionBanner}
+            </p>
+          </div>
         </div>
       )}
 
@@ -1506,7 +1514,7 @@ export default function App() {
               amountKes: amt,
               paymentMethod: `M-Pesa B2C (${currentAccount.phone})`
             });
-            notify(`${formatKES(amt)} withdrawn to M-Pesa! Ref: ${wdTxn.txCode}`);
+            triggerSuccessRedirect(`${formatKES(amt)} withdrawn to M-Pesa • Ref: ${wdTxn.txCode}`);
           }}
           onOpenCheckout={(m) => {
             if (!requireBuyerAccount('complete your purchase')) return;
