@@ -532,7 +532,6 @@ export default function App() {
     return record;
   };
 
-  // 3-Second Blurred Full-Screen Success Tick Overlay
   const triggerSuccessRedirect = (label, returnHomeFn) => {
     setCompletionBanner(label || 'Completed Successfully');
     setTimeout(() => {
@@ -1239,6 +1238,11 @@ export default function App() {
     deliveryMode = 'SELLER_DISPATCH',
     deliveryModeLabel = 'Seller-Chosen Rider',
     isDirectOffEscrow = false,
+    isGiftFromAbroad = false,
+    recipientName = '',
+    recipientPhone = '',
+    hidePriceOnReceipt = false,
+    giftMessage = '',
     paymentLabel,
     usedWallet,
     breakdown
@@ -1270,6 +1274,11 @@ export default function App() {
       deliveryMode,
       deliveryModeLabel,
       isDirectOffEscrow,
+      isGiftFromAbroad,
+      recipientName: isGiftFromAbroad ? recipientName : currentAccount.displayName,
+      recipientPhone: isGiftFromAbroad ? recipientPhone : phone,
+      hidePriceOnReceipt: isGiftFromAbroad ? hidePriceOnReceipt : false,
+      giftMessage: isGiftFromAbroad ? giftMessage : '',
       paymentMethod: `${paymentLabel} • Ref: ${txn.txCode}`,
       buyerPaidTotal: breakdown.buyerGrossTotal,
       sellerNetPayout: isDirectOffEscrow ? 0 : breakdown.sellerNetTarget,
@@ -1289,14 +1298,15 @@ export default function App() {
     }
 
     const variantInfo = checkoutModal.variantLabel ? ` (${checkoutModal.variantLabel})` : '';
+    const giftPrefix = isGiftFromAbroad ? '🎁 SURPRISE GIFT ORDER ' : '';
     handleSendChat(modalShop.id, 'buyer', {
       type: 'order_paid_notice',
       arrivalPhone: phone,
       text: isDirectOffEscrow
-        ? `💳 Direct Off-Escrow Order (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
+        ? `💳 ${giftPrefix}Direct Off-Escrow Order (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
             breakdown.buyerGrossTotal
           )} (${paymentLabel}) • Delivery: ${deliveryModeLabel} (${location}) • 📞 Call: ${phone}`
-        : `✅ Paid Once in 6h Escrow (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
+        : `✅ ${giftPrefix}Paid Once in 6h Escrow (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
             breakdown.buyerGrossTotal
           )} • Delivery: ${deliveryModeLabel} (${location}) • 📞 Call: ${phone}${
             deliveryNote ? ` • Note: ${deliveryNote}` : ''
@@ -1327,7 +1337,11 @@ export default function App() {
     }
 
     setCheckoutModal(null);
-    triggerSuccessRedirect(`Order ${orderCode} Confirmed • Ref: ${txn.txCode}`);
+    triggerSuccessRedirect(
+      isGiftFromAbroad
+        ? `🎁 Surprise Gift Order ${orderCode} Confirmed • Ref: ${txn.txCode}`
+        : `Order ${orderCode} Confirmed • Ref: ${txn.txCode}`
+    );
   };
 
   const buyerVisibleOrders = currentAccount
@@ -1374,21 +1388,14 @@ export default function App() {
             <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
               {(liveAlertPopup.senderLabel || 'ST').slice(0, 2).toUpperCase()}
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="min-w-0 flex-1 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-extrabold text-emerald-400 truncate">
+                <span className="font-extrabold text-emerald-400 truncate">
                   {liveAlertPopup.title}
                 </span>
-                <span className="text-[10px] text-slate-400 shrink-0">
-                  {liveAlertPopup.time}
-                </span>
+                <span className="text-[10px] text-slate-400">{liveAlertPopup.time}</span>
               </div>
-              <p className="text-xs text-white font-medium line-clamp-2 mt-0.5">
-                {liveAlertPopup.body}
-              </p>
-              <div className="text-[10px] font-extrabold text-emerald-300 mt-1">
-                Open {liveAlertPopup.targetTab === 'orders' ? 'Order' : 'Chat'} →
-              </div>
+              <p className="text-slate-200 line-clamp-2 mt-0.5">{liveAlertPopup.body}</p>
             </div>
             <button
               type="button"
@@ -1396,8 +1403,7 @@ export default function App() {
                 e.stopPropagation();
                 setLiveAlertPopup(null);
               }}
-              className="p-1 rounded-full hover:bg-slate-800 text-slate-400 cursor-pointer shrink-0"
-              aria-label="Dismiss notification"
+              className="p-1 text-slate-400 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1405,137 +1411,28 @@ export default function App() {
         </div>
       )}
 
-      {(currentAccount || isShopWeb) && (
-        <div className="bg-white border-b border-slate-200 px-3 sm:px-6 py-1.5">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-2">
-              <Bell className="w-3.5 h-3.5 text-emerald-700" />
-              <span className="font-bold text-slate-700">Live Alerts</span>
-              {unreadChatCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleOpenAlertDestination({
-                      targetTab: 'inbox',
-                      shopId: liveAlertPopup?.shopId || ''
-                    })
-                  }
-                  className="px-2.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
-                >
-                  {unreadChatCount} New
-                </button>
-              )}
+      {completionBanner && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border border-emerald-200 space-y-3">
+            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center">
+              <CheckCircle2 className="w-10 h-10" />
             </div>
-
-            <div className="flex items-center gap-2">
-              <Volume2 className="w-3.5 h-3.5 text-slate-600" />
-              <select
-                id="st-tone-select"
-                value={notificationTone}
-                onChange={(e) => handleChangeNotificationTone(e.target.value)}
-                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 font-extrabold text-slate-900 cursor-pointer"
-              >
-                {NOTIFICATION_TONES.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="text-base font-extrabold text-slate-950">{completionBanner}</div>
           </div>
         </div>
       )}
 
       {toast && (
-        <div className="bg-slate-900 text-emerald-300 text-xs font-semibold px-4 py-2.5 text-center border-b border-slate-800">
+        <div className="fixed bottom-12 right-4 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700">
           {toast}
         </div>
       )}
 
-      {completionBanner && (
-        <div className="fixed inset-0 z-[100] bg-slate-950/35 backdrop-blur-md flex items-center justify-center p-4 transition-all">
-          <div className="bg-white border-2 border-emerald-500 rounded-3xl px-8 py-7 shadow-2xl flex flex-col items-center text-center space-y-3 max-w-xs w-full">
-            <div className="w-16 h-16 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/30 animate-bounce">
-              <CheckCircle2 className="w-9 h-9" />
-            </div>
-            <h3 className="text-base font-extrabold text-slate-900">Success!</h3>
-            <p className="text-xs font-semibold text-emerald-800 leading-snug">
-              {completionBanner}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {!isShopWeb ? (
-        <BuyerWorkspace
-          isGuest={!currentAccount}
-          buyerName={currentAccount?.displayName || 'Guest Explorer'}
-          buyerPhone={currentAccount?.phone || ''}
-          onRequireAuth={requireBuyerAccount}
-          shops={enrichedShopsForBuyer}
-          cart={currentAccount ? cart : {}}
-          onUpdateCart={(pid, delta) => {
-            if (!requireBuyerAccount('add items to your cart')) return;
-            setCart((prev) => {
-              const next = Math.max(0, (prev[pid] || 0) + delta);
-              const copy = { ...prev };
-              if (next === 0) delete copy[pid];
-              else copy[pid] = next;
-              return copy;
-            });
-          }}
-          orders={buyerVisibleOrders}
-          transactions={transactions}
-          chats={currentAccount ? chats : {}}
-          typingByShop={typingByShop}
-          navigationTarget={chatNavigationTarget}
-          onNotifyTyping={(shopId) => handleNotifyTyping(shopId, 'buyer')}
-          onMarkChatRead={(shopId) => handleMarkChatRead(shopId, 'buyer')}
-          onSendChat={(shopId, payload) => handleSendChat(shopId, 'buyer', payload)}
-          paymentRequests={currentAccount ? paymentRequests : {}}
-          walletBalance={currentAccount ? buyerWallet : 0}
-          walletPin={currentAccount?.walletPin || ''}
-          onWithdrawWallet={async (amt, pin) => {
-            if (!requireBuyerAccount('withdraw from your wallet') || !currentAccount) return;
-            const validPin = await verifyPin(
-              pin,
-              currentAccount.walletPin,
-              currentAccount.email
-            );
-            if (!validPin || amt <= 0 || amt > buyerWallet) {
-              notify('Check amount or your 4-Digit Wallet PIN.');
-              return;
-            }
-            setBuyerWallet((b) => b - amt);
-            const wdTxn = recordTransaction({
-              type: 'WALLET_WITHDRAWAL',
-              accountId: currentAccount.id,
-              accountName: currentAccount.displayName,
-              amountKes: amt,
-              paymentMethod: `M-Pesa B2C (${currentAccount.phone})`
-            });
-            triggerSuccessRedirect(`${formatKES(amt)} withdrawn to M-Pesa • Ref: ${wdTxn.txCode}`);
-          }}
-          onOpenCheckout={(m) => {
-            if (!requireBuyerAccount('complete your purchase')) return;
-            setCheckoutModal(m);
-          }}
-          onAdvanceOrder={handleAdvanceOrder}
-          onRateShop={(ordId, stars) => {
-            setOrders((p) => p.map((o) => (o.id === ordId ? { ...o, rating: stars } : o)));
-            notify(`Rated ${stars}/5 stars!`);
-          }}
-          onLogOutToSwitch={handleLogOut}
-          notify={notify}
-        />
-      ) : (
+      {currentAccount?.role === 'merchant' ? (
         <SellerWorkspace
           shop={ownedSellerShop}
           sellerAccount={currentAccount}
-          onSaveShop={(patch) => {
-            handleSaveShop(patch);
-            triggerSuccessRedirect('Shop Profile Saved');
-          }}
+          onSaveShop={handleSaveShop}
           onAddProduct={handleAddProduct}
           onUpdateProduct={handleUpdateProduct}
           onBulkUpdateProducts={handleBulkUpdateProducts}
@@ -1545,62 +1442,118 @@ export default function App() {
           chats={chats}
           typingByShop={typingByShop}
           navigationTarget={chatNavigationTarget}
-          onNotifyTyping={(shopId) => handleNotifyTyping(shopId, 'seller')}
-          onMarkChatRead={(shopId) => handleMarkChatRead(shopId, 'seller')}
-          onSendChat={(shopId, payload) => handleSendChat(shopId, 'seller', payload)}
+          onNotifyTyping={(sid) => handleNotifyTyping(sid, 'seller')}
+          onMarkChatRead={(sid) => handleMarkChatRead(sid, 'seller')}
+          onSendChat={(sid, msg) => handleSendChat(sid, 'seller', msg)}
           onPushPaymentRequest={handlePushRequest}
           orders={orders}
-          transactions={transactions}
           onAdvanceOrder={handleAdvanceOrder}
           auditLogs={auditLogs}
           lockedBalance={sellerLocked}
           clearedBalance={sellerCleared}
-          sellerLoginPin={currentAccount.pin}
-          walletPin={currentAccount.walletPin}
-          onWithdrawCleared={async (amt, pin) => {
-            const validPin = await verifyPin(
-              pin,
-              currentAccount.walletPin,
-              currentAccount.email
-            );
-            if (!validPin || amt <= 0 || amt > sellerCleared) {
-              notify('Check cleared amount or your 4-Digit Wallet PIN.');
+          onWithdrawCleared={async (amount, pin) => {
+            const ok = await verifyPin(pin, currentAccount.walletPin, currentAccount.email);
+            if (!ok) {
+              notify('Invalid 4-Digit Wallet PIN.');
               return;
             }
-            setSellerCleared((b) => b - amt);
+            if (amount <= 0 || amount > sellerCleared) {
+              notify('Insufficient cleared balance.');
+              return;
+            }
+            setSellerCleared((b) => b - amount);
             const wdTxn = recordTransaction({
-              type: 'WALLET_WITHDRAWAL',
+              type: 'SELLER_WITHDRAWAL',
               accountId: currentAccount.id,
               accountName: currentAccount.displayName,
               shopId: ownedSellerShop?.id || '',
               shopName: ownedSellerShop?.name || '',
-              amountKes: amt,
-              paymentMethod: `M-Pesa Payout (${currentAccount.phone})`
+              amountKes: amount,
+              paymentMethod: 'M-Pesa B2C Withdrawal'
             });
-            triggerSuccessRedirect(`${formatKES(amt)} Withdrawn • Ref: ${wdTxn.txCode}`);
+            notify(`Withdrawal of ${formatKES(amount)} sent! Ref: ${wdTxn.txCode}`);
           }}
           onTriggerSuccessRedirect={triggerSuccessRedirect}
         />
+      ) : (
+        <BuyerWorkspace
+          isGuest={!currentAccount}
+          buyerName={currentAccount?.displayName || 'Guest Buyer'}
+          buyerPhone={currentAccount?.phone || ''}
+          onRequireAuth={requireBuyerAccount}
+          shops={enrichedShopsForBuyer}
+          cart={cart}
+          onUpdateCart={(cartKey, delta) => {
+            setCart((prev) => {
+              const nextQty = Math.max(0, Number(prev[cartKey] || 0) + delta);
+              const copy = { ...prev };
+              if (nextQty === 0) delete copy[cartKey];
+              else copy[cartKey] = nextQty;
+              return copy;
+            });
+          }}
+          orders={buyerVisibleOrders}
+          chats={chats}
+          typingByShop={typingByShop}
+          navigationTarget={chatNavigationTarget}
+          onNotifyTyping={(sid) => handleNotifyTyping(sid, 'buyer')}
+          onMarkChatRead={(sid) => handleMarkChatRead(sid, 'buyer')}
+          onSendChat={(sid, msg) => handleSendChat(sid, 'buyer', msg)}
+          paymentRequests={paymentRequests}
+          walletBalance={buyerWallet}
+          onWithdrawWallet={async (amount, pin) => {
+            if (!currentAccount) return;
+            const ok = await verifyPin(pin, currentAccount.walletPin, currentAccount.email);
+            if (!ok) {
+              notify('Invalid 4-Digit Wallet PIN.');
+              return;
+            }
+            if (amount <= 0 || amount > buyerWallet) {
+              notify('Insufficient wallet balance.');
+              return;
+            }
+            setBuyerWallet((b) => b - amount);
+            const wdTxn = recordTransaction({
+              type: 'BUYER_WITHDRAWAL',
+              accountId: currentAccount.id,
+              accountName: currentAccount.displayName,
+              amountKes: amount,
+              paymentMethod: 'M-Pesa Withdrawal'
+            });
+            notify(`Withdrew ${formatKES(amount)}! Ref: ${wdTxn.txCode}`);
+          }}
+          onOpenCheckout={(payload) => setCheckoutModal(payload)}
+          onAdvanceOrder={handleAdvanceOrder}
+          onRateShop={(ordId, rating) => {
+            setOrders((prev) =>
+              prev.map((o) => {
+                if (o.id !== ordId) return o;
+                const updated = { ...o, rating };
+                upsertCloudOrder(updated);
+                return updated;
+              })
+            );
+            notify('Thanks for rating this shop!');
+          }}
+          notify={notify}
+        />
       )}
 
-      {showBuyerAuthModal && !currentAccount && !isShopWeb && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
-          <div className="relative w-full max-w-4xl bg-white rounded-2xl overflow-hidden shadow-2xl">
-            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2 text-xs">
-              <span className="font-extrabold text-emerald-300">
-                {pendingBuyerActionHint || 'Sign in or create a free Buyer account'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowBuyerAuthModal(false);
-                  setPendingBuyerActionHint('');
-                }}
-                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
-              >
-                Continue Browsing
-              </button>
-            </div>
+      {showBuyerAuthModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto">
+          <div className="relative min-h-screen">
+            <button
+              type="button"
+              onClick={() => setShowBuyerAuthModal(false)}
+              className="fixed top-4 right-4 z-50 px-3 py-1.5 rounded-xl bg-white text-slate-900 text-xs font-extrabold cursor-pointer shadow-lg"
+            >
+              ✕ Close
+            </button>
+            {pendingBuyerActionHint && (
+              <div className="bg-emerald-700 text-white text-center text-xs font-bold py-2 px-4">
+                {pendingBuyerActionHint}
+              </div>
+            )}
             <AuthPortal
               accounts={accounts}
               activeEmail={activeEmail}
@@ -1612,25 +1565,20 @@ export default function App() {
         </div>
       )}
 
-      {currentAccount && (
-        <CheckoutModal
-          modal={checkoutModal}
-          shop={modalShop}
-          itemsSubtotal={modalSubtotal}
-          walletBalance={buyerWallet}
-          securityPin={currentAccount.walletPin}
-          securityScope={currentAccount.email}
-          defaultLocation={currentAccount.location}
-          defaultPhone={currentAccount.phone}
-          onClose={() => setCheckoutModal(null)}
-          onConfirmOrder={handleConfirmOrder}
-          onOpenTerms={() => setTermsModalOpen(true)}
-          notify={notify}
-        />
-      )}
+      <CheckoutModal
+        open={Boolean(checkoutModal)}
+        shop={modalShop}
+        itemsSubtotal={modalSubtotal}
+        buyerName={currentAccount?.displayName || ''}
+        buyerPhone={currentAccount?.phone || ''}
+        buyerEmail={currentAccount?.email || ''}
+        walletBalance={buyerWallet}
+        platformFeePercent={platformSettings.feePercent}
+        onClose={() => setCheckoutModal(null)}
+        onConfirmOrder={handleConfirmOrder}
+      />
 
       <TermsModal open={termsModalOpen} onClose={() => setTermsModalOpen(false)} />
-
       {appFooter}
     </div>
   );

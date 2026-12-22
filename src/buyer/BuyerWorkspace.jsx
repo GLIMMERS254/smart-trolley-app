@@ -1188,24 +1188,24 @@ export default function BuyerWorkspace({
                 {cartItems.map((it) => (
                   <div key={it.cartKey} className="py-3 flex items-center justify-between text-xs">
                     <div>
-                      <strong>{it.name}</strong>
+                      <div className="font-extrabold text-slate-900">{it.name}</div>
                       <div className="text-slate-500">
-                        {formatKES(it.price)} each • {it.shopName}
+                        {it.shopName} • {formatKES(it.price)} each
                       </div>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => onUpdateCart(it.cartKey, -1)}
-                        className="px-2.5 py-1 border rounded font-bold cursor-pointer"
+                        className="w-7 h-7 rounded-lg border font-bold cursor-pointer"
                       >
                         -
                       </button>
-                      <span className="font-extrabold">{it.qty}</span>
+                      <span className="font-extrabold w-5 text-center">{it.qty}</span>
                       <button
                         type="button"
                         onClick={() => onUpdateCart(it.cartKey, 1)}
-                        className="px-2.5 py-1 border rounded font-bold cursor-pointer"
+                        className="w-7 h-7 rounded-lg border font-bold cursor-pointer"
                       >
                         +
                       </button>
@@ -1217,55 +1217,52 @@ export default function BuyerWorkspace({
                 ))}
               </div>
 
-              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3">
-                <div className="text-xs font-extrabold text-emerald-950">
-                  Bargain &amp; Send Cart Catalogue to {cartItems[0]?.shopName}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                      Your Proposed Offer Price (Optional — KES)
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Proposed Offer Price to Bargain (Optional KES)
                     </label>
                     <input
                       type="number"
                       value={offerPriceInput}
                       onChange={(e) => setOfferPriceInput(e.target.value)}
-                      placeholder={`e.g. ${Math.max(100, Math.round(cartSubtotal * 0.9))}`}
-                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white font-extrabold"
+                      placeholder={`Listed: ${cartSubtotal}`}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-extrabold"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                      Phone Number to Call on Arrival *
+                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                      Phone to Call on Arrival
                     </label>
                     <input
                       value={arrivalCallPhone}
                       onChange={(e) => setArrivalCallPhone(e.target.value)}
                       placeholder="+2547..."
-                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white font-bold"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold"
                     />
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={handleSendCartCatalogue}
-                    className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold cursor-pointer"
                   >
-                    Send Cart Catalogue &amp; Bargain in Chat →
+                    Send Cart Catalogue &amp; Bargain in Chat
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       onOpenCheckout({
                         type: 'cart',
-                        shopId: cartItems[0]?.shopId,
+                        shopId: cartItems[0]?.shopId || currentShop?.id,
                         overrideSubtotal: cartSubtotal
                       })
                     }
-                    className="py-2.5 px-4 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold cursor-pointer"
                   >
-                    Pay Listed Price Now ({formatKES(cartSubtotal)})
+                    Proceed to Checkout ({formatKES(cartSubtotal)})
                   </button>
                 </div>
               </div>
@@ -1274,336 +1271,118 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: GREEN & WHITE SHOP CHAT WITH GREY WALLPAPER */}
+      {/* TAB 3: ENQUIRIES & LIVE CHAT */}
       {tab === 'inbox' && (
-        <div className="bg-white rounded-2xl border border-emerald-200 grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden shadow-sm">
-          <div className="md:col-span-4 border-r border-slate-200 bg-white flex flex-col max-h-44 md:max-h-none min-h-0">
-            <div className="p-3 bg-emerald-700 text-white text-xs font-extrabold shrink-0">
-              Shop Enquiries &amp; Chats ({buyerChatThreads.length})
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 h-[74vh]">
+          <div className="bg-white rounded-2xl border overflow-hidden flex flex-col">
+            <div className="p-3 border-b font-extrabold text-xs bg-slate-50">
+              Shop Conversations
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 min-h-0">
-              {buyerChatThreads.map((th) => {
-                const isSelected = currentShop?.id === th.shopId;
-                return (
-                  <button
-                    key={th.shopId}
-                    type="button"
-                    onClick={() => {
-                      setActiveShopId(th.shopId);
-                      setEnquiringProduct(null);
-                    }}
-                    className={`w-full p-3 text-left flex items-center gap-2.5 transition cursor-pointer ${
-                      isSelected
-                        ? 'bg-emerald-50 border-l-4 border-emerald-600'
-                        : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-900 flex items-center justify-center text-xs font-extrabold shrink-0">
-                      {th.shopName.slice(0, 2).toUpperCase()}
+            <div className="flex-1 overflow-y-auto divide-y">
+              {buyerChatThreads.map((t) => (
+                <button
+                  key={t.shopId}
+                  type="button"
+                  onClick={() => setActiveShopId(t.shopId)}
+                  className={`w-full p-3 text-left flex items-start gap-2.5 cursor-pointer ${
+                    currentShop?.id === t.shopId ? 'bg-emerald-50' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="w-9 h-9 rounded-xl bg-slate-900 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">
+                    {t.shopName.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex justify-between gap-1">
+                      <span className="text-xs font-extrabold truncate">{t.shopName}</span>
+                      <span className="text-[9px] text-slate-400">{t.lastTime}</span>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex justify-between items-center gap-1">
-                        <span className="text-xs font-extrabold text-slate-900 truncate">
-                          {th.shopName}
-                        </span>
-                        {th.hasPendingLink && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold shrink-0">
-                            PAY LINK
-                          </span>
-                        )}
-                      </div>
-                      <p
-                        className={`text-[11px] truncate ${
-                          th.isTyping ? 'text-emerald-700 font-extrabold italic' : 'text-slate-600'
-                        }`}
-                      >
-                        {th.lastText}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
+                    <div className="text-[11px] text-slate-500 truncate">{t.lastText}</div>
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="md:col-span-8 flex flex-col min-h-[420px] max-h-[78vh] overflow-hidden">
-            <div className="p-3 bg-emerald-700 text-white space-y-2 shrink-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-extrabold">
-                    {currentShop?.name || 'Select a Shop'}
-                  </div>
-                  {sellerTypingInfo && (
-                    <div className="text-[11px] font-extrabold text-emerald-100 animate-pulse">
-                      {sellerTypingInfo.senderName} is typing...
-                    </div>
-                  )}
+          <div className="lg:col-span-2 bg-white rounded-2xl border overflow-hidden flex flex-col">
+            <div className="p-3 border-b bg-slate-950 text-white flex items-center justify-between">
+              <div>
+                <div className="text-xs font-extrabold">
+                  {currentShop?.name || 'Select a Shop'}
                 </div>
-                {cartItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleSendCartCatalogue}
-                    className="px-3 py-1 rounded-lg bg-white text-emerald-800 hover:bg-emerald-50 text-[11px] font-extrabold cursor-pointer"
-                  >
-                    + Attach Cart ({totalCartCount})
-                  </button>
+                {sellerTypingInfo && (
+                  <div className="text-[10px] text-emerald-400 font-bold">Typing...</div>
                 )}
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-800/70 px-3 py-1.5 rounded-xl border border-emerald-500/50 text-[11px]">
-                <span className="flex items-center gap-1.5 text-white font-bold">
-                  <PhoneCall className="w-3.5 h-3.5" />
-                  Arrival Phone:
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    value={arrivalCallPhone}
-                    onChange={(e) => setArrivalCallPhone(e.target.value)}
-                    placeholder="+2547..."
-                    className="px-2.5 py-0.5 rounded bg-white text-slate-900 font-mono font-bold border border-emerald-300 w-36 text-xs"
-                  />
-                  {currentShop && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!arrivalCallPhone.trim()) return;
-                        onSendChat(currentShop.id, {
-                          type: 'arrival_phone',
-                          arrivalPhone: arrivalCallPhone.trim(),
-                          text: `📞 Arrival Contact Number Confirmed: ${arrivalCallPhone.trim()}`
-                        });
-                        notify('Arrival call number shared!');
-                      }}
-                      className="px-2.5 py-0.5 rounded bg-white text-emerald-800 hover:bg-emerald-50 font-extrabold cursor-pointer"
-                    >
-                      Share
-                    </button>
-                  )}
-                </div>
-              </div>
+              {currentShop?.ownerPhone && (
+                <a
+                  href={`tel:${currentShop.ownerPhone}`}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold flex items-center gap-1"
+                >
+                  <PhoneCall className="w-3.5 h-3.5" /> Call Shop
+                </a>
+              )}
             </div>
 
-            {enquiringProduct && enquiringProduct.shopId === currentShop?.id && (
-              <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                <div>
-                  <span className="font-extrabold text-emerald-950">
-                    Enquiring Item: {enquiringProduct.product.name}
-                  </span>{' '}
-                  <span className="text-emerald-800 font-bold">
-                    ({formatKES(enquiringProduct.product.price)})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEnquiringProduct(null)}
-                  className="text-[11px] font-bold text-slate-500 hover:underline cursor-pointer"
-                >
-                  Clear Item
-                </button>
-              </div>
-            )}
-
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5 bg-[#e5e7eb]">
-              {activeShopMessages.length === 0 && (
-                <div className="p-6 text-center text-xs text-slate-600 bg-white/80 rounded-2xl mx-auto max-w-sm">
-                  Start a conversation with <strong>{currentShop?.name}</strong>.
-                </div>
-              )}
-
+            <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-slate-50">
               {activeShopMessages.map((m) => (
                 <div
                   key={m.id}
-                  className={`max-w-[85%] p-3 rounded-2xl text-xs shadow-2xs ${
-                    m.sender === 'buyer'
-                      ? 'ml-auto bg-emerald-600 text-white rounded-br-sm'
-                      : 'bg-white border border-slate-200 text-slate-900 rounded-bl-sm'
-                  }`}
+                  className={`flex ${m.sender === 'buyer' ? 'justify-end' : 'justify-start'}`}
                 >
-                  <div className="text-[10px] font-extrabold opacity-80 mb-0.5">
-                    {m.senderName || (m.sender === 'buyer' ? buyerName : currentShop?.name)}
-                  </div>
-
-                  {m.type === 'product_enquiry' && m.product ? (
-                    <div className="space-y-1.5 min-w-[220px]">
-                      <div className="font-extrabold border-b border-emerald-400/40 pb-1">
-                        🏷️ Product Enquiry: {m.product.name}
-                      </div>
-                      <div className="text-[11px] font-bold">
-                        Listed Price: {formatKES(m.product.price)}
-                      </div>
-                      <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
-                    </div>
-                  ) : m.type === 'cart_catalogue' ? (
-                    <div className="space-y-1.5 min-w-[230px]">
-                      <div className="font-extrabold border-b border-emerald-400/40 pb-1">
-                        🛒 Cart Catalogue ({m.items?.length || 0} items)
-                      </div>
-                      {(m.items || []).map((it) => (
-                        <div key={it.id} className="flex justify-between gap-3 text-[11px]">
-                          <span>
-                            {it.qty}x {it.name}
-                          </span>
-                          <span className="font-bold">{formatKES(it.lineTotal)}</span>
-                        </div>
-                      ))}
-                      <div className="pt-1 border-t border-emerald-400/40 flex justify-between font-extrabold">
-                        <span>Listed Subtotal:</span>
-                        <span>{formatKES(m.subtotal)}</span>
-                      </div>
-                      {m.proposedOffer && (
-                        <div className="p-1.5 rounded bg-emerald-950/60 font-extrabold text-amber-200">
-                          Buyer Offer: {formatKES(m.proposedOffer)}
-                        </div>
-                      )}
-                      {m.arrivalPhone && (
-                        <div className="text-[10px] font-bold">
-                          📞 Arrival Phone: {m.arrivalPhone}
-                        </div>
-                      )}
-                    </div>
-                  ) : m.type === 'payment_link' && m.request ? (
-                    <div className="space-y-2 min-w-[240px]">
-                      <div className="font-extrabold text-emerald-800">
-                        🔗 Agreed Price Payment Link [{m.request.txCode}]
-                      </div>
-                      <div className="text-[11px] text-slate-700">
-                        {(m.request.items || [])
-                          .map((i) => `${i.qty}x ${i.name} (${formatKES(i.lineTotal)})`)
-                          .join(', ')}
-                      </div>
-                      <div className="text-[11px] font-bold text-slate-800">
-                        Agreed Total: {formatKES(m.request.agreedTotal)}
-                      </div>
+                  <div
+                    className={`max-w-[82%] p-3 rounded-2xl text-xs space-y-1 ${
+                      m.sender === 'buyer'
+                        ? 'bg-emerald-700 text-white rounded-br-xs'
+                        : 'bg-white border text-slate-900 rounded-bl-xs'
+                    }`}
+                  >
+                    <p>{m.text}</p>
+                    {m.type === 'payment_link' && m.request && (
                       <button
                         type="button"
                         onClick={() =>
                           onOpenCheckout({
                             type: 'request',
-                            shopId: currentShop.id,
+                            shopId: m.request.shopId,
                             customRequest: m.request
                           })
                         }
-                        className="w-full py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer"
+                        className="mt-1 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold cursor-pointer"
                       >
-                        Pay Agreed Price Once ({formatKES(m.request.agreedTotal)}) →
+                        Pay Agreed Link ({formatKES(m.request.agreedTotal)})
                       </button>
-                    </div>
-                  ) : (
-                    <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
-                  )}
-
-                  <div className="flex items-center justify-end gap-1.5 text-[9px] mt-1">
-                    <span className="opacity-75">{m.time}</span>
-                    {m.sender === 'buyer' && (
-                      <span
-                        title={m.read ? 'Read by Shop' : 'Delivered to Shop'}
-                        className={`inline-flex items-center gap-0.5 font-extrabold ${
-                          m.read ? 'text-lime-200' : 'text-white/80'
-                        }`}
-                      >
-                        <CheckCheck className="w-3.5 h-3.5" />
-                        {m.read && <span>Read</span>}
-                      </span>
                     )}
+                    <div className="text-[9px] opacity-75 flex items-center justify-end gap-1">
+                      <span>{m.time}</span>
+                      {m.sender === 'buyer' && <CheckCheck className="w-3 h-3" />}
+                    </div>
                   </div>
                 </div>
               ))}
-
-              {sellerTypingInfo && (
-                <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-emerald-200 text-xs text-emerald-800 font-bold italic flex items-center gap-2">
-                  <span>{sellerTypingInfo.senderName} is typing...</span>
-                </div>
-              )}
-
-              {currentShop && paymentRequests[currentShop.id] && (
-                <div className="p-4 rounded-2xl bg-white border-2 border-emerald-600 space-y-2 text-xs">
-                  <div className="font-extrabold text-emerald-800">
-                    🔗 Latest Agreed Payment Link From {currentShop.name} •{' '}
-                    {formatKES(paymentRequests[currentShop.id].agreedTotal)} (
-                    {paymentRequests[currentShop.id].status.replace(/_/g, ' ')})
-                  </div>
-                  <div className="text-[11px] text-slate-600">
-                    {(paymentRequests[currentShop.id].items || [])
-                      .map((i) => `${i.qty}x ${i.name}`)
-                      .join(', ')}
-                  </div>
-                  {paymentRequests[currentShop.id].status === 'PENDING_CUSTOMER_PAYMENT' && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenCheckout({ type: 'request', shopId: currentShop.id })}
-                      className="px-4 py-2 rounded-xl bg-emerald-700 text-white font-extrabold cursor-pointer"
-                    >
-                      Pay Agreed Price Once via M-Pesa or Wallet
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
-
-            {currentShop && (
-              <div className="px-3 pt-2 pb-1 bg-white border-t flex gap-1.5 overflow-x-auto shrink-0">
-                {[
-                  'Is this pack size in stock right now?',
-                  'What is your best wholesale / final price?',
-                  'Can you deliver today?',
-                  'Send payment link — I am ready to pay in escrow!'
-                ].map((quickPrompt) => (
-                  <button
-                    key={quickPrompt}
-                    type="button"
-                    onClick={() => {
-                      setChatText(quickPrompt);
-                      if (onNotifyTyping && currentShop) onNotifyTyping(currentShop.id);
-                    }}
-                    className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[10px] font-bold text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {quickPrompt}
-                  </button>
-                ))}
-              </div>
-            )}
 
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!chatText.trim() || !currentShop) return;
-                if (enquiringProduct && enquiringProduct.shopId === currentShop.id) {
-                  onSendChat(currentShop.id, {
-                    type: 'product_enquiry',
-                    product: {
-                      id: enquiringProduct.product.id,
-                      name: enquiringProduct.product.name,
-                      price: enquiringProduct.product.price
-                    },
-                    arrivalPhone: arrivalCallPhone,
-                    text: chatText.trim()
-                  });
-                  setEnquiringProduct(null);
-                } else {
-                  onSendChat(currentShop.id, {
-                    type: 'text',
-                    arrivalPhone: arrivalCallPhone,
-                    text: chatText.trim()
-                  });
-                }
+                onSendChat(currentShop.id, chatText.trim());
                 setChatText('');
+                setEnquiringProduct(null);
               }}
-              className="p-3 border-t border-slate-200 flex gap-2 bg-white shrink-0"
+              className="p-2.5 border-t bg-white flex gap-2 shrink-0"
             >
               <input
                 value={chatText}
                 onChange={(e) => {
                   setChatText(e.target.value);
-                  if (onNotifyTyping && currentShop) {
-                    onNotifyTyping(currentShop.id);
-                  }
+                  if (onNotifyTyping && currentShop) onNotifyTyping(currentShop.id);
                 }}
-                placeholder="Type a message..."
-                className="flex-1 px-3.5 py-2.5 text-xs border border-slate-300 focus:border-emerald-600 outline-none rounded-xl bg-white text-slate-900"
+                placeholder="Type your message or bargain offer..."
+                className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-xl"
               />
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
               >
                 Send
               </button>
@@ -1612,25 +1391,56 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 4: ORDERS */}
+      {/* TAB 4: MY ESCROW ORDERS (WITH DIASPORA / SURPRISE GIFT BADGES) */}
       {tab === 'orders' && (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {orders.length === 0 ? (
             <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
-              No escrow orders yet.
+              You have no orders yet.
             </div>
           ) : (
             orders.map((ord) => {
               const canConfirmReceipt =
-                ord.status !== 'RELEASED' && ord.status !== 'REFUNDED_TO_WALLET';
+                !ord.isDirectOffEscrow &&
+                ['NEW_PAID_ORDER', 'SCHEDULED_FOR_OPENING', 'IN_TRANSIT', 'INSPECTION_WINDOW'].includes(
+                  ord.status
+                );
               return (
-                <div key={ord.id} className="bg-white rounded-2xl border p-5 space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  key={ord.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <div className="font-extrabold text-sm">
-                        {ord.id} • {ord.shopName} • {formatKES(ord.buyerPaidTotal)}
+                      <div className="font-extrabold text-sm flex flex-wrap items-center gap-2">
+                        <span>
+                          {ord.id} • {ord.shopName} • {formatKES(ord.buyerPaidTotal)}
+                        </span>
+                        {ord.isGiftFromAbroad && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold">
+                            🎁 Surprise Gift Delivery
+                          </span>
+                        )}
                       </div>
                       <div className="text-slate-600 mt-0.5">{ord.paymentMethod}</div>
+                      {ord.isGiftFromAbroad && (
+                        <div className="mt-1 p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] space-y-0.5">
+                          <div>
+                            <strong>Recipient in Kenya:</strong> {ord.recipientName || 'Recipient'} (
+                            {ord.recipientPhone || ord.arrivalPhone})
+                            {ord.hidePriceOnReceipt && (
+                              <span className="ml-1.5 font-extrabold text-sky-800">
+                                • Price Hidden on Receipt
+                              </span>
+                            )}
+                          </div>
+                          {ord.giftMessage && (
+                            <div className="italic">
+                              <strong>Card Note:</strong> &ldquo;{ord.giftMessage}&rdquo;
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div className="text-slate-700 mt-0.5">
                         <strong>Delivery Location:</strong> {ord.deliveryLocation} •{' '}
                         <strong>Call Phone:</strong> {ord.arrivalPhone}

@@ -1,563 +1,467 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Mic, Square, ShieldCheck, AlertTriangle, Truck, Store, UserCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  X,
+  ShieldCheck,
+  Gift,
+  Globe2,
+  MapPin,
+  PhoneCall,
+  CreditCard,
+  Smartphone,
+  Wallet,
+  Truck,
+  Store,
+  AlertTriangle
+} from 'lucide-react';
 import { formatKES, calculatePaymentBreakdown } from '../lib/formatters.js';
-import { verifyPin } from '../lib/securityStorage.js';
+import { generateTransactionCode } from '../lib/securityStorage.js';
 
 export default function CheckoutModal({
-  modal,
-  shop,
-  itemsSubtotal,
-  walletBalance,
-  securityPin,
-  securityScope = '',
-  defaultLocation = '',
-  defaultPhone = '',
+  open = false,
+  shop = null,
+  itemsSubtotal = 0,
+  buyerName = '',
+  buyerPhone = '',
+  buyerEmail = '',
+  walletBalance = 0,
+  platformFeePercent = 2,
   onClose,
-  onConfirmOrder,
-  onOpenTerms,
-  notify
+  onConfirmOrder
 }) {
-  const [location, setLocation] = useState(defaultLocation);
+  const [isGiftFromAbroad, setIsGiftFromAbroad] = useState(false);
+  const [senderContact, setSenderContact] = useState(buyerEmail || buyerPhone || '');
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
+  const [hidePriceOnReceipt, setHidePriceOnReceipt] = useState(true);
+  const [giftMessage, setGiftMessage] = useState('');
+
+  const [location, setLocation] = useState(shop?.area || '');
+  const [phone, setPhone] = useState(buyerPhone || '');
   const [deliveryNote, setDeliveryNote] = useState('');
-  const [phone, setPhone] = useState(defaultPhone);
-  const [deliveryMode, setDeliveryMode] = useState('SELLER_DISPATCH'); // 'SELLER_DISPATCH' | 'BUYER_DISPATCH' | 'STORE_PICKUP'
-  const [method, setMethod] = useState('mpesa'); // 'mpesa' | 'wallet' | 'direct_seller'
-  const [directMpesaRef, setDirectMpesaRef] = useState('');
-  const [acceptedTerms, setAcceptedTerms] = useState(true);
-  const [pinInput, setPinInput] = useState('');
-  const [pinningGps, setPinningGps] = useState(false);
-  const [isRecordingDeliveryNote, setIsRecordingDeliveryNote] = useState(false);
-  const [stkLoading, setStkLoading] = useState(false);
-  const [stkStatusText, setStkStatusText] = useState('');
-  const deliveryRecRef = useRef(null);
+  const [deliveryMode, setDeliveryMode] = useState('SELLER_DISPATCH');
+  const [paymentMethod, setPaymentMethod] = useState('mpesa_escrow');
+  const [mpesaNumber, setMpesaNumber] = useState(buyerPhone || '');
+  const [errorMsg, setErrorMsg] = useState('');
 
-  useEffect(() => {
-    if (defaultLocation && !location) setLocation(defaultLocation);
-    if (defaultPhone && !phone) setPhone(defaultPhone);
-  }, [defaultLocation, defaultPhone]);
+  if (!open || !shop) return null;
 
-  if (!modal || !shop) return null;
-
-  // Delivery fee only applies if Seller is dispatching the rider
-  const rawDeliveryFee =
-    deliveryMode === 'SELLER_DISPATCH' && shop.deliveryCostBearer === 'buyer'
-      ? Number(shop.deliveryFeeKes || 0)
-      : 0;
-
-  const effectiveShopForBreakdown = {
-    ...shop,
-    deliveryCostBearer: rawDeliveryFee > 0 ? 'buyer' : 'seller',
-    deliveryFeeKes: rawDeliveryFee
+  const baseBreakdown = calculatePaymentBreakdown(itemsSubtotal, shop, platformFeePercent);
+  const giftServiceFee = isGiftFromAbroad ? 300 : 0;
+  const breakdown = {
+    ...baseBreakdown,
+    giftServiceFee,
+    buyerGrossTotal: baseBreakdown.buyerGrossTotal + giftServiceFee
   };
 
-  const breakdown = calculatePaymentBreakdown(itemsSubtotal, effectiveShopForBreakdown);
-  const isDirectSellerPayment = method === 'direct_seller';
-
-  const handlePinCustomerLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      notify('Location services not available on this device.');
-      return;
+  const deliveryModes = [
+    {
+      id: 'SELLER_DISPATCH',
+      label: 'Seller-Chosen Rider',
+      sub: 'Seller arranges boda/courier & carries transit risk.',
+      icon: Truck
+    },
+    {
+      id: 'BUYER_DISPATCH',
+      label: 'My Own Rider / App Courier',
+      sub: 'You send Bolt/Uber/friend to pick up from shop.',
+      icon: MapPin
+    },
+    {
+      id: 'STORE_PICKUP',
+      label: 'In-Store Pickup',
+      sub: 'Collect in person & release escrow on the spot.',
+      icon: Store
     }
-    setPinningGps(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const { latitude, longitude } = pos.coords;
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`
-          );
-          const data = await res.json();
-          const addr = data?.address || {};
-          const street = addr.road || addr.neighbourhood || addr.suburb || addr.village || '';
-          const town = addr.city || addr.town || addr.county || addr.state || '';
-          const readablePlace =
-            [street, town].filter(Boolean).join(', ') ||
-            data?.display_name?.split(',').slice(0, 3).join(', ') ||
-            'Pinned Delivery Location';
-          setLocation(readablePlace);
-          notify(`Location pinned: ${readablePlace}`);
-        } catch {
-          setLocation('Pinned Current Delivery Area');
-        } finally {
-          setPinningGps(false);
-        }
-      },
-      () => {
-        setPinningGps(false);
-        notify('Allow location permission in your browser or type your street/building name.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  };
+  ];
 
-  const handleToggleDeliveryVoice = () => {
-    if (isRecordingDeliveryNote) {
-      try {
-        deliveryRecRef.current?.stop();
-      } catch {
-        // Ignore stop errors
-      }
-      setIsRecordingDeliveryNote(false);
-      return;
-    }
-    const SpeechRecognition =
-      typeof window !== 'undefined' &&
-      (window.SpeechRecognition || window.webkitSpeechRecognition);
-    if (!SpeechRecognition) {
-      notify('Voice note not supported in this browser. Type your delivery instructions below.');
-      return;
-    }
-    try {
-      const rec = new SpeechRecognition();
-      rec.lang = 'en-KE';
-      rec.interimResults = true;
-      rec.continuous = false;
-
-      rec.onstart = () => setIsRecordingDeliveryNote(true);
-      rec.onresult = (event) => {
-        let spoken = '';
-        for (let i = 0; i < event.results.length; i += 1) {
-          spoken += ` ${event.results[i][0].transcript}`;
-        }
-        const cleaned = spoken.replace(/\s+/g, ' ').trim();
-        if (cleaned) {
-          setDeliveryNote(cleaned.charAt(0).toUpperCase() + cleaned.slice(1));
-        }
-      };
-      rec.onerror = () => setIsRecordingDeliveryNote(false);
-      rec.onend = () => setIsRecordingDeliveryNote(false);
-
-      deliveryRecRef.current = rec;
-      rec.start();
-    } catch {
-      setIsRecordingDeliveryNote(false);
-    }
-  };
-
-  const deliveryModeLabel =
-    deliveryMode === 'SELLER_DISPATCH'
-      ? 'Seller-Chosen Rider / Courier'
-      : deliveryMode === 'BUYER_DISPATCH'
-      ? 'Buyer-Chosen Rider / App Courier'
-      : 'In-Store Counter Pickup';
-
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
-    if (!acceptedTerms) {
-      notify('Please agree to the Smart Trolley Terms & Conditions before proceeding.');
-      return;
-    }
-    if (deliveryMode !== 'STORE_PICKUP' && !location.trim()) {
-      notify('Enter delivery drop-off location.');
-      return;
-    }
-    if (!phone.trim()) {
-      notify('Enter phone number to call on arrival.');
-      return;
-    }
+    setErrorMsg('');
 
-    const orderCode = `ORD-${Math.floor(10000 + Math.random() * 90000)}`;
-    const resolvedLocation =
-      deliveryMode === 'STORE_PICKUP'
-        ? `In-Store Pickup at ${shop.name} (${shop.pinnedAddress || shop.area})`
-        : location.trim();
-
-    // Option 1: Smart Trolley Wallet (Escrow Protected)
-    if (method === 'wallet') {
-      if (walletBalance < breakdown.buyerGrossTotal) {
-        notify('Insufficient Buyer Wallet balance.');
-        return;
-      }
-      const validPin = await verifyPin(pinInput, securityPin, securityScope);
-      if (!validPin) {
-        notify('Invalid 4-Digit Wallet Security PIN.');
-        return;
-      }
-      onConfirmOrder({
-        orderCode,
-        location: resolvedLocation,
-        deliveryNote: deliveryNote.trim(),
-        phone: phone.trim(),
-        deliveryMode,
-        deliveryModeLabel,
-        isDirectOffEscrow: false,
-        paymentLabel: 'Smart Trolley Wallet (6h Escrow Protected)',
-        usedWallet: true,
-        breakdown
-      });
-      setPinInput('');
-      setDeliveryNote('');
+    const finalPhone = isGiftFromAbroad ? recipientPhone.trim() : phone.trim();
+    if (!location.trim()) {
+      setErrorMsg('Please enter the delivery location in Kenya.');
+      return;
+    }
+    if (!finalPhone) {
+      setErrorMsg(
+        isGiftFromAbroad
+          ? 'Please enter the Recipient phone number in Kenya (+254...).'
+          : 'Please enter the phone number to call on arrival.'
+      );
+      return;
+    }
+    if (isGiftFromAbroad && !recipientName.trim()) {
+      setErrorMsg('Please enter the name of the person receiving the surprise gift.');
+      return;
+    }
+    if (paymentMethod === 'wallet' && walletBalance < breakdown.buyerGrossTotal) {
+      setErrorMsg(
+        `Insufficient wallet balance (${formatKES(walletBalance)}). Pick M-Pesa or Card.`
+      );
       return;
     }
 
-    // Option 2: Direct Payment to Seller's Own Paybill / Till / Phone (Off-Escrow)
-    if (method === 'direct_seller') {
-      const refClean = directMpesaRef.trim().toUpperCase();
-      if (refClean.length < 6) {
-        notify('Enter the M-Pesa confirmation code (e.g. SL68K92P1X) sent to the Seller.');
-        return;
-      }
-      onConfirmOrder({
-        orderCode,
-        location: resolvedLocation,
-        deliveryNote: deliveryNote.trim(),
-        phone: phone.trim(),
-        deliveryMode,
-        deliveryModeLabel,
-        isDirectOffEscrow: true,
-        paymentLabel: `Direct to Seller Paybill/Till (M-Pesa Ref: ${refClean} • Off-Escrow)`,
-        usedWallet: false,
-        breakdown
-      });
-      setDirectMpesaRef('');
-      setDeliveryNote('');
-      return;
-    }
+    const chosenMode = deliveryModes.find((m) => m.id === deliveryMode) || deliveryModes[0];
+    const orderCode = generateTransactionCode('ORD');
+    const isDirectOffEscrow = paymentMethod === 'direct_seller';
 
-    // Option 3: Smart Trolley 6-Hour M-Pesa Escrow STK Push
-    setStkLoading(true);
-    setStkStatusText(`Sending M-Pesa Escrow STK Push prompt to ${phone.trim()}...`);
-    try {
-      const response = await fetch('/api/mpesa/stkpush', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: phone.trim(),
-          amount: breakdown.buyerGrossTotal,
-          orderCode,
-          shopName: shop.name,
-          callbackBaseUrl: typeof window !== 'undefined' ? window.location.origin : ''
-        })
-      });
+    const paymentLabelMap = {
+      mpesa_escrow: `M-Pesa Escrow (${mpesaNumber || buyerPhone || 'STK Push'})`,
+      card_diaspora: 'Visa / Mastercard / Apple Pay (6h Escrow)',
+      wallet: 'Smart Trolley Wallet Balance (6h Escrow)',
+      direct_seller: `Direct to Seller Till/Paybill (${shop.directPaybillInfo || 'No Escrow'})`
+    };
 
-      const data = await response.json();
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || 'M-Pesa STK Push failed.');
-      }
+    const giftNoteSummary = isGiftFromAbroad
+      ? `🎁 SURPRISE GIFT FOR ${recipientName.trim().toUpperCase()} (${recipientPhone.trim()}) • Sender Abroad: ${
+          senderContact || buyerName
+        }${hidePriceOnReceipt ? ' • HIDE PRICE ON RECEIPT' : ''}${
+          giftMessage.trim() ? ` • Card Note: "${giftMessage.trim()}"` : ''
+        }`
+      : '';
 
-      const darajaRef = data.CheckoutRequestID || `DAR-${Date.now()}`;
-      if (notify) {
-        notify(
-          data.mode === 'sandbox_demo'
-            ? `M-Pesa Sandbox STK Sent (${darajaRef})! Locking ${formatKES(breakdown.buyerGrossTotal)} in escrow.`
-            : `Check your phone (${phone.trim()}) and enter your M-Pesa PIN! Ref: ${darajaRef}`
-        );
-      }
+    const combinedDeliveryNote = [giftNoteSummary, deliveryNote.trim()]
+      .filter(Boolean)
+      .join(' | ');
 
-      onConfirmOrder({
-        orderCode,
-        location: resolvedLocation,
-        deliveryNote: deliveryNote.trim(),
-        phone: phone.trim(),
-        deliveryMode,
-        deliveryModeLabel,
-        isDirectOffEscrow: false,
-        paymentLabel: `Safaricom M-Pesa 6h Escrow (${darajaRef})`,
-        usedWallet: false,
-        breakdown
-      });
-      setPinInput('');
-      setDeliveryNote('');
-    } catch (err) {
-      if (notify) notify(err.message || 'Could not send M-Pesa STK Push.');
-    } finally {
-      setStkLoading(false);
-      setStkStatusText('');
-    }
+    onConfirmOrder({
+      orderCode,
+      location: location.trim(),
+      deliveryNote: combinedDeliveryNote,
+      phone: finalPhone,
+      deliveryMode,
+      deliveryModeLabel: chosenMode.label,
+      isDirectOffEscrow,
+      isGiftFromAbroad,
+      recipientName: isGiftFromAbroad ? recipientName.trim() : buyerName,
+      recipientPhone: finalPhone,
+      hidePriceOnReceipt: isGiftFromAbroad ? hidePriceOnReceipt : false,
+      giftMessage: isGiftFromAbroad ? giftMessage.trim() : '',
+      paymentLabel: paymentLabelMap[paymentMethod] || 'M-Pesa Escrow',
+      usedWallet: paymentMethod === 'wallet',
+      breakdown
+    });
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 overflow-y-auto flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3.5 text-xs my-auto">
-        <div className="flex justify-between items-center border-b pb-3">
-          <h3 className="text-sm font-extrabold">
-            Checkout &amp; Delivery Mode — {shop.name}
-          </h3>
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs overflow-y-auto flex items-center justify-center p-3 sm:p-6">
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white rounded-3xl max-w-xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+      >
+        {/* Header */}
+        <div className="p-4 sm:p-5 bg-slate-950 text-white flex items-start justify-between gap-3 shrink-0">
+          <div>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-400" />
+              <h2 className="text-base font-extrabold">Secure Checkout • {shop.name}</h2>
+            </div>
+            <p className="text-[11px] text-slate-300 mt-0.5">
+              6-Hour Escrow holds your money safely until delivery is confirmed.
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="font-bold text-slate-500 cursor-pointer"
+            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
           >
-            Close
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3">
-          {/* STEP 1: WHO CHOOSES THE MODE OF DELIVERY */}
-          <div className="space-y-1.5">
-            <label className="block text-[11px] font-extrabold text-slate-900">
-              1. Who Chooses the Mode of Delivery? *
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setDeliveryMode('SELLER_DISPATCH')}
-                className={`p-2 rounded-xl border text-left space-y-0.5 cursor-pointer ${
-                  deliveryMode === 'SELLER_DISPATCH'
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-slate-50 text-slate-800 border-slate-200'
-                }`}
-              >
-                <div className="font-extrabold flex items-center gap-1 text-[10px]">
-                  <Truck className="w-3 h-3 text-emerald-400" /> Seller Rider
-                </div>
-                <div className="text-[9px] opacity-80 leading-tight">
-                  Shop sends rider (Seller carries transit risk)
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDeliveryMode('BUYER_DISPATCH')}
-                className={`p-2 rounded-xl border text-left space-y-0.5 cursor-pointer ${
-                  deliveryMode === 'BUYER_DISPATCH'
-                    ? 'bg-sky-900 text-white border-sky-900'
-                    : 'bg-slate-50 text-slate-800 border-slate-200'
-                }`}
-              >
-                <div className="font-extrabold flex items-center gap-1 text-[10px]">
-                  <UserCheck className="w-3 h-3 text-sky-300" /> My Own Rider
-                </div>
-                <div className="text-[9px] opacity-80 leading-tight">
-                  You send rider/Bolt (Your risk after pickup)
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDeliveryMode('STORE_PICKUP')}
-                className={`p-2 rounded-xl border text-left space-y-0.5 cursor-pointer ${
-                  deliveryMode === 'STORE_PICKUP'
-                    ? 'bg-emerald-800 text-white border-emerald-800'
-                    : 'bg-slate-50 text-slate-800 border-slate-200'
-                }`}
-              >
-                <div className="font-extrabold flex items-center gap-1 text-[10px]">
-                  <Store className="w-3 h-3 text-emerald-300" /> Shop Pickup
-                </div>
-                <div className="text-[9px] opacity-80 leading-tight">
-                  Collect &amp; inspect directly at shop
-                </div>
-              </button>
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-bold">
+              {errorMsg}
             </div>
-          </div>
-
-          {deliveryMode !== 'STORE_PICKUP' && (
-            <>
-              <input
-                required
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder={
-                  deliveryMode === 'BUYER_DISPATCH'
-                    ? 'Where your rider is taking the parcel (e.g. Westlands) *'
-                    : 'Delivery Street / Building / Estate *'
-                }
-                className="w-full px-3 py-2 border rounded-xl font-bold"
-              />
-              <button
-                type="button"
-                onClick={handlePinCustomerLocation}
-                disabled={pinningGps}
-                className="w-full py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-[11px] font-extrabold border border-slate-300 cursor-pointer"
-              >
-                {pinningGps
-                  ? 'Detecting Street & Area...'
-                  : 'Pin My Delivery Location (Auto-Fills Street & Area)'}
-              </button>
-            </>
           )}
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-600">
-                Delivery / Rider Pickup Instructions (Optional):
-              </span>
-              <button
-                type="button"
-                onClick={handleToggleDeliveryVoice}
-                className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold flex items-center gap-1 cursor-pointer ${
-                  isRecordingDeliveryNote
-                    ? 'bg-rose-600 text-white animate-pulse'
-                    : 'bg-sky-100 text-sky-900'
-                }`}
-              >
-                {isRecordingDeliveryNote ? (
-                  <>
-                    <Square className="w-2.5 h-2.5" /> Stop
-                  </>
-                ) : (
-                  <>
-                    <Mic className="w-2.5 h-2.5" /> Voice Note
-                  </>
-                )}
-              </button>
+          {/* Diaspora / Surprise Gift Toggle */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 to-sky-50 border border-emerald-200 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                  <Gift className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="font-extrabold text-slate-950 flex items-center gap-1.5">
+                    Send as a Surprise / Gift (From Abroad or Local)
+                    <Globe2 className="w-3.5 h-3.5 text-sky-700" />
+                  </div>
+                  <div className="text-[10px] text-slate-600">
+                    Buy for family/friends in Kenya — we hide the price &amp; attach your gift note.
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={isGiftFromAbroad}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setIsGiftFromAbroad(next);
+                  if (next) setPaymentMethod('card_diaspora');
+                }}
+                className="w-5 h-5 accent-emerald-700 cursor-pointer shrink-0"
+              />
+            </div>
+
+            {isGiftFromAbroad && (
+              <div className="space-y-2.5 pt-2 border-t border-emerald-200/80">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                      Recipient Full Name (in Kenya) *
+                    </label>
+                    <input
+                      value={recipientName}
+                      onChange={(e) => setRecipientName(e.target.value)}
+                      placeholder="e.g. Grace Mwangi"
+                      className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                      Recipient Kenyan Phone (+254...) *
+                    </label>
+                    <input
+                      value={recipientPhone}
+                      onChange={(e) => setRecipientPhone(e.target.value)}
+                      placeholder="+2547..."
+                      className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    Your Email / WhatsApp (Sender Abroad — for Proof-of-Delivery Photo)
+                  </label>
+                  <input
+                    value={senderContact}
+                    onChange={(e) => setSenderContact(e.target.value)}
+                    placeholder="you@gmail.com or +44 / +1..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                    Custom Gift Card Message (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={giftMessage}
+                    onChange={(e) => setGiftMessage(e.target.value)}
+                    placeholder='e.g. "Happy Birthday Mum! Enjoy this surprise from London ❤️"'
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-medium"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-[11px] font-bold text-emerald-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hidePriceOnReceipt}
+                    onChange={(e) => setHidePriceOnReceipt(e.target.checked)}
+                    className="accent-emerald-700"
+                  />
+                  Hide price on delivery receipt &amp; include Gift Wrapping / Handling (+KES 300)
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* Delivery Location & Phone */}
+          <div className="space-y-2.5">
+            <div className="font-extrabold text-slate-900">1. Delivery Details (Kenya)</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                  Delivery Location / Estate / Town *
+                </label>
+                <input
+                  required
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="e.g. Kasarani Seasons, Nairobi"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold"
+                />
+              </div>
+              {!isGiftFromAbroad && (
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-1 flex items-center gap-1">
+                    <PhoneCall className="w-3 h-3 text-emerald-700" /> Phone to Call on Arrival *
+                  </label>
+                  <input
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+2547..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold"
+                  />
+                </div>
+              )}
             </div>
             <input
               value={deliveryNote}
               onChange={(e) => setDeliveryNote(e.target.value)}
-              placeholder={
-                deliveryMode === 'BUYER_DISPATCH'
-                  ? 'e.g. Sending my rider John (KMFZ 123A) at 3:00 PM'
-                  : 'e.g. Leave at main gate with security / call when outside'
-              }
-              className="w-full px-3 py-2 border rounded-xl"
+              placeholder="Delivery note (e.g. Gate B, call before entering)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl font-medium"
             />
           </div>
 
-          <input
-            required
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="Phone Number to Call on Arrival / M-Pesa (+2547...) *"
-            className="w-full px-3 py-2 border rounded-xl font-bold"
-          />
+          {/* Delivery Mode Accountability */}
+          <div className="space-y-2">
+            <div className="font-extrabold text-slate-900">2. Who Chooses the Rider?</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {deliveryModes.map((m) => {
+                const Icon = m.icon;
+                const active = deliveryMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setDeliveryMode(m.id)}
+                    className={`p-2.5 rounded-xl border text-left space-y-1 cursor-pointer transition ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-extrabold text-[11px]">
+                      <Icon className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{m.label}</span>
+                    </div>
+                    <p className={`text-[10px] ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                      {m.sub}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-          <div className="p-3 rounded-xl bg-slate-50 border space-y-1">
+          {/* Payment Options */}
+          <div className="space-y-2">
+            <div className="font-extrabold text-slate-900">3. Payment Method</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('mpesa_escrow')}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
+                  paymentMethod === 'mpesa_escrow'
+                    ? 'bg-emerald-50 border-emerald-600'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-slate-900">M-Pesa Escrow (STK Push)</div>
+                  <div className="text-[10px] text-emerald-700 font-bold">6-Hour Protection</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('card_diaspora')}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
+                  paymentMethod === 'card_diaspora'
+                    ? 'bg-sky-50 border-sky-600'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <CreditCard className="w-4 h-4 text-sky-700 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-slate-900">Visa / Mastercard / Apple Pay</div>
+                  <div className="text-[10px] text-sky-700 font-bold">Best for Diaspora / Abroad</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('wallet')}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
+                  paymentMethod === 'wallet'
+                    ? 'bg-emerald-50 border-emerald-600'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <Wallet className="w-4 h-4 text-slate-800 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-slate-900">Smart Trolley Wallet</div>
+                  <div className="text-[10px] text-slate-500 font-bold">
+                    Balance: {formatKES(walletBalance)}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('direct_seller')}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
+                  paymentMethod === 'direct_seller'
+                    ? 'bg-amber-50 border-amber-500'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-slate-900">Direct Seller Till/Paybill</div>
+                  <div className="text-[10px] text-amber-700 font-bold">No Escrow Protection</div>
+                </div>
+              </button>
+            </div>
+
+            {paymentMethod === 'mpesa_escrow' && (
+              <input
+                value={mpesaNumber}
+                onChange={(e) => setMpesaNumber(e.target.value)}
+                placeholder="M-Pesa Phone Number (07... or +2547...)"
+                className="w-full px-3 py-2 border border-emerald-300 rounded-xl font-bold bg-emerald-50/40"
+              />
+            )}
+          </div>
+
+          {/* Summary Breakdown */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
             <div className="flex justify-between">
-              <span>Items Subtotal:</span>
-              <strong>{formatKES(breakdown.itemsSubtotal)}</strong>
+              <span className="text-slate-600">Items Subtotal:</span>
+              <span className="font-bold">{formatKES(breakdown.itemsSubtotal)}</span>
             </div>
             <div className="flex justify-between">
-              <span>Delivery ({deliveryModeLabel}):</span>
-              <strong>
-                {breakdown.buyerDeliveryCharge > 0
-                  ? `+${formatKES(breakdown.buyerDeliveryCharge)}`
-                  : 'KES 0 (Free / Own Rider / Pickup)'}
-              </strong>
+              <span className="text-slate-600">Delivery Fee:</span>
+              <span className="font-bold">
+                {breakdown.buyerDeliveryCharge === 0
+                  ? 'FREE'
+                  : formatKES(breakdown.buyerDeliveryCharge)}
+              </span>
             </div>
-            <div className="flex justify-between text-sm font-extrabold text-emerald-800 pt-1 border-t">
-              <span>Total Amount:</span>
+            {isGiftFromAbroad && (
+              <div className="flex justify-between text-emerald-800">
+                <span className="font-bold">🎁 Gift Wrap &amp; Diaspora Handling:</span>
+                <span className="font-extrabold">{formatKES(breakdown.giftServiceFee)}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-sm font-extrabold text-slate-950 pt-2 border-t border-slate-200">
+              <span>Total to Pay:</span>
               <span>{formatKES(breakdown.buyerGrossTotal)}</span>
             </div>
           </div>
+        </div>
 
-          {/* STEP 2: PAYMENT METHOD (6-HOUR ESCROW vs WALLET vs DIRECT SELLER PAYBILL/TILL) */}
-          <div className="space-y-1.5">
-            <label className="block text-[11px] font-extrabold text-slate-900">
-              2. Choose Payment Method *
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setMethod('mpesa')}
-                className={`py-2 px-2 rounded-xl font-extrabold border text-[10px] cursor-pointer ${
-                  method === 'mpesa'
-                    ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-white text-slate-700'
-                }`}
-              >
-                M-Pesa 6h Escrow
-              </button>
-              <button
-                type="button"
-                onClick={() => setMethod('wallet')}
-                className={`py-2 px-2 rounded-xl font-extrabold border text-[10px] cursor-pointer ${
-                  method === 'wallet'
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700'
-                }`}
-              >
-                Wallet ({formatKES(walletBalance)})
-              </button>
-              <button
-                type="button"
-                onClick={() => setMethod('direct_seller')}
-                className={`py-2 px-2 rounded-xl font-extrabold border text-[10px] cursor-pointer ${
-                  method === 'direct_seller'
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-white text-slate-700'
-                }`}
-              >
-                Direct Seller Till/Paybill
-              </button>
-            </div>
-          </div>
-
-          {method === 'wallet' && (
-            <input
-              type="password"
-              maxLength={4}
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
-              placeholder="Enter 4-Digit Wallet PIN *"
-              className="w-full px-3 py-2 border border-emerald-400 rounded-xl font-mono text-center tracking-[0.4em]"
-            />
-          )}
-
-          {isDirectSellerPayment && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2 text-[11px]">
-              <div className="font-extrabold text-amber-950 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-                Direct Off-Escrow Payment Notice
-              </div>
-              <p className="text-amber-900">
-                Seller Payment Details:{' '}
-                <strong>
-                  {shop.directPaybillInfo || `${shop.name} — Confirm Paybill/Till in Chat`}
-                </strong>
-                . Direct payments go straight to the Seller outside Smart Trolley Escrow (no
-                platform escrow refund guarantee).
-              </p>
-              <input
-                required
-                value={directMpesaRef}
-                onChange={(e) => setDirectMpesaRef(e.target.value.toUpperCase())}
-                placeholder="Enter M-Pesa Receipt Code Sent to Seller (e.g. SL68K92P1X) *"
-                className="w-full px-3 py-2 bg-white border border-amber-400 rounded-xl font-mono font-extrabold text-slate-950"
-              />
-            </div>
-          )}
-
-          {/* Terms & Conditions Agreement Checkbox */}
-          <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={acceptedTerms}
-              onChange={(e) => setAcceptedTerms(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span>
-              I agree to the{' '}
-              <button
-                type="button"
-                onClick={() => onOpenTerms && onOpenTerms()}
-                className="text-emerald-700 font-extrabold underline cursor-pointer"
-              >
-                Smart Trolley Terms &amp; Conditions
-              </button>{' '}
-              (including delivery mode liability &amp; escrow vs. direct Paybill rules).
-            </span>
-          </label>
-
-          {stkStatusText && (
-            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold text-center">
-              {stkStatusText}
-            </div>
-          )}
-
+        {/* Footer Button */}
+        <div className="p-4 border-t border-slate-200 bg-white shrink-0">
           <button
             type="submit"
-            disabled={stkLoading}
-            className={`w-full py-3 rounded-xl text-white font-extrabold cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5 ${
-              isDirectSellerPayment
-                ? 'bg-amber-700 hover:bg-amber-600'
-                : 'bg-emerald-700 hover:bg-emerald-600'
-            }`}
+            className="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer transition"
           >
-            {stkLoading ? (
-              'Sending M-Pesa Prompt to Phone...'
-            ) : isDirectSellerPayment ? (
-              `Confirm Direct Order (${formatKES(breakdown.buyerGrossTotal)} Paid to Seller)`
-            ) : (
-              <>
-                <ShieldCheck className="w-4 h-4" />
-                Pay Once &amp; Lock {formatKES(breakdown.buyerGrossTotal)} in 6h Escrow
-              </>
-            )}
+            {isGiftFromAbroad
+              ? `Send Surprise Gift Now (${formatKES(breakdown.buyerGrossTotal)})`
+              : `Confirm & Pay (${formatKES(breakdown.buyerGrossTotal)})`}
           </button>
-        </form>
-      </div>
+        </div>
+      </form>
     </div>
   );
 }
