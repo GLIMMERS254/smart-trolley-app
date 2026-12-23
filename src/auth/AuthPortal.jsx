@@ -421,9 +421,9 @@ export default function AuthPortal({
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f9f6] flex flex-col items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md bg-white rounded-3xl border border-emerald-900/15 shadow-lg p-6 sm:p-8 space-y-5 relative">
-        {/* Back Button (Top Left) */}
+    <div className="min-h-screen bg-[#f4f9f1] flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-md bg-white rounded-3xl border border-[#3b7a1f]/20 shadow-lg p-6 sm:p-8 space-y-5 relative">
+        {/* Top Left Back Arrow + Portal Switch */}
         <div className="flex items-center justify-between">
           <button
             type="button"
@@ -437,7 +437,7 @@ export default function AuthPortal({
                 window.location.href = '?portal=buyer';
               }
             }}
-            className="w-9 h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 rounded-full bg-[#e8f4e2] hover:bg-[#d6ebc9] text-[#3b7a1f] flex items-center justify-center cursor-pointer transition"
             title="Back"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -445,16 +445,16 @@ export default function AuthPortal({
 
           <a
             href={isShopWeb ? '?portal=buyer' : '?portal=seller'}
-            className="text-[11px] font-extrabold text-[#1b4d3e] hover:underline"
+            className="text-[11px] font-extrabold text-[#3b7a1f] hover:underline"
           >
             {isShopWeb ? 'Switch to Buyer' : 'Switch to Seller'}
           </a>
         </div>
 
-        {/* Centered Logo */}
+        {/* Centered Elegant Oval-Circle Logo */}
         <div className="flex flex-col items-center text-center space-y-2">
           <BrandLogo size="xl" />
-          <h1 className="text-xl font-extrabold text-[#1b4d3e]">
+          <h1 className="text-xl font-extrabold text-[#255213]">
             {stage === 'register'
               ? isShopWeb
                 ? 'Seller & Service Registration'
@@ -466,7 +466,7 @@ export default function AuthPortal({
         </div>
 
         {statusMsg && (
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-950 text-center">
+          <div className="p-3 rounded-xl bg-[#e8f4e2] border border-[#3b7a1f]/30 text-xs font-bold text-[#255213] text-center">
             {statusMsg}
           </div>
         )}
@@ -474,7 +474,7 @@ export default function AuthPortal({
         {stage === 'login' && (
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-emerald-950 mb-1">
+              <label className="block text-xs font-bold text-[#255213] mb-1">
                 Email Address {lookingUpCloud ? '(Checking...)' : ''}
               </label>
               <input
@@ -488,7 +488,7 @@ export default function AuthPortal({
                   setStatusMsg('');
                 }}
                 placeholder="you@example.com"
-                className="w-full px-3.5 py-2.5 text-xs border border-emerald-200 rounded-xl font-medium"
+                className="w-full px-3.5 py-2.5 text-xs border border-[#3b7a1f]/30 rounded-xl font-medium focus:outline-none focus:border-[#3b7a1f]"
               />
             </div>
 
@@ -506,15 +506,15 @@ export default function AuthPortal({
                       }}
                       className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
                         isPicked
-                          ? 'border-[#1b4d3e] bg-emerald-50'
-                          : 'border-emerald-100 hover:bg-emerald-50/40'
+                          ? 'border-[#3b7a1f] bg-[#e8f4e2]'
+                          : 'border-slate-200 hover:bg-[#f4f9f1]'
                       }`}
                     >
                       <div>
-                        <div className="text-xs font-extrabold text-emerald-950">
+                        <div className="text-xs font-extrabold text-slate-900">
                           {acc.displayName}
                         </div>
-                        <div className="text-[10px] text-emerald-800/70">
+                        <div className="text-[10px] text-slate-600">
                           {isShopWeb
                             ? acc.kycVerified
                               ? 'Pro Verified Seller'
@@ -522,7 +522,7 @@ export default function AuthPortal({
                             : acc.phone}
                         </div>
                       </div>
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#1b4d3e] text-white">
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#3b7a1f] text-white">
                         {isShopWeb ? 'SELLER' : 'BUYER'}
                       </span>
                     </button>
@@ -534,11 +534,11 @@ export default function AuthPortal({
             {isShopWeb && (
               <div>
                 <div className="flex justify-between items-center mb-1">
-                  <label className="text-xs font-bold text-emerald-950">4-Digit Login PIN</label>
+                  <label className="text-xs font-bold text-[#255213]">4-Digit Login PIN</label>
                   <button
                     type="button"
                     onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'sms')}
-                    className="text-[11px] font-extrabold text-[#1b4d3e] hover:underline cursor-pointer"
+                    className="text-[11px] font-extrabold text-[#3b7a1f] hover:underline cursor-pointer"
                   >
                     Forgot PIN?
                   </button>
@@ -550,7 +550,7 @@ export default function AuthPortal({
                   value={loginSellerPin}
                   onChange={(e) => setLoginSellerPin(e.target.value.replace(/\D/g, ''))}
                   placeholder="••••"
-                  className="w-full px-3.5 py-2.5 text-sm border border-emerald-200 rounded-xl font-mono font-extrabold tracking-[0.4em] text-center"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#3b7a1f]/30 rounded-xl font-mono font-extrabold tracking-[0.4em] text-center focus:outline-none focus:border-[#3b7a1f]"
                 />
               </div>
             )}
@@ -558,7 +558,7 @@ export default function AuthPortal({
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              className="w-full py-3 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 transition"
             >
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
@@ -569,7 +569,7 @@ export default function AuthPortal({
                 setStatusMsg('');
                 setStage('register');
               }}
-              className="w-full py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-[#1b4d3e] text-xs font-extrabold cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-[#e8f4e2] hover:bg-[#d6ebc9] text-[#255213] border border-[#3b7a1f]/40 text-xs font-extrabold cursor-pointer transition"
             >
               Create New Account
             </button>
@@ -588,8 +588,8 @@ export default function AuthPortal({
                   onClick={() => setRegBusinessType('shop')}
                   className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
                     regBusinessType === 'shop'
-                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                      : 'bg-white text-emerald-950 border-emerald-200'
+                      ? 'bg-[#3b7a1f] text-white border-[#3b7a1f]'
+                      : 'bg-white text-[#255213] border-[#3b7a1f]/30'
                   }`}
                 >
                   Product Shop
@@ -599,8 +599,8 @@ export default function AuthPortal({
                   onClick={() => setRegBusinessType('service_provider')}
                   className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
                     regBusinessType === 'service_provider'
-                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                      : 'bg-white text-emerald-950 border-emerald-200'
+                      ? 'bg-[#3b7a1f] text-white border-[#3b7a1f]'
+                      : 'bg-white text-[#255213] border-[#3b7a1f]/30'
                   }`}
                 >
                   Service / Hotel
@@ -609,15 +609,15 @@ export default function AuthPortal({
             )}
 
             {isShopWeb && (
-              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200">
+              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#f4f9f1] border border-[#3b7a1f]/20">
                 {regAvatar ? (
                   <img
                     src={regAvatar}
                     alt="Logo"
-                    className="w-12 h-12 rounded-xl object-cover border border-[#1b4d3e] shrink-0"
+                    className="w-12 h-12 rounded-xl object-cover border border-[#3b7a1f] shrink-0"
                   />
                 ) : (
-                  <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center text-[10px] font-bold text-[#1b4d3e] shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-[#e8f4e2] flex items-center justify-center text-[10px] font-bold text-[#3b7a1f] shrink-0">
                     Logo
                   </div>
                 )}
@@ -633,7 +633,7 @@ export default function AuthPortal({
                   <button
                     type="button"
                     onClick={() => cameraInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg bg-[#1b4d3e] text-white text-[11px] font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#3b7a1f] text-white text-[11px] font-bold cursor-pointer"
                   >
                     Take Photo
                   </button>
@@ -647,7 +647,7 @@ export default function AuthPortal({
                   <button
                     type="button"
                     onClick={() => galleryInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-[#1b4d3e] text-[11px] font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg border border-[#3b7a1f]/40 bg-white text-[#255213] text-[11px] font-bold cursor-pointer"
                   >
                     Gallery
                   </button>
@@ -660,7 +660,7 @@ export default function AuthPortal({
               value={regName}
               onChange={(e) => setRegName(e.target.value)}
               placeholder={isShopWeb ? 'Business / Shop Name *' : 'Your Full Name *'}
-              className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
+              className="w-full px-3.5 py-2 text-xs border border-[#3b7a1f]/30 rounded-xl font-bold"
             />
             <input
               type="email"
@@ -668,14 +668,14 @@ export default function AuthPortal({
               value={regEmail}
               onChange={(e) => setRegEmail(e.target.value)}
               placeholder="Email Address *"
-              className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl"
+              className="w-full px-3.5 py-2 text-xs border border-[#3b7a1f]/30 rounded-xl"
             />
             <input
               required
               value={regPhone}
               onChange={(e) => setRegPhone(e.target.value)}
               placeholder="Phone Number (+254...) *"
-              className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
+              className="w-full px-3.5 py-2 text-xs border border-[#3b7a1f]/30 rounded-xl font-bold"
             />
 
             {isShopWeb && (
@@ -685,23 +685,23 @@ export default function AuthPortal({
                   value={regLocation}
                   onChange={(e) => setRegLocation(e.target.value)}
                   placeholder="Location / Area *"
-                  className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl"
+                  className="w-full px-3.5 py-2 text-xs border border-[#3b7a1f]/30 rounded-xl"
                 />
                 <input
                   required
                   value={regCategory}
                   onChange={(e) => setRegCategory(e.target.value)}
                   placeholder="Category *"
-                  className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl"
+                  className="w-full px-3.5 py-2 text-xs border border-[#3b7a1f]/30 rounded-xl"
                 />
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-                  <div className="text-[11px] font-extrabold text-emerald-950">
+                <div className="p-2.5 rounded-xl bg-[#f4f9f1] border border-[#3b7a1f]/20 space-y-2">
+                  <div className="text-[11px] font-extrabold text-[#255213]">
                     KYC Document (Optional — skip for Unverified Seller)
                   </div>
                   <select
                     value={regDocType}
                     onChange={(e) => setRegDocType(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs border border-emerald-300 rounded-lg bg-white font-bold"
+                    className="w-full px-2.5 py-1.5 text-xs border border-[#3b7a1f]/30 rounded-lg bg-white font-bold"
                   >
                     <option value="bn2">Business Registration (BN/2)</option>
                     <option value="cr12">CR12 / Incorporation</option>
@@ -722,7 +722,7 @@ export default function AuthPortal({
                       type="button"
                       disabled={scanningKyc}
                       onClick={() => kycCameraRef.current?.click()}
-                      className="px-3 py-1.5 rounded-lg bg-[#1b4d3e] text-white text-[11px] font-bold cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-[#3b7a1f] text-white text-[11px] font-bold cursor-pointer"
                     >
                       Scan
                     </button>
@@ -737,7 +737,7 @@ export default function AuthPortal({
                       type="button"
                       disabled={scanningKyc}
                       onClick={() => kycGalleryRef.current?.click()}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-[#1b4d3e] text-[#1b4d3e] text-[11px] font-bold cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-white border border-[#3b7a1f] text-[#255213] text-[11px] font-bold cursor-pointer"
                     >
                       Upload
                     </button>
@@ -752,8 +752,8 @@ export default function AuthPortal({
                 onClick={() => setVerifyChannel('email')}
                 className={`py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
                   verifyChannel === 'email'
-                    ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                    : 'bg-white text-emerald-950 border-emerald-200'
+                    ? 'bg-[#3b7a1f] text-white border-[#3b7a1f]'
+                    : 'bg-white text-[#255213] border-[#3b7a1f]/30'
                 }`}
               >
                 Email Code
@@ -763,8 +763,8 @@ export default function AuthPortal({
                 onClick={() => setVerifyChannel('sms')}
                 className={`py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
                   verifyChannel === 'sms'
-                    ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                    : 'bg-white text-emerald-950 border-emerald-200'
+                    ? 'bg-[#3b7a1f] text-white border-[#3b7a1f]'
+                    : 'bg-white text-[#255213] border-[#3b7a1f]/30'
                 }`}
               >
                 SMS Code
@@ -774,7 +774,7 @@ export default function AuthPortal({
             <button
               type="submit"
               disabled={loading || scanningKyc}
-              className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              className="w-full py-3 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
             >
               {loading ? 'Sending...' : 'Continue'}
             </button>
@@ -789,13 +789,13 @@ export default function AuthPortal({
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                 placeholder="6-Digit Code"
-                className="flex-1 px-3.5 py-2.5 text-sm border border-emerald-300 rounded-xl font-mono font-bold tracking-widest text-center"
+                className="flex-1 px-3.5 py-2.5 text-sm border border-[#3b7a1f]/40 rounded-xl font-mono font-bold tracking-widest text-center"
               />
               {verifyChannel === 'email' && fallbackOtpHint && (
                 <button
                   type="button"
                   onClick={() => setOtpCode(fallbackOtpHint)}
-                  className="px-3 py-2 rounded-xl bg-emerald-50 text-[#1b4d3e] text-xs font-bold cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-[#e8f4e2] text-[#255213] text-xs font-bold cursor-pointer"
                 >
                   Fill
                 </button>
@@ -805,7 +805,7 @@ export default function AuthPortal({
               type="button"
               disabled={loading}
               onClick={handleConfirmOtp}
-              className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              className="w-full py-3 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
             >
               {loading ? 'Verifying...' : 'Confirm Code'}
             </button>
@@ -821,7 +821,7 @@ export default function AuthPortal({
                 value={sellerLoginPin}
                 onChange={(e) => setSellerLoginPin(e.target.value.replace(/\D/g, ''))}
                 placeholder="Login PIN (4 Digits)"
-                className="w-full px-4 py-2.5 text-center text-sm bg-emerald-50 border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+                className="w-full px-4 py-2.5 text-center text-sm bg-[#f4f9f1] border border-[#3b7a1f]/40 rounded-xl font-mono font-extrabold tracking-[0.4em]"
               />
             )}
             <input
@@ -830,7 +830,7 @@ export default function AuthPortal({
               value={walletPin}
               onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ''))}
               placeholder="Wallet PIN (4 Digits)"
-              className="w-full px-4 py-2.5 text-center text-sm bg-emerald-50 border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+              className="w-full px-4 py-2.5 text-center text-sm bg-[#f4f9f1] border border-[#3b7a1f]/40 rounded-xl font-mono font-extrabold tracking-[0.4em]"
             />
             <input
               type="password"
@@ -838,13 +838,13 @@ export default function AuthPortal({
               value={confirmWalletPin}
               onChange={(e) => setConfirmWalletPin(e.target.value.replace(/\D/g, ''))}
               placeholder="Confirm Wallet PIN"
-              className="w-full px-4 py-2.5 text-center text-sm bg-emerald-50 border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+              className="w-full px-4 py-2.5 text-center text-sm bg-[#f4f9f1] border border-[#3b7a1f]/40 rounded-xl font-mono font-extrabold tracking-[0.4em]"
             />
             <button
               type="button"
               disabled={loading}
               onClick={handleSavePinsAndFinish}
-              className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              className="w-full py-3 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
             >
               {loading ? 'Saving...' : 'Finish & Enter'}
             </button>
