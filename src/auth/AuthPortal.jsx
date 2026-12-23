@@ -40,17 +40,17 @@ export default function AuthPortal({
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [loginSellerPin, setLoginSellerPin] = useState('');
 
-  // Registration & KYC state
+  // Registration & Optional KYC state
   const [regEmail, setRegEmail] = useState(activeEmail || '');
   const [regName, setRegName] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regLocation, setRegLocation] = useState('');
   const [regCategory, setRegCategory] = useState('');
   const [regDescription, setRegDescription] = useState('');
+  const [regBusinessType, setRegBusinessType] = useState('shop'); // 'shop' | 'service_provider'
   const [regAvatar, setRegAvatar] = useState('');
   const [regDocType, setRegDocType] = useState('bn2');
   const [regDocFront, setRegDocFront] = useState('');
-  const [regDocBack, setRegDocBack] = useState('');
   const [kycScanResult, setKycScanResult] = useState(null);
   const [scanningKyc, setScanningKyc] = useState(false);
 
@@ -60,7 +60,7 @@ export default function AuthPortal({
   const kycGalleryRef = useRef(null);
 
   // OTP & PIN setup state
-  const [verifyChannel, setVerifyChannel] = useState('email'); // 'email' | 'sms'
+  const [verifyChannel, setVerifyChannel] = useState('email');
   const [otpCode, setOtpCode] = useState('');
   const [expectedSmsOtp, setExpectedSmsOtp] = useState('');
   const [fallbackOtpHint, setFallbackOtpHint] = useState('');
@@ -182,11 +182,11 @@ export default function AuthPortal({
         setStatusMsg(
           result.verdict === 'VERIFIED_REAL'
             ? `✅ Verified (${result.issuingCountyOrAuthority || 'Kenya Authority'}): ${result.summary}`
-            : `❌ Rejected: ${result.summary}`
+            : `❌ Flagged: ${result.summary} (You can still register as an Unverified Seller.)`
         );
       }
     } catch {
-      setStatusMsg('Could not scan document. Please upload a clear original photo.');
+      setStatusMsg('Could not scan document. You can skip for now and register as Unverified Seller.');
     } finally {
       setScanningKyc(false);
     }
@@ -204,7 +204,7 @@ export default function AuthPortal({
 
     if (purpose === 'register') {
       if (!regName.trim() || !regPhone.trim()) {
-        setStatusMsg('Please enter your full name and phone number.');
+        setStatusMsg('Please enter your full name / business name and phone number.');
         return;
       }
       if (chosenChannel === 'email' && (!regEmail.trim() || !regEmail.includes('@'))) {
@@ -212,22 +212,12 @@ export default function AuthPortal({
         return;
       }
       if (isShopWeb && !regLocation.trim()) {
-        setStatusMsg('Please enter your shop location.');
+        setStatusMsg('Please enter your shop or service location.');
         return;
       }
-      if (isShopWeb) {
-        if (!regCategory.trim()) {
-          setStatusMsg('Please enter your shop category.');
-          return;
-        }
-        if (!regDocFront) {
-          setStatusMsg('Please upload your Shop KYC document so we can verify it.');
-          return;
-        }
-        if (kycScanResult && kycScanResult.verdict === 'SUSPICIOUS_FAKE') {
-          setStatusMsg('Document flagged as invalid. Upload a real original document.');
-          return;
-        }
+      if (isShopWeb && !regCategory.trim()) {
+        setStatusMsg('Please enter your shop or service category.');
+        return;
       }
     } else {
       const targetEmail = String(loginEmail || '').trim().toLowerCase();
@@ -243,7 +233,7 @@ export default function AuthPortal({
       if (!matchedAcc) {
         setStatusMsg(
           isShopWeb
-            ? 'No Shop account found under this identifier. Register your shop below.'
+            ? 'No Shop / Service Provider account found under this identifier. Register below.'
             : 'No Buyer account found under this identifier. Register as a buyer below.'
         );
         return;
@@ -326,7 +316,7 @@ export default function AuthPortal({
 
   const handleSavePinsAndFinish = async () => {
     if (isShopWeb && !/^\d{4}$/.test(sellerLoginPin)) {
-      setStatusMsg('Seller Shop Login PIN must be 4 digits.');
+      setStatusMsg('Seller / Provider Login PIN must be 4 digits.');
       return;
     }
     if (!/^\d{4}$/.test(walletPin)) {
@@ -338,7 +328,7 @@ export default function AuthPortal({
       return;
     }
     if (isShopWeb && sellerLoginPin === walletPin) {
-      setStatusMsg('Use a different 4-digit PIN for your Wallet than your Seller Login PIN.');
+      setStatusMsg('Use a different 4-digit PIN for your Wallet than your Login PIN.');
       return;
     }
 
@@ -363,20 +353,24 @@ export default function AuthPortal({
       const hashedSellerPin = isShopWeb ? await hashPin(sellerLoginPin, resolvedEmail) : '';
       const hashedWalletPin = await hashPin(walletPin, resolvedEmail);
 
+      const isKycVerified = isShopWeb
+        ? Boolean(regDocFront && kycScanResult?.verdict === 'VERIFIED_REAL')
+        : true;
+
       const createdAccount = {
         id: `acc-${Date.now()}`,
         email: resolvedEmail,
         role: isShopWeb ? 'merchant' : 'customer',
+        businessType: isShopWeb ? regBusinessType : 'buyer',
         displayName: regName.trim(),
         phone: regPhone.trim(),
         location: isShopWeb ? regLocation.trim() : '',
         category: isShopWeb ? regCategory.trim() : '',
         description: isShopWeb ? regDescription.trim() : '',
         avatar: isShopWeb ? regAvatar : '',
-        docType: isShopWeb ? regDocType : '',
+        docType: isShopWeb && regDocFront ? regDocType : '',
         docFront: isShopWeb ? regDocFront : '',
-        docBack: isShopWeb ? regDocBack : '',
-        kycVerified: isShopWeb ? kycScanResult?.verdict === 'VERIFIED_REAL' : true,
+        kycVerified: isKycVerified,
         kycScanResult: isShopWeb ? kycScanResult : null,
         pin: hashedSellerPin,
         walletPin: hashedWalletPin,
@@ -422,7 +416,7 @@ export default function AuthPortal({
     if (!picked) {
       setStatusMsg(
         isShopWeb
-          ? 'No Shop account found under this email. Register your Shop below.'
+          ? 'No Shop / Service Provider account found under this email. Register below.'
           : 'No Buyer account found under this email. Register as a Buyer below.'
       );
       return;
@@ -436,13 +430,13 @@ export default function AuthPortal({
     }
 
     if (!/^\d{4}$/.test(loginSellerPin)) {
-      setStatusMsg('Enter your 4-Digit Seller Login PIN.');
+      setStatusMsg('Enter your 4-Digit Seller / Provider Login PIN.');
       return;
     }
 
     const isPinValid = await verifyPin(loginSellerPin, picked.pin, picked.email);
     if (!isPinValid) {
-      setStatusMsg('Incorrect Seller 4-Digit Login PIN.');
+      setStatusMsg('Incorrect 4-Digit Login PIN.');
       return;
     }
 
@@ -452,59 +446,55 @@ export default function AuthPortal({
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row">
-      <div
-        className={`lg:w-5/12 text-white p-8 lg:p-12 flex flex-col justify-between ${
-          isShopWeb ? 'bg-sky-950' : 'bg-slate-950'
-        }`}
-      >
+    <div className="min-h-screen bg-white flex flex-col lg:flex-row">
+      <div className="lg:w-5/12 bg-[#1b4d3e] text-white p-8 lg:p-12 flex flex-col justify-between">
         <div className="space-y-6">
           <div className="flex items-center gap-3">
             <BrandLogo size="lg" />
             <div>
               <h1 className="font-extrabold text-lg">
-                {isShopWeb ? 'SMART TROLLEY SELLER STUDIO' : 'SMART TROLLEY KENYA'}
+                {isShopWeb ? 'SMART TROLLEY SELLER & SERVICES' : 'SMART TROLLEY KENYA'}
               </h1>
-              <p className="text-xs text-slate-300">
+              <p className="text-xs text-emerald-100">
                 {isShopWeb
-                  ? 'Connected Shop & Merchant Portal'
+                  ? 'Shops, Hotels, Restaurants & Service Providers'
                   : 'Connected Buyer Escrow Marketplace'}
               </p>
             </div>
           </div>
 
           <div className="space-y-3 pt-4">
-            <span className="inline-block text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-              {isSupabaseConfigured ? 'SHA-256 Encrypted Cloud Sync Active' : 'Encrypted Storage Ready'}
+            <span className="inline-block text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-white/15 text-emerald-100 border border-white/20">
+              {isSupabaseConfigured ? 'Real-Time Cloud Sync Active' : 'Encrypted Storage Ready'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
               {isShopWeb
-                ? 'List Your Shop. Negotiate Live. Get Paid Safely in Escrow.'
-                : 'Browse Local Shops. Bargain Live. Pay Safely in Escrow.'}
+                ? 'Open Your Shop or List Your Services — Start With or Without Documents.'
+                : 'Browse Shops & Services. Bargain Live. Pay Safely in Escrow.'}
             </h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
+            <p className="text-sm text-emerald-100 leading-relaxed">
               {isShopWeb
-                ? 'Dedicated Shop Portal protected with SHA-256 encrypted PINs, verifiable transaction codes, and real-time buyer escrow sync.'
-                : 'Dedicated Buyer Portal protected with 6-hour escrow, unique transaction reference codes, and SHA-256 encrypted Wallet PINs.'}
+                ? 'Sellers & Service Providers can start immediately as an Unverified Seller and earn the Pro Verified badge anytime by uploading documents.'
+                : 'Chat cleanly like WhatsApp, ask for discounts, send photos, and receive instant notification bar alerts on orders & links.'}
             </p>
           </div>
         </div>
 
-        <div className="pt-6 border-t border-white/15 text-[11px] text-slate-300 flex items-center justify-between">
+        <div className="pt-6 border-t border-white/20 text-[11px] text-emerald-100 flex items-center justify-between">
           <span>Nairobi • Kisumu • Mombasa</span>
           <a
             href={isShopWeb ? '?portal=buyer' : '?portal=seller'}
-            className="underline font-bold text-emerald-300 hover:text-white"
+            className="underline font-bold text-white hover:text-emerald-200"
           >
-            {isShopWeb ? 'Switch to Buyer Portal →' : 'Switch to Shop Portal →'}
+            {isShopWeb ? 'Switch to Buyer Portal →' : 'Seller / Service Provider Login →'}
           </a>
         </div>
       </div>
 
-      <div className="flex-1 p-6 sm:p-10 flex items-center justify-center">
-        <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-5">
+      <div className="flex-1 p-6 sm:p-10 flex items-center justify-center bg-emerald-50/40">
+        <div className="w-full max-w-lg bg-white rounded-2xl border border-emerald-900/15 shadow-sm p-6 sm:p-8 space-y-5">
           {statusMsg && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-950">
               {statusMsg}
             </div>
           )}
@@ -512,18 +502,18 @@ export default function AuthPortal({
           {stage === 'login' && (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
-                <h3 className="text-xl font-extrabold text-slate-950">
-                  {isShopWeb ? 'Shop / Seller Sign In' : 'Buyer Sign In'}
+                <h3 className="text-xl font-extrabold text-[#1b4d3e]">
+                  {isShopWeb ? 'Shop & Service Provider Sign In' : 'Buyer Sign In'}
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-emerald-900/70 mt-1">
                   {isShopWeb
-                    ? 'Enter your Shop email and 4-digit Seller Login PIN.'
-                    : 'Enter your registered Buyer email to start shopping (no login PIN required).'}
+                    ? 'Enter your email/phone and 4-digit PIN to manage products, services, and chats.'
+                    : 'Enter your registered Buyer email to start shopping.'}
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-emerald-950 mb-1">
                   Registered Email Address * {lookingUpCloud ? '(Checking Cloud...)' : ''}
                 </label>
                 <input
@@ -537,14 +527,14 @@ export default function AuthPortal({
                     setStatusMsg('');
                   }}
                   placeholder="you@example.com"
-                  className="w-full px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl font-medium"
+                  className="w-full px-3.5 py-2.5 text-xs border border-emerald-200 rounded-xl font-medium"
                 />
               </div>
 
               {matchingEmailAccounts.length > 0 && (
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Select {isShopWeb ? 'Shop' : 'Buyer'} Account ({matchingEmailAccounts.length})
+                  <label className="block text-xs font-bold text-emerald-950">
+                    Select Account ({matchingEmailAccounts.length})
                   </label>
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
                     {matchingEmailAccounts.map((acc) => {
@@ -560,27 +550,29 @@ export default function AuthPortal({
                           }}
                           className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
                             isPicked
-                              ? 'border-emerald-600 bg-emerald-50/70'
-                              : 'border-slate-200 hover:bg-slate-50'
+                              ? 'border-[#1b4d3e] bg-emerald-50'
+                              : 'border-emerald-100 hover:bg-emerald-50/40'
                           }`}
                         >
                           <div>
-                            <div className="text-xs font-extrabold text-slate-900">
+                            <div className="text-xs font-extrabold text-emerald-950">
                               {acc.displayName}
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[10px] text-emerald-800/70">
                               {isShopWeb
-                                ? 'Seller / Shop (Encrypted PIN)'
-                                : 'Buyer Account (Encrypted Wallet PIN)'}{' '}
+                                ? acc.kycVerified
+                                  ? 'Pro Verified Seller'
+                                  : 'Unverified Seller'
+                                : 'Buyer Account'}{' '}
                               • {acc.phone}
                             </div>
                           </div>
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded text-white ${
-                              isShopWeb ? 'bg-sky-700' : 'bg-emerald-700'
-                            }`}
-                          >
-                            {isShopWeb ? 'SHOP' : 'BUYER'}
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#1b4d3e] text-white">
+                            {isShopWeb
+                              ? acc.businessType === 'service_provider'
+                                ? 'SERVICE'
+                                : 'SHOP'
+                              : 'BUYER'}
                           </span>
                         </button>
                       );
@@ -589,21 +581,20 @@ export default function AuthPortal({
                 </div>
               )}
 
-              {isShopWeb ? (
+              {isShopWeb && (
                 <div>
                   <div className="flex justify-between items-center mb-1">
-                    <label className="text-xs font-bold text-slate-700">
-                      Seller 4-Digit Login PIN *
+                    <label className="text-xs font-bold text-emerald-950">
+                      4-Digit Login PIN *
                     </label>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'email')}
-                        className="text-[11px] font-extrabold text-sky-700 hover:underline cursor-pointer"
+                        className="text-[11px] font-extrabold text-[#1b4d3e] hover:underline cursor-pointer"
                       >
                         Reset via Email
                       </button>
-                      <span className="text-slate-300">|</span>
                       <button
                         type="button"
                         onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'sms')}
@@ -620,62 +611,34 @@ export default function AuthPortal({
                     value={loginSellerPin}
                     onChange={(e) => setLoginSellerPin(e.target.value.replace(/\D/g, ''))}
                     placeholder="••••"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+                    className="w-full px-3.5 py-2.5 text-sm border border-emerald-200 rounded-xl font-mono font-extrabold tracking-[0.4em]"
                   />
                 </div>
-              ) : (
-                activeSelectedAccount && (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-emerald-900">
-                      SHA-256 Wallet PIN active for withdrawals.
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'email')}
-                        className="text-[11px] font-extrabold text-emerald-800 underline cursor-pointer"
-                      >
-                        Reset via Email
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'sms')}
-                        className="text-[11px] font-extrabold text-sky-800 underline cursor-pointer"
-                      >
-                        Reset via SMS
-                      </button>
-                    </div>
-                  </div>
-                )
               )}
 
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
                 {loading
                   ? 'Verifying...'
                   : isShopWeb
-                  ? 'Verify Seller PIN & Enter Shop Studio'
+                  ? 'Enter Seller & Service Studio'
                   : 'Enter Buyer Marketplace'}
               </button>
 
-              <div className="pt-3 border-t border-slate-100">
+              <div className="pt-3 border-t border-emerald-100">
                 <button
                   type="button"
                   onClick={() => {
                     setStatusMsg('');
                     setStage('register');
                   }}
-                  className={`w-full py-2.5 px-4 rounded-xl text-white text-xs font-extrabold cursor-pointer ${
-                    isShopWeb
-                      ? 'bg-sky-700 hover:bg-sky-600'
-                      : 'bg-emerald-700 hover:bg-emerald-600'
-                  }`}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-[#1b4d3e] text-xs font-extrabold cursor-pointer"
                 >
                   {isShopWeb
-                    ? '+ Register New Shop / Seller Account'
+                    ? '+ Register New Shop or Service Provider'
                     : '+ Register New Buyer Account'}
                 </button>
               </div>
@@ -688,8 +651,8 @@ export default function AuthPortal({
               className="space-y-3 max-h-[84vh] overflow-y-auto pr-1"
             >
               <div className="flex justify-between items-center">
-                <h3 className="text-lg font-extrabold">
-                  {isShopWeb ? 'Register New Shop' : 'Register New Buyer'}
+                <h3 className="text-lg font-extrabold text-[#1b4d3e]">
+                  {isShopWeb ? 'Register Shop / Service Provider' : 'Register New Buyer'}
                 </h3>
                 <button
                   type="button"
@@ -697,28 +660,55 @@ export default function AuthPortal({
                     setStatusMsg('');
                     setStage('login');
                   }}
-                  className="text-xs font-bold text-slate-500 cursor-pointer"
+                  className="text-xs font-bold text-emerald-800 cursor-pointer"
                 >
                   Back to Login
                 </button>
               </div>
 
               {isShopWeb && (
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRegBusinessType('shop')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                      regBusinessType === 'shop'
+                        ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                        : 'bg-white text-emerald-950 border-emerald-200'
+                    }`}
+                  >
+                    Product Shop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRegBusinessType('service_provider')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                      regBusinessType === 'service_provider'
+                        ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                        : 'bg-white text-emerald-950 border-emerald-200'
+                    }`}
+                  >
+                    Service / Hotel / Salon
+                  </button>
+                </div>
+              )}
+
+              {isShopWeb && (
+                <div className="flex items-center gap-3 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200">
                   {regAvatar ? (
                     <img
                       src={regAvatar}
-                      alt="Shop Logo"
-                      className="w-14 h-14 rounded-xl object-cover border-2 border-sky-600 shrink-0"
+                      alt="Business Logo"
+                      className="w-14 h-14 rounded-xl object-cover border-2 border-[#1b4d3e] shrink-0"
                     />
                   ) : (
-                    <div className="w-14 h-14 rounded-xl bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500 text-center px-1 shrink-0">
-                      Shop Photo
+                    <div className="w-14 h-14 rounded-xl bg-emerald-100 flex items-center justify-center text-[10px] font-bold text-[#1b4d3e] text-center px-1 shrink-0">
+                      Logo
                     </div>
                   )}
                   <div className="space-y-1.5 flex-1">
-                    <label className="block text-xs font-extrabold text-slate-800">
-                      Business Profile Photo / Logo
+                    <label className="block text-xs font-extrabold text-emerald-950">
+                      Business Profile Photo / Logo (Optional)
                     </label>
                     <div className="flex flex-wrap gap-2">
                       <input
@@ -732,7 +722,7 @@ export default function AuthPortal({
                       <button
                         type="button"
                         onClick={() => cameraInputRef.current?.click()}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-[#1b4d3e] text-white text-[11px] font-bold cursor-pointer"
                       >
                         Take Photo
                       </button>
@@ -746,7 +736,7 @@ export default function AuthPortal({
                       <button
                         type="button"
                         onClick={() => galleryInputRef.current?.click()}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-[#1b4d3e] text-[11px] font-bold cursor-pointer"
                       >
                         Choose Media
                       </button>
@@ -759,8 +749,14 @@ export default function AuthPortal({
                 required
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
-                placeholder={isShopWeb ? 'Shop / Business Name *' : 'Your Full Name *'}
-                className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-bold"
+                placeholder={
+                  isShopWeb
+                    ? regBusinessType === 'service_provider'
+                      ? 'Business / Hotel / Salon Name *'
+                      : 'Shop / Business Name *'
+                    : 'Your Full Name *'
+                }
+                className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -770,14 +766,14 @@ export default function AuthPortal({
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
                   placeholder="Email Address *"
-                  className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+                  className="px-3 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
                 />
                 <input
                   required
                   value={regPhone}
                   onChange={(e) => setRegPhone(e.target.value)}
                   placeholder="Phone Number (+254...) *"
-                  className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold"
+                  className="px-3 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
                 />
               </div>
 
@@ -787,32 +783,40 @@ export default function AuthPortal({
                     required
                     value={regLocation}
                     onChange={(e) => setRegLocation(e.target.value)}
-                    placeholder="Shop Location / Area *"
-                    className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+                    placeholder="Location / Area *"
+                    className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
                   />
                   <input
                     required
                     value={regCategory}
                     onChange={(e) => setRegCategory(e.target.value)}
-                    placeholder="Shop Category (e.g. Wholesale, Electronics, Fashion) *"
-                    className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+                    placeholder={
+                      regBusinessType === 'service_provider'
+                        ? 'Category (e.g. Hotel, Restaurant, Salon, Plumber) *'
+                        : 'Category (e.g. Wholesale, Electronics, Fashion) *'
+                    }
+                    className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
                   />
                   <textarea
                     rows={2}
                     value={regDescription}
                     onChange={(e) => setRegDescription(e.target.value)}
-                    placeholder="Short description of your shop (optional)"
-                    className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+                    placeholder="Short description (optional)"
+                    className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
                   />
 
-                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
-                    <label className="block text-xs font-extrabold text-sky-950">
-                      Shop KYC Document Verification *
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                    <label className="block text-xs font-extrabold text-emerald-950">
+                      KYC Document Verification (Optional — Skip to Start as Unverified Seller)
                     </label>
+                    <p className="text-[10px] text-emerald-800">
+                      You can register right now without uploading documents. Buyers will see a small{' '}
+                      <strong>&ldquo;Unverified Seller&rdquo;</strong> label until you verify later.
+                    </p>
                     <select
                       value={regDocType}
                       onChange={(e) => setRegDocType(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-sky-300 rounded-xl bg-white font-bold"
+                      className="w-full px-3 py-2 text-xs border border-emerald-300 rounded-xl bg-white font-bold"
                     >
                       <option value="bn2">Business Registration Certificate (BN/2)</option>
                       <option value="cr12">Certificate of Incorporation / CR12</option>
@@ -834,7 +838,7 @@ export default function AuthPortal({
                         type="button"
                         disabled={scanningKyc}
                         onClick={() => kycCameraRef.current?.click()}
-                        className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+                        className="px-3.5 py-2 rounded-xl bg-[#1b4d3e] text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
                       >
                         {scanningKyc ? 'Scanning...' : 'Scan With Camera'}
                       </button>
@@ -850,7 +854,7 @@ export default function AuthPortal({
                         type="button"
                         disabled={scanningKyc}
                         onClick={() => kycGalleryRef.current?.click()}
-                        className="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+                        className="px-3.5 py-2 rounded-xl bg-white border border-[#1b4d3e] text-[#1b4d3e] text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
                       >
                         {scanningKyc ? 'Verifying...' : 'Upload Document'}
                       </button>
@@ -859,81 +863,47 @@ export default function AuthPortal({
                         <img
                           src={regDocFront}
                           alt="KYC Preview"
-                          className="w-12 h-12 rounded-lg object-cover border border-sky-400"
+                          className="w-12 h-12 rounded-lg object-cover border border-emerald-400"
                         />
                       )}
                     </div>
-
-                    {kycScanResult && (
-                      <div
-                        className={`p-2.5 rounded-xl border text-[11px] space-y-1 ${
-                          kycScanResult.verdict === 'VERIFIED_REAL'
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                            : 'bg-rose-50 border-rose-300 text-rose-950'
-                        }`}
-                      >
-                        <div className="font-extrabold">
-                          {kycScanResult.verdict === 'VERIFIED_REAL'
-                            ? '✅ Authentic Document Verified'
-                            : '❌ Document Rejected'}
-                        </div>
-                        <div>
-                          <strong>County / Authority:</strong>{' '}
-                          {kycScanResult.issuingCountyOrAuthority || 'Not Detected'}
-                        </div>
-                        <div>
-                          <strong>Seal Check:</strong>{' '}
-                          {kycScanResult.sealValid ? 'Valid Official Seal' : 'Missing / Invalid Seal'}{' '}
-                          • <strong>Layout:</strong>{' '}
-                          {kycScanResult.layoutMatchesStandard ? 'Matches Standard' : 'Mismatch'}
-                        </div>
-                        <div className="text-[10px] opacity-90">{kycScanResult.summary}</div>
-                      </div>
-                    )}
                   </div>
                 </>
               )}
 
-              <div className="space-y-2 pt-1">
-                <label className="block text-xs font-extrabold text-slate-700">
-                  Where do you want to receive your 6-digit verification code?
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setVerifyChannel('email')}
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                      verifyChannel === 'email'
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    Get Code in Email
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVerifyChannel('sms')}
-                    className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                      verifyChannel === 'sms'
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    Get Code on Phone (SMS)
-                  </button>
-                </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setVerifyChannel('email')}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    verifyChannel === 'email'
+                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                      : 'bg-white text-emerald-950 border-emerald-200'
+                  }`}
+                >
+                  Get Code in Email
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVerifyChannel('sms')}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    verifyChannel === 'sms'
+                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                      : 'bg-white text-emerald-950 border-emerald-200'
+                  }`}
+                >
+                  Get Code on SMS
+                </button>
               </div>
 
               <button
                 type="submit"
                 disabled={loading || scanningKyc}
-                className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
                 {loading
                   ? 'Sending Verification Code...'
-                  : verifyChannel === 'sms'
-                  ? `Send Real SMS Code to ${regPhone || 'Phone Number'}`
-                  : `Send Verification Code to ${regEmail || 'Email'}`}
+                  : `Send Verification Code to ${verifyChannel === 'sms' ? regPhone || 'Phone' : regEmail || 'Email'}`}
               </button>
             </form>
           )}
@@ -941,10 +911,8 @@ export default function AuthPortal({
           {stage === 'otp_verify' && (
             <div className="space-y-4">
               <div className="flex justify-between items-center">
-                <h3 className="text-lg font-extrabold">
-                  {verifyChannel === 'sms'
-                    ? 'Enter SMS Code Sent to Your Phone'
-                    : 'Enter Code Sent to Your Email'}
+                <h3 className="text-lg font-extrabold text-[#1b4d3e]">
+                  Enter 6-Digit Verification Code
                 </h3>
                 <button
                   type="button"
@@ -952,64 +920,34 @@ export default function AuthPortal({
                     setStatusMsg('');
                     setStage(authPurpose === 'register' ? 'register' : 'login');
                   }}
-                  className="text-xs font-bold text-slate-500 cursor-pointer"
+                  className="text-xs font-bold text-emerald-800 cursor-pointer"
                 >
                   Back
                 </button>
               </div>
-              <p className="text-xs text-slate-600">
-                {verifyChannel === 'sms' ? (
-                  <>
-                    Enter the 6-digit SMS code sent from <strong>Smart Trolley</strong> to{' '}
-                    <strong>{regPhone || loginEmail}</strong>.
-                  </>
-                ) : (
-                  <>
-                    Enter the 6-digit code sent to{' '}
-                    <strong>{authPurpose === 'register' ? regEmail : loginEmail}</strong>.
-                  </>
-                )}
-              </p>
               <div className="flex gap-2">
                 <input
                   maxLength={10}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder={verifyChannel === 'sms' ? '6-Digit SMS Code' : '6-Digit Email Code'}
-                  className="flex-1 px-3.5 py-2.5 text-sm border rounded-xl font-mono font-bold tracking-widest"
+                  placeholder="6-Digit Code"
+                  className="flex-1 px-3.5 py-2.5 text-sm border border-emerald-300 rounded-xl font-mono font-bold tracking-widest"
                 />
                 {verifyChannel === 'email' && fallbackOtpHint && (
                   <button
                     type="button"
                     onClick={() => setOtpCode(fallbackOtpHint)}
-                    className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-bold cursor-pointer"
+                    className="px-3 py-2 rounded-xl bg-emerald-50 text-[#1b4d3e] text-xs font-bold cursor-pointer"
                   >
-                    Fill Code ({fallbackOtpHint})
+                    Fill ({fallbackOtpHint})
                   </button>
                 )}
-              </div>
-              <div className="flex items-center justify-between text-[11px]">
-                <button
-                  type="button"
-                  onClick={(e) =>
-                    handleStartOtpVerification(
-                      e,
-                      authPurpose,
-                      verifyChannel === 'sms' ? 'email' : 'sms'
-                    )
-                  }
-                  className="font-extrabold text-sky-700 hover:underline cursor-pointer"
-                >
-                  {verifyChannel === 'sms'
-                    ? 'Did not get SMS? Get code in Email instead →'
-                    : 'Did not get Email? Get code on Phone (SMS) instead →'}
-                </button>
               </div>
               <button
                 type="button"
                 disabled={loading}
                 onClick={handleConfirmOtp}
-                className="w-full py-3 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
                 {loading ? 'Verifying...' : 'Confirm Verification Code'}
               </button>
@@ -1018,20 +956,14 @@ export default function AuthPortal({
 
           {stage === 'pin_setup' && (
             <div className="space-y-4">
-              <h3 className="text-lg font-extrabold">
-                {isShopWeb
-                  ? 'Set Encrypted Seller Login & Wallet PINs'
-                  : 'Create Your Encrypted 4-Digit Wallet PIN'}
+              <h3 className="text-lg font-extrabold text-[#1b4d3e]">
+                Set Encrypted 4-Digit PINs
               </h3>
-              <p className="text-[11px] text-slate-500">
-                Your PINs are hashed with SHA-256 before storage so nobody can ever view them in
-                plain text.
-              </p>
 
               {isShopWeb && (
-                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-1.5">
-                  <label className="block text-xs font-extrabold text-sky-950">
-                    1. Seller Login PIN (4 Digits — Asked After Logout / 24h) *
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                  <label className="block text-xs font-extrabold text-emerald-950">
+                    1. Seller / Provider Login PIN (4 Digits) *
                   </label>
                   <input
                     type="password"
@@ -1039,7 +971,7 @@ export default function AuthPortal({
                     value={sellerLoginPin}
                     onChange={(e) => setSellerLoginPin(e.target.value.replace(/\D/g, ''))}
                     placeholder="••••"
-                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-sky-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
                   />
                 </div>
               )}
@@ -1070,9 +1002,9 @@ export default function AuthPortal({
                 type="button"
                 disabled={loading}
                 onClick={handleSavePinsAndFinish}
-                className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {loading ? 'Encrypting & Saving...' : 'Encrypt PINs & Enter Account'}
+                {loading ? 'Saving...' : 'Encrypt PINs & Enter Account'}
               </button>
             </div>
           )}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CheckCircle2, Bell, Volume2, X } from 'lucide-react';
+import { CheckCircle2, X } from 'lucide-react';
 import Navbar from './components/Navbar.jsx';
 import InstallAppBanner from './components/InstallAppBanner.jsx';
 import AuthPortal, { getPortalMode } from './auth/AuthPortal.jsx';
@@ -25,7 +25,6 @@ import {
   insertCloudTransaction
 } from './lib/supabaseClient.js';
 import {
-  NOTIFICATION_TONES,
   primeNotificationAudio,
   playNotificationTone,
   requestSystemNotificationPermission,
@@ -78,6 +77,7 @@ export default function App() {
   const [completionBanner, setCompletionBanner] = useState('');
 
   const [shops, setShops] = useState([]);
+  const [services, setServices] = useState([]);
   const [cart, setCart] = useState({});
   const [chats, setChats] = useState({});
   const [paymentRequests, setPaymentRequests] = useState({});
@@ -95,7 +95,7 @@ export default function App() {
     broadcastBanner: ''
   });
 
-  const [notificationTone, setNotificationTone] = useState(() => {
+  const [notificationTone] = useState(() => {
     try {
       return localStorage.getItem(TONE_PREF_KEY) || 'voice_chime';
     } catch {
@@ -109,24 +109,6 @@ export default function App() {
   const seenMessageIdsRef = useRef(new Set());
   const initialChatSyncDoneRef = useRef(false);
   const realtimeChannelRef = useRef(null);
-
-  const handleChangeNotificationTone = (nextTone) => {
-    setNotificationTone(nextTone);
-    try {
-      localStorage.setItem(TONE_PREF_KEY, nextTone);
-    } catch {
-      // Ignore storage errors
-    }
-    primeNotificationAudio();
-    if (nextTone !== 'mute') {
-      playNotificationTone(
-        nextTone,
-        isShopWeb ? 'seller' : 'buyer',
-        'Smart Trolley alerts active.'
-      );
-    }
-    requestSystemNotificationPermission();
-  };
 
   useEffect(() => {
     const unlock = () => {
@@ -180,6 +162,7 @@ export default function App() {
       if (d.currentAccountId) setCurrentAccountId(d.currentAccountId);
       if (d.activeEmail) setActiveEmail(d.activeEmail);
       if (Array.isArray(d.shops)) setShops(d.shops);
+      if (Array.isArray(d.services)) setServices(d.services);
       if (d.cart) setCart(d.cart);
       if (d.chats) {
         setChats(d.chats);
@@ -229,35 +212,34 @@ export default function App() {
       : targetShopName || latest.senderName || 'Shop';
 
     const isOrderNotice =
-      latest.type === 'order_paid_notice' || latest.type === 'rider_dispatch_notice';
+      latest.type === 'order_paid_notice' ||
+      latest.type === 'order_cancelled_notice' ||
+      latest.type === 'rider_dispatch_notice';
     const targetTab = isOrderNotice ? 'orders' : 'inbox';
 
     const alertTitle = isShopWeb
       ? latest.type === 'order_paid_notice'
-        ? `New Order from ${senderLabel}`
-        : latest.type === 'product_enquiry'
-        ? `Product Enquiry from ${senderLabel}`
-        : latest.type === 'voice_note'
-        ? `Voice Note from ${senderLabel}`
+        ? `💰 Order Paid — ${senderLabel}`
+        : latest.type === 'order_cancelled_notice'
+        ? `❌ Order Cancelled — ${senderLabel}`
         : latest.type === 'media_attachment'
-        ? `Media from ${senderLabel}`
-        : `Message from ${senderLabel}`
-      : latest.type === 'rider_dispatch_notice'
-      ? `Rider Dispatched by ${senderLabel}`
+        ? `📷 Photo from ${senderLabel}`
+        : `💬 Message from ${senderLabel}`
+      : latest.type === 'order_cancelled_notice'
+      ? `❌ Order Cancelled — ${senderLabel}`
       : latest.type === 'payment_link'
-      ? `Payment Link from ${senderLabel}`
-      : `Reply from ${senderLabel}`;
+      ? `🏷️ Discount / Payment Link from ${senderLabel}`
+      : latest.type === 'rider_dispatch_notice'
+      ? `🚚 Rider Dispatched — ${senderLabel}`
+      : latest.type === 'media_attachment'
+      ? `📷 Photo from ${senderLabel}`
+      : `💬 Reply from ${senderLabel}`;
 
     const cleanBody =
       latest.text ||
-      (latest.type === 'voice_note'
-        ? '🎤 Voice message'
-        : latest.type === 'media_attachment'
-        ? '📎 Photo / Video'
-        : 'Open in Smart Trolley');
-    const spokenPhrase = isShopWeb
-      ? `New message from ${senderLabel}. ${cleanBody}`
-      : `Message from ${senderLabel}. ${cleanBody}`;
+      (latest.type === 'media_attachment'
+        ? '📷 Photo attachment'
+        : 'Tap to open in Smart Trolley');
 
     setUnreadChatCount((c) => c + 1);
     setLiveAlertPopup({
@@ -269,7 +251,7 @@ export default function App() {
       body: cleanBody,
       time: latest.time || 'now'
     });
-    playNotificationTone(notificationTone, myRole, spokenPhrase);
+    playNotificationTone(notificationTone, myRole, `${alertTitle}. ${cleanBody}`);
     triggerSystemNotification(
       alertTitle,
       cleanBody,
@@ -464,6 +446,7 @@ export default function App() {
           currentAccountId,
           activeEmail,
           shops,
+          services,
           cart,
           chats,
           paymentRequests,
@@ -491,6 +474,7 @@ export default function App() {
             currentAccountId,
             activeEmail,
             shops,
+            services,
             orders,
             transactions,
             buyerWallet,
@@ -508,6 +492,7 @@ export default function App() {
     currentAccountId,
     activeEmail,
     shops,
+    services,
     cart,
     chats,
     paymentRequests,
@@ -613,11 +598,14 @@ export default function App() {
         ownerPhone: stampedAcc.phone || '',
         category: stampedAcc.category || 'General Retail & Wholesale',
         description: stampedAcc.description || '',
+        businessType: stampedAcc.businessType || 'shop',
         directPaybillInfo: '',
         avatar: stampedAcc.avatar || '',
         kycVerified: !!stampedAcc.kycVerified,
-        kycDocType: stampedAcc.docType || 'bn2',
-        kycSummary: stampedAcc.kycScanResult?.summary || 'Verified Business Document',
+        kycDocType: stampedAcc.docType || '',
+        kycSummary: stampedAcc.kycVerified
+          ? stampedAcc.kycScanResult?.summary || 'Verified Business Document'
+          : 'Unverified Seller (Documents not yet uploaded)',
         scheduleMode: 'open_forever',
         openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
         opensAt: '08:00 AM',
@@ -673,6 +661,65 @@ export default function App() {
     notify('Logged out cleanly.');
   };
 
+  const handleSendChat = (shopId, senderRole, payload) => {
+    if (senderRole === 'buyer' && !requireBuyerAccount('message shops and bargain prices')) {
+      return;
+    }
+    const targetShopId = shopId || shops[0]?.id || 'default';
+    const targetShopObj = shops.find((s) => s.id === targetShopId);
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const msgId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const senderPhone = currentAccount?.phone || '';
+    const msgObj =
+      typeof payload === 'string'
+        ? {
+            id: msgId,
+            shopId: targetShopId,
+            sender: senderRole,
+            senderName:
+              senderRole === 'seller'
+                ? targetShopObj?.name || currentAccount?.displayName || 'Shop'
+                : currentAccount?.displayName || 'Buyer',
+            senderPhone,
+            shopName: targetShopObj?.name || '',
+            type: 'text',
+            text: payload,
+            delivered: true,
+            read: false,
+            time
+          }
+        : {
+            id: msgId,
+            shopId: targetShopId,
+            sender: senderRole,
+            senderName:
+              senderRole === 'seller'
+                ? targetShopObj?.name || currentAccount?.displayName || 'Shop'
+                : currentAccount?.displayName || 'Buyer',
+            senderPhone,
+            shopName: targetShopObj?.name || '',
+            delivered: true,
+            read: false,
+            time,
+            ...payload
+          };
+
+    seenMessageIdsRef.current.add(msgObj.id);
+    setChats((prev) => ({
+      ...prev,
+      [targetShopId]: [...(prev[targetShopId] || []), msgObj]
+    }));
+
+    if (realtimeChannelRef.current) {
+      realtimeChannelRef.current.send({
+        type: 'broadcast',
+        event: 'instant_chat',
+        payload: { shopId: targetShopId, msg: msgObj }
+      });
+    }
+    insertCloudChat(targetShopId, msgObj);
+  };
+
   const handleAdvanceOrder = (orderId, nextStatus, riderDispatchInfo = null) => {
     setOrders((prev) =>
       prev.map((o) => {
@@ -702,7 +749,11 @@ export default function App() {
             amountKes: o.buyerPaidTotal,
             paymentMethod: 'Escrow Refund to Wallet'
           });
-          notify(`Refunded to Wallet! Ref: ${refTxn.txCode}`);
+          handleSendChat(o.shopId, isShopWeb ? 'seller' : 'buyer', {
+            type: 'order_cancelled_notice',
+            text: `❌ Order ${o.id} Cancelled & Refunded (${formatKES(o.buyerPaidTotal)}) • Ref: ${refTxn.txCode}`
+          });
+          notify(`Order Cancelled & Refunded! Ref: ${refTxn.txCode}`);
         } else {
           notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
         }
@@ -719,13 +770,13 @@ export default function App() {
   };
 
   const appFooter = (
-    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-slate-600 border-t border-slate-200 bg-white/95 backdrop-blur-sm flex flex-wrap items-center justify-center gap-3">
+    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-emerald-900 border-t border-emerald-200 bg-white/95 backdrop-blur-sm flex flex-wrap items-center justify-center gap-3">
       <span>@right reserved Raymond Mutua</span>
       <span>•</span>
       <button
         type="button"
         onClick={() => setTermsModalOpen(true)}
-        className="text-slate-900 hover:underline font-extrabold cursor-pointer"
+        className="text-[#1b4d3e] hover:underline font-extrabold cursor-pointer"
       >
         Terms &amp; Conditions
       </button>
@@ -830,10 +881,10 @@ export default function App() {
 
   if (isSellerSessionExpired) {
     return (
-      <div className="min-h-screen bg-slate-100 flex flex-col pb-10">
+      <div className="min-h-screen bg-emerald-50 flex flex-col pb-10">
         <div className="flex-1 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
-            <h2 className="text-lg font-extrabold text-slate-950">Seller 24-Hour PIN Check</h2>
+          <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
+            <h2 className="text-lg font-extrabold text-[#1b4d3e]">Seller 24-Hour PIN Check</h2>
             <p className="text-xs text-slate-600">
               Enter your 4-digit Seller Login PIN for <strong>{currentAccount.displayName}</strong>.
             </p>
@@ -843,7 +894,7 @@ export default function App() {
               value={sellerSessionPinInput}
               onChange={(e) => setSellerSessionPinInput(e.target.value.replace(/\D/g, ''))}
               placeholder="••••"
-              className="w-full px-4 py-3 text-center text-lg border border-slate-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+              className="w-full px-4 py-3 text-center text-lg border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
             />
             <div className="flex gap-2">
               <button
@@ -874,7 +925,7 @@ export default function App() {
                   setSellerSessionPinInput('');
                   notify('Seller session unlocked for 24 hours!');
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer"
               >
                 Unlock Shop
               </button>
@@ -1093,65 +1144,6 @@ export default function App() {
     }
   };
 
-  const handleSendChat = (shopId, senderRole, payload) => {
-    if (senderRole === 'buyer' && !requireBuyerAccount('message shops and bargain prices')) {
-      return;
-    }
-    const targetShopId = shopId || ownedSellerShop?.id || shops[0]?.id || 'default';
-    const targetShopObj = shops.find((s) => s.id === targetShopId);
-    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const msgId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    const senderPhone = currentAccount?.phone || '';
-    const msgObj =
-      typeof payload === 'string'
-        ? {
-            id: msgId,
-            shopId: targetShopId,
-            sender: senderRole,
-            senderName:
-              senderRole === 'seller'
-                ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
-                : currentAccount?.displayName || 'Buyer',
-            senderPhone,
-            shopName: targetShopObj?.name || '',
-            type: 'text',
-            text: payload,
-            delivered: true,
-            read: false,
-            time
-          }
-        : {
-            id: msgId,
-            shopId: targetShopId,
-            sender: senderRole,
-            senderName:
-              senderRole === 'seller'
-                ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
-                : currentAccount?.displayName || 'Buyer',
-            senderPhone,
-            shopName: targetShopObj?.name || '',
-            delivered: true,
-            read: false,
-            time,
-            ...payload
-          };
-
-    seenMessageIdsRef.current.add(msgObj.id);
-    setChats((prev) => ({
-      ...prev,
-      [targetShopId]: [...(prev[targetShopId] || []), msgObj]
-    }));
-
-    if (realtimeChannelRef.current) {
-      realtimeChannelRef.current.send({
-        type: 'broadcast',
-        event: 'instant_chat',
-        payload: { shopId: targetShopId, msg: msgObj }
-      });
-    }
-    insertCloudChat(targetShopId, msgObj);
-  };
-
   const handlePushRequest = async (shopId, selectedItems, agreedTotal, sellerPinInput) => {
     if (!currentAccount) return;
     const targetShop = shops.find((s) => s.id === shopId) || ownedSellerShop;
@@ -1186,11 +1178,11 @@ export default function App() {
     handleSendChat(targetShop.id, 'seller', {
       type: 'payment_link',
       request: reqObj,
-      text: `Payment Link [${txCode}] Ready (${formatKES(agreedTotal + fee)}): ${selectedItems
-        .map((i) => `${i.qty}x ${i.name}`)
-        .join(', ')}`
+      text: `🏷️ Discount / Payment Link [${txCode}] Ready (${formatKES(
+        agreedTotal + fee
+      )}): ${selectedItems.map((i) => `${i.qty}x ${i.name}`).join(', ')}`
     });
-    notify(`Payment link [${txCode}] pushed to Buyer chat!`);
+    notify(`Discount / Payment link [${txCode}] pushed to Buyer!`);
   };
 
   const modalShop =
@@ -1306,7 +1298,7 @@ export default function App() {
         ? `💳 ${giftPrefix}Direct Off-Escrow Order (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
             breakdown.buyerGrossTotal
           )} (${paymentLabel}) • Delivery: ${deliveryModeLabel} (${location}) • 📞 Call: ${phone}`
-        : `✅ ${giftPrefix}Paid Once in 6h Escrow (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
+        : `✅ ${giftPrefix}Paid in 6h Escrow (${orderCode} • ${txn.txCode})${variantInfo}: ${formatKES(
             breakdown.buyerGrossTotal
           )} • Delivery: ${deliveryModeLabel} (${location}) • 📞 Call: ${phone}${
             deliveryNote ? ` • Note: ${deliveryNote}` : ''
@@ -1354,7 +1346,7 @@ export default function App() {
     : [];
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col pb-10">
+    <div className="min-h-screen bg-[#f4f9f6] text-emerald-950 flex flex-col pb-10">
       <InstallAppBanner />
 
       {platformSettings?.broadcastBanner && (
@@ -1382,20 +1374,20 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') handleOpenAlertDestination(liveAlertPopup);
           }}
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1rem)] max-w-md bg-slate-950/95 hover:bg-slate-900 backdrop-blur-md text-white border-2 border-emerald-500 rounded-2xl shadow-2xl px-4 py-3 cursor-pointer transition-all"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1rem)] max-w-md bg-[#1b4d3e] hover:bg-emerald-900 backdrop-blur-md text-white border-2 border-white/60 rounded-2xl shadow-2xl px-4 py-3 cursor-pointer transition-all"
         >
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-full bg-emerald-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-full bg-white text-[#1b4d3e] font-extrabold text-xs flex items-center justify-center shrink-0">
               {(liveAlertPopup.senderLabel || 'ST').slice(0, 2).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-extrabold text-emerald-400 truncate">
+                <span className="font-extrabold text-emerald-100 truncate">
                   {liveAlertPopup.title}
                 </span>
-                <span className="text-[10px] text-slate-400">{liveAlertPopup.time}</span>
+                <span className="text-[10px] text-emerald-200">{liveAlertPopup.time}</span>
               </div>
-              <p className="text-slate-200 line-clamp-2 mt-0.5">{liveAlertPopup.body}</p>
+              <p className="text-white line-clamp-2 mt-0.5">{liveAlertPopup.body}</p>
             </div>
             <button
               type="button"
@@ -1403,7 +1395,7 @@ export default function App() {
                 e.stopPropagation();
                 setLiveAlertPopup(null);
               }}
-              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              className="p-1 text-emerald-200 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1412,18 +1404,18 @@ export default function App() {
       )}
 
       {completionBanner && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border border-emerald-200 space-y-3">
-            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center">
+            <div className="w-16 h-16 rounded-full bg-emerald-100 text-[#1b4d3e] mx-auto flex items-center justify-center">
               <CheckCircle2 className="w-10 h-10" />
             </div>
-            <div className="text-base font-extrabold text-slate-950">{completionBanner}</div>
+            <div className="text-base font-extrabold text-emerald-950">{completionBanner}</div>
           </div>
         </div>
       )}
 
       {toast && (
-        <div className="fixed bottom-12 right-4 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700">
+        <div className="fixed bottom-12 right-4 z-50 bg-[#1b4d3e] text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg border border-white/20">
           {toast}
         </div>
       )}
@@ -1482,6 +1474,7 @@ export default function App() {
           buyerPhone={currentAccount?.phone || ''}
           onRequireAuth={requireBuyerAccount}
           shops={enrichedShopsForBuyer}
+          services={services}
           cart={cart}
           onUpdateCart={(cartKey, delta) => {
             setCart((prev) => {
@@ -1540,17 +1533,17 @@ export default function App() {
       )}
 
       {showBuyerAuthModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/80 overflow-y-auto">
           <div className="relative min-h-screen">
             <button
               type="button"
               onClick={() => setShowBuyerAuthModal(false)}
-              className="fixed top-4 right-4 z-50 px-3 py-1.5 rounded-xl bg-white text-slate-900 text-xs font-extrabold cursor-pointer shadow-lg"
+              className="fixed top-4 right-4 z-50 px-3 py-1.5 rounded-xl bg-white text-[#1b4d3e] text-xs font-extrabold cursor-pointer shadow-lg"
             >
               ✕ Close
             </button>
             {pendingBuyerActionHint && (
-              <div className="bg-emerald-700 text-white text-center text-xs font-bold py-2 px-4">
+              <div className="bg-[#1b4d3e] text-white text-center text-xs font-bold py-2 px-4">
                 {pendingBuyerActionHint}
               </div>
             )}
