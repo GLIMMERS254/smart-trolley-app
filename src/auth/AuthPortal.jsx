@@ -1,11 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import BrandLogo from '../components/BrandLogo.jsx';
 import {
   sendRealEmailOtp,
   verifyRealEmailOtp,
   sendSmsVerificationOtp,
-  fetchCloudAccountsByEmail,
-  isSupabaseConfigured
+  fetchCloudAccountsByEmail
 } from '../lib/supabaseClient.js';
 import { hashPin, verifyPin } from '../lib/securityStorage.js';
 
@@ -15,11 +15,7 @@ export function getPortalMode() {
     if (params.get('portal') === 'seller' || params.get('portal') === 'shop') return 'seller';
     if (params.get('portal') === 'buyer') return 'buyer';
   }
-  const envMode =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? import.meta.env.VITE_APP_PORTAL
-      : '';
-  return envMode === 'seller' || envMode === 'shop' ? 'seller' : 'buyer';
+  return 'buyer';
 }
 
 export default function AuthPortal({
@@ -27,7 +23,8 @@ export default function AuthPortal({
   activeEmail = '',
   onRegisterAccount,
   onResetPinForEmail,
-  onLoginSuccess
+  onLoginSuccess,
+  onBack
 }) {
   const portalMode = getPortalMode();
   const isShopWeb = portalMode === 'seller';
@@ -47,7 +44,7 @@ export default function AuthPortal({
   const [regLocation, setRegLocation] = useState('');
   const [regCategory, setRegCategory] = useState('');
   const [regDescription, setRegDescription] = useState('');
-  const [regBusinessType, setRegBusinessType] = useState('shop'); // 'shop' | 'service_provider'
+  const [regBusinessType, setRegBusinessType] = useState('shop');
   const [regAvatar, setRegAvatar] = useState('');
   const [regDocType, setRegDocType] = useState('bn2');
   const [regDocFront, setRegDocFront] = useState('');
@@ -102,13 +99,9 @@ export default function AuthPortal({
           setCloudMatchingAccounts(Array.isArray(cloudList) ? cloudList : []);
         }
       } catch {
-        if (!cancelled) {
-          setCloudMatchingAccounts([]);
-        }
+        if (!cancelled) setCloudMatchingAccounts([]);
       } finally {
-        if (!cancelled) {
-          setLookingUpCloud(false);
-        }
+        if (!cancelled) setLookingUpCloud(false);
       }
     }, 300);
 
@@ -151,7 +144,7 @@ export default function AuthPortal({
     const reader = new FileReader();
     reader.onload = () => {
       setRegAvatar(String(reader.result || ''));
-      setStatusMsg('Business profile photo / logo attached.');
+      setStatusMsg('Business photo attached.');
     };
     reader.readAsDataURL(file);
   };
@@ -160,7 +153,7 @@ export default function AuthPortal({
     if (!file) return;
     setScanningKyc(true);
     setKycScanResult(null);
-    setStatusMsg('Scanning document authenticity...');
+    setStatusMsg('Scanning document...');
     try {
       const dataUrl = await new Promise((resolve) => {
         const reader = new FileReader();
@@ -181,12 +174,12 @@ export default function AuthPortal({
         setKycScanResult(result);
         setStatusMsg(
           result.verdict === 'VERIFIED_REAL'
-            ? `✅ Verified (${result.issuingCountyOrAuthority || 'Kenya Authority'}): ${result.summary}`
-            : `❌ Flagged: ${result.summary} (You can still register as an Unverified Seller.)`
+            ? `Verified: ${result.summary}`
+            : `Flagged: ${result.summary} (You can still continue as Unverified Seller.)`
         );
       }
     } catch {
-      setStatusMsg('Could not scan document. You can skip for now and register as Unverified Seller.');
+      setStatusMsg('Could not scan document. You can skip and register as Unverified Seller.');
     } finally {
       setScanningKyc(false);
     }
@@ -204,25 +197,21 @@ export default function AuthPortal({
 
     if (purpose === 'register') {
       if (!regName.trim() || !regPhone.trim()) {
-        setStatusMsg('Please enter your full name / business name and phone number.');
+        setStatusMsg('Please enter your name and phone number.');
         return;
       }
       if (chosenChannel === 'email' && (!regEmail.trim() || !regEmail.includes('@'))) {
-        setStatusMsg('Please enter a valid email address or verify with SMS instead.');
+        setStatusMsg('Please enter a valid email address or verify with SMS.');
         return;
       }
-      if (isShopWeb && !regLocation.trim()) {
-        setStatusMsg('Please enter your shop or service location.');
-        return;
-      }
-      if (isShopWeb && !regCategory.trim()) {
-        setStatusMsg('Please enter your shop or service category.');
+      if (isShopWeb && (!regLocation.trim() || !regCategory.trim())) {
+        setStatusMsg('Please enter your location and category.');
         return;
       }
     } else {
       const targetEmail = String(loginEmail || '').trim().toLowerCase();
       if (!targetEmail) {
-        setStatusMsg('Please enter your registered email or phone number first.');
+        setStatusMsg('Enter your registered email or phone number first.');
         return;
       }
       let matchedAcc = (accounts || []).find(accountMatchesIdentifier);
@@ -231,11 +220,7 @@ export default function AuthPortal({
         matchedAcc = (cloudMatches || []).find(accountMatchesIdentifier);
       }
       if (!matchedAcc) {
-        setStatusMsg(
-          isShopWeb
-            ? 'No Shop / Service Provider account found under this identifier. Register below.'
-            : 'No Buyer account found under this identifier. Register as a buyer below.'
-        );
+        setStatusMsg('No account found under this identifier.');
         return;
       }
       targetPhone = matchedAcc.phone || targetPhone;
@@ -257,9 +242,7 @@ export default function AuthPortal({
         setAuthPurpose(purpose);
         setOtpCode('');
         setExpectedSmsOtp(smsRes.otpCode);
-        setStatusMsg(
-          `Real SMS sent from "${smsRes.senderName}" to ${smsRes.phone}. Check your phone messages!`
-        );
+        setStatusMsg(`SMS code sent to ${smsRes.phone}.`);
         setStage('otp_verify');
       } else {
         const res = await sendRealEmailOtp(targetEmail, { purpose, role: roleToRegister });
@@ -267,9 +250,9 @@ export default function AuthPortal({
         setOtpCode('');
         if (res?.instantCode) {
           setFallbackOtpHint(res.instantCode);
-          setStatusMsg(`Email verification code ready for ${targetEmail}: ${res.instantCode}`);
+          setStatusMsg(`Verification code ready: ${res.instantCode}`);
         } else {
-          setStatusMsg(`Verification code sent to ${targetEmail}. Check your email inbox.`);
+          setStatusMsg(`Verification code sent to ${targetEmail}.`);
         }
         setStage('otp_verify');
       }
@@ -296,10 +279,10 @@ export default function AuthPortal({
     try {
       if (verifyChannel === 'sms') {
         if (!expectedSmsOtp || cleanOtp !== expectedSmsOtp) {
-          throw new Error('Incorrect 6-digit SMS verification code.');
+          throw new Error('Incorrect 6-digit SMS code.');
         }
       } else if (fallbackOtpHint && cleanOtp === fallbackOtpHint) {
-        // Verified via instant fallback code
+        // ok
       } else {
         await verifyRealEmailOtp(targetEmail, cleanOtp);
       }
@@ -308,7 +291,7 @@ export default function AuthPortal({
       setConfirmWalletPin('');
       setStage('pin_setup');
     } catch (err) {
-      setStatusMsg(err.message || 'Invalid or expired verification code.');
+      setStatusMsg(err.message || 'Invalid verification code.');
     } finally {
       setLoading(false);
     }
@@ -316,19 +299,19 @@ export default function AuthPortal({
 
   const handleSavePinsAndFinish = async () => {
     if (isShopWeb && !/^\d{4}$/.test(sellerLoginPin)) {
-      setStatusMsg('Seller / Provider Login PIN must be 4 digits.');
+      setStatusMsg('Login PIN must be 4 digits.');
       return;
     }
     if (!/^\d{4}$/.test(walletPin)) {
-      setStatusMsg('Wallet Withdrawal & Refund PIN must be 4 digits.');
+      setStatusMsg('Wallet PIN must be 4 digits.');
       return;
     }
     if (walletPin !== confirmWalletPin) {
-      setStatusMsg('The two 4-digit Wallet PINs do not match.');
+      setStatusMsg('Wallet PINs do not match.');
       return;
     }
     if (isShopWeb && sellerLoginPin === walletPin) {
-      setStatusMsg('Use a different 4-digit PIN for your Wallet than your Login PIN.');
+      setStatusMsg('Use a different PIN for Wallet and Login.');
       return;
     }
 
@@ -344,7 +327,7 @@ export default function AuthPortal({
             walletPin: hashedWalletPin
           });
         }
-        setStatusMsg(`Encrypted PINs updated for ${targetEmail}. Sign in now.`);
+        setStatusMsg('PINs updated. Sign in now.');
         setStage('login');
         return;
       }
@@ -378,17 +361,13 @@ export default function AuthPortal({
         emailVerified: true
       };
 
-      if (typeof onRegisterAccount === 'function') {
-        onRegisterAccount(createdAccount);
-      }
+      if (typeof onRegisterAccount === 'function') onRegisterAccount(createdAccount);
       setLoginEmail(resolvedEmail);
       setCloudMatchingAccounts((prev) => [
         createdAccount,
         ...(prev || []).filter((a) => a.id !== createdAccount.id)
       ]);
-      if (typeof onLoginSuccess === 'function') {
-        onLoginSuccess(createdAccount);
-      }
+      if (typeof onLoginSuccess === 'function') onLoginSuccess(createdAccount);
     } finally {
       setLoading(false);
     }
@@ -414,11 +393,7 @@ export default function AuthPortal({
     }
 
     if (!picked) {
-      setStatusMsg(
-        isShopWeb
-          ? 'No Shop / Service Provider account found under this email. Register below.'
-          : 'No Buyer account found under this email. Register as a Buyer below.'
-      );
+      setStatusMsg('No account found under this email. Register below.');
       return;
     }
 
@@ -430,7 +405,7 @@ export default function AuthPortal({
     }
 
     if (!/^\d{4}$/.test(loginSellerPin)) {
-      setStatusMsg('Enter your 4-Digit Seller / Provider Login PIN.');
+      setStatusMsg('Enter your 4-Digit Login PIN.');
       return;
     }
 
@@ -446,569 +421,435 @@ export default function AuthPortal({
   };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col lg:flex-row">
-      <div className="lg:w-5/12 bg-[#1b4d3e] text-white p-8 lg:p-12 flex flex-col justify-between">
-        <div className="space-y-6">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="lg" />
-            <div>
-              <h1 className="font-extrabold text-lg">
-                {isShopWeb ? 'SMART TROLLEY SELLER & SERVICES' : 'SMART TROLLEY KENYA'}
-              </h1>
-              <p className="text-xs text-emerald-100">
-                {isShopWeb
-                  ? 'Shops, Hotels, Restaurants & Service Providers'
-                  : 'Connected Buyer Escrow Marketplace'}
-              </p>
-            </div>
-          </div>
+    <div className="min-h-screen bg-[#f4f9f6] flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-md bg-white rounded-3xl border border-emerald-900/15 shadow-lg p-6 sm:p-8 space-y-5 relative">
+        {/* Back Button (Top Left) */}
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => {
+              if (stage !== 'login') {
+                setStage('login');
+                setStatusMsg('');
+              } else if (onBack) {
+                onBack();
+              } else {
+                window.location.href = '?portal=buyer';
+              }
+            }}
+            className="w-9 h-9 rounded-full bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] flex items-center justify-center cursor-pointer"
+            title="Back"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
 
-          <div className="space-y-3 pt-4">
-            <span className="inline-block text-[11px] font-bold uppercase px-3 py-1 rounded-full bg-white/15 text-emerald-100 border border-white/20">
-              {isSupabaseConfigured ? 'Real-Time Cloud Sync Active' : 'Encrypted Storage Ready'}
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
-              {isShopWeb
-                ? 'Open Your Shop or List Your Services — Start With or Without Documents.'
-                : 'Browse Shops & Services. Bargain Live. Pay Safely in Escrow.'}
-            </h2>
-            <p className="text-sm text-emerald-100 leading-relaxed">
-              {isShopWeb
-                ? 'Sellers & Service Providers can start immediately as an Unverified Seller and earn the Pro Verified badge anytime by uploading documents.'
-                : 'Chat cleanly like WhatsApp, ask for discounts, send photos, and receive instant notification bar alerts on orders & links.'}
-            </p>
-          </div>
-        </div>
-
-        <div className="pt-6 border-t border-white/20 text-[11px] text-emerald-100 flex items-center justify-between">
-          <span>Nairobi • Kisumu • Mombasa</span>
           <a
             href={isShopWeb ? '?portal=buyer' : '?portal=seller'}
-            className="underline font-bold text-white hover:text-emerald-200"
+            className="text-[11px] font-extrabold text-[#1b4d3e] hover:underline"
           >
-            {isShopWeb ? 'Switch to Buyer Portal →' : 'Seller / Service Provider Login →'}
+            {isShopWeb ? 'Switch to Buyer' : 'Switch to Seller'}
           </a>
         </div>
-      </div>
 
-      <div className="flex-1 p-6 sm:p-10 flex items-center justify-center bg-emerald-50/40">
-        <div className="w-full max-w-lg bg-white rounded-2xl border border-emerald-900/15 shadow-sm p-6 sm:p-8 space-y-5">
-          {statusMsg && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-950">
-              {statusMsg}
-            </div>
-          )}
-
-          {stage === 'login' && (
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
-              <div>
-                <h3 className="text-xl font-extrabold text-[#1b4d3e]">
-                  {isShopWeb ? 'Shop & Service Provider Sign In' : 'Buyer Sign In'}
-                </h3>
-                <p className="text-xs text-emerald-900/70 mt-1">
-                  {isShopWeb
-                    ? 'Enter your email/phone and 4-digit PIN to manage products, services, and chats.'
-                    : 'Enter your registered Buyer email to start shopping.'}
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-emerald-950 mb-1">
-                  Registered Email Address * {lookingUpCloud ? '(Checking Cloud...)' : ''}
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={loginEmail}
-                  onChange={(e) => {
-                    setLoginEmail(e.target.value);
-                    setSelectedAccountId('');
-                    setLoginSellerPin('');
-                    setStatusMsg('');
-                  }}
-                  placeholder="you@example.com"
-                  className="w-full px-3.5 py-2.5 text-xs border border-emerald-200 rounded-xl font-medium"
-                />
-              </div>
-
-              {matchingEmailAccounts.length > 0 && (
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-emerald-950">
-                    Select Account ({matchingEmailAccounts.length})
-                  </label>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {matchingEmailAccounts.map((acc) => {
-                      const isPicked = activeSelectedAccount?.id === acc.id;
-                      return (
-                        <button
-                          key={acc.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedAccountId(acc.id);
-                            setLoginSellerPin('');
-                            setStatusMsg('');
-                          }}
-                          className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
-                            isPicked
-                              ? 'border-[#1b4d3e] bg-emerald-50'
-                              : 'border-emerald-100 hover:bg-emerald-50/40'
-                          }`}
-                        >
-                          <div>
-                            <div className="text-xs font-extrabold text-emerald-950">
-                              {acc.displayName}
-                            </div>
-                            <div className="text-[10px] text-emerald-800/70">
-                              {isShopWeb
-                                ? acc.kycVerified
-                                  ? 'Pro Verified Seller'
-                                  : 'Unverified Seller'
-                                : 'Buyer Account'}{' '}
-                              • {acc.phone}
-                            </div>
-                          </div>
-                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#1b4d3e] text-white">
-                            {isShopWeb
-                              ? acc.businessType === 'service_provider'
-                                ? 'SERVICE'
-                                : 'SHOP'
-                              : 'BUYER'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {isShopWeb && (
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="text-xs font-bold text-emerald-950">
-                      4-Digit Login PIN *
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'email')}
-                        className="text-[11px] font-extrabold text-[#1b4d3e] hover:underline cursor-pointer"
-                      >
-                        Reset via Email
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'sms')}
-                        className="text-[11px] font-extrabold text-emerald-700 hover:underline cursor-pointer"
-                      >
-                        Reset via SMS
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    type="password"
-                    maxLength={4}
-                    required
-                    value={loginSellerPin}
-                    onChange={(e) => setLoginSellerPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="••••"
-                    className="w-full px-3.5 py-2.5 text-sm border border-emerald-200 rounded-xl font-mono font-extrabold tracking-[0.4em]"
-                  />
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
-              >
-                {loading
-                  ? 'Verifying...'
-                  : isShopWeb
-                  ? 'Enter Seller & Service Studio'
-                  : 'Enter Buyer Marketplace'}
-              </button>
-
-              <div className="pt-3 border-t border-emerald-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusMsg('');
-                    setStage('register');
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-[#1b4d3e] text-xs font-extrabold cursor-pointer"
-                >
-                  {isShopWeb
-                    ? '+ Register New Shop or Service Provider'
-                    : '+ Register New Buyer Account'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {stage === 'register' && (
-            <form
-              onSubmit={(e) => handleStartOtpVerification(e, 'register')}
-              className="space-y-3 max-h-[84vh] overflow-y-auto pr-1"
-            >
-              <div className="flex justify-between items-center">
-                <h3 className="text-lg font-extrabold text-[#1b4d3e]">
-                  {isShopWeb ? 'Register Shop / Service Provider' : 'Register New Buyer'}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusMsg('');
-                    setStage('login');
-                  }}
-                  className="text-xs font-bold text-emerald-800 cursor-pointer"
-                >
-                  Back to Login
-                </button>
-              </div>
-
-              {isShopWeb && (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRegBusinessType('shop')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                      regBusinessType === 'shop'
-                        ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                        : 'bg-white text-emerald-950 border-emerald-200'
-                    }`}
-                  >
-                    Product Shop
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRegBusinessType('service_provider')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                      regBusinessType === 'service_provider'
-                        ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                        : 'bg-white text-emerald-950 border-emerald-200'
-                    }`}
-                  >
-                    Service / Hotel / Salon
-                  </button>
-                </div>
-              )}
-
-              {isShopWeb && (
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-emerald-50/60 border border-emerald-200">
-                  {regAvatar ? (
-                    <img
-                      src={regAvatar}
-                      alt="Business Logo"
-                      className="w-14 h-14 rounded-xl object-cover border-2 border-[#1b4d3e] shrink-0"
-                    />
-                  ) : (
-                    <div className="w-14 h-14 rounded-xl bg-emerald-100 flex items-center justify-center text-[10px] font-bold text-[#1b4d3e] text-center px-1 shrink-0">
-                      Logo
-                    </div>
-                  )}
-                  <div className="space-y-1.5 flex-1">
-                    <label className="block text-xs font-extrabold text-emerald-950">
-                      Business Profile Photo / Logo (Optional)
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      <input
-                        ref={cameraInputRef}
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handleShopLogoSelected}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => cameraInputRef.current?.click()}
-                        className="px-3 py-1.5 rounded-lg bg-[#1b4d3e] text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        Take Photo
-                      </button>
-                      <input
-                        ref={galleryInputRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={handleShopLogoSelected}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => galleryInputRef.current?.click()}
-                        className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-[#1b4d3e] text-[11px] font-bold cursor-pointer"
-                      >
-                        Choose Media
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <input
-                required
-                value={regName}
-                onChange={(e) => setRegName(e.target.value)}
-                placeholder={
-                  isShopWeb
-                    ? regBusinessType === 'service_provider'
-                      ? 'Business / Hotel / Salon Name *'
-                      : 'Shop / Business Name *'
-                    : 'Your Full Name *'
-                }
-                className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
-              />
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="email"
-                  required
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  placeholder="Email Address *"
-                  className="px-3 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
-                />
-                <input
-                  required
-                  value={regPhone}
-                  onChange={(e) => setRegPhone(e.target.value)}
-                  placeholder="Phone Number (+254...) *"
-                  className="px-3 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
-                />
-              </div>
-
-              {isShopWeb && (
-                <>
-                  <input
-                    required
-                    value={regLocation}
-                    onChange={(e) => setRegLocation(e.target.value)}
-                    placeholder="Location / Area *"
-                    className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
-                  />
-                  <input
-                    required
-                    value={regCategory}
-                    onChange={(e) => setRegCategory(e.target.value)}
-                    placeholder={
-                      regBusinessType === 'service_provider'
-                        ? 'Category (e.g. Hotel, Restaurant, Salon, Plumber) *'
-                        : 'Category (e.g. Wholesale, Electronics, Fashion) *'
-                    }
-                    className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
-                  />
-                  <textarea
-                    rows={2}
-                    value={regDescription}
-                    onChange={(e) => setRegDescription(e.target.value)}
-                    placeholder="Short description (optional)"
-                    className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
-                  />
-
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-                    <label className="block text-xs font-extrabold text-emerald-950">
-                      KYC Document Verification (Optional — Skip to Start as Unverified Seller)
-                    </label>
-                    <p className="text-[10px] text-emerald-800">
-                      You can register right now without uploading documents. Buyers will see a small{' '}
-                      <strong>&ldquo;Unverified Seller&rdquo;</strong> label until you verify later.
-                    </p>
-                    <select
-                      value={regDocType}
-                      onChange={(e) => setRegDocType(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-emerald-300 rounded-xl bg-white font-bold"
-                    >
-                      <option value="bn2">Business Registration Certificate (BN/2)</option>
-                      <option value="cr12">Certificate of Incorporation / CR12</option>
-                      <option value="sbp">County Single Business Permit (SBP)</option>
-                      <option value="kra">KRA PIN Certificate</option>
-                      <option value="national_id">Kenyan National ID</option>
-                    </select>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <input
-                        ref={kycCameraRef}
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={(e) => runKycDocumentVerification(e.target.files?.[0])}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        disabled={scanningKyc}
-                        onClick={() => kycCameraRef.current?.click()}
-                        className="px-3.5 py-2 rounded-xl bg-[#1b4d3e] text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
-                      >
-                        {scanningKyc ? 'Scanning...' : 'Scan With Camera'}
-                      </button>
-
-                      <input
-                        ref={kycGalleryRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => runKycDocumentVerification(e.target.files?.[0])}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        disabled={scanningKyc}
-                        onClick={() => kycGalleryRef.current?.click()}
-                        className="px-3.5 py-2 rounded-xl bg-white border border-[#1b4d3e] text-[#1b4d3e] text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
-                      >
-                        {scanningKyc ? 'Verifying...' : 'Upload Document'}
-                      </button>
-
-                      {regDocFront && (
-                        <img
-                          src={regDocFront}
-                          alt="KYC Preview"
-                          className="w-12 h-12 rounded-lg object-cover border border-emerald-400"
-                        />
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setVerifyChannel('email')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                    verifyChannel === 'email'
-                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                      : 'bg-white text-emerald-950 border-emerald-200'
-                  }`}
-                >
-                  Get Code in Email
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVerifyChannel('sms')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                    verifyChannel === 'sms'
-                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                      : 'bg-white text-emerald-950 border-emerald-200'
-                  }`}
-                >
-                  Get Code on SMS
-                </button>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading || scanningKyc}
-                className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
-              >
-                {loading
-                  ? 'Sending Verification Code...'
-                  : `Send Verification Code to ${verifyChannel === 'sms' ? regPhone || 'Phone' : regEmail || 'Email'}`}
-              </button>
-            </form>
-          )}
-
-          {stage === 'otp_verify' && (
-            <div className="space-y-4">
-              <div className="flex justify-between items-center">
-                <h3 className="text-lg font-extrabold text-[#1b4d3e]">
-                  Enter 6-Digit Verification Code
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusMsg('');
-                    setStage(authPurpose === 'register' ? 'register' : 'login');
-                  }}
-                  className="text-xs font-bold text-emerald-800 cursor-pointer"
-                >
-                  Back
-                </button>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  maxLength={10}
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="6-Digit Code"
-                  className="flex-1 px-3.5 py-2.5 text-sm border border-emerald-300 rounded-xl font-mono font-bold tracking-widest"
-                />
-                {verifyChannel === 'email' && fallbackOtpHint && (
-                  <button
-                    type="button"
-                    onClick={() => setOtpCode(fallbackOtpHint)}
-                    className="px-3 py-2 rounded-xl bg-emerald-50 text-[#1b4d3e] text-xs font-bold cursor-pointer"
-                  >
-                    Fill ({fallbackOtpHint})
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleConfirmOtp}
-                className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
-              >
-                {loading ? 'Verifying...' : 'Confirm Verification Code'}
-              </button>
-            </div>
-          )}
-
-          {stage === 'pin_setup' && (
-            <div className="space-y-4">
-              <h3 className="text-lg font-extrabold text-[#1b4d3e]">
-                Set Encrypted 4-Digit PINs
-              </h3>
-
-              {isShopWeb && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
-                  <label className="block text-xs font-extrabold text-emerald-950">
-                    1. Seller / Provider Login PIN (4 Digits) *
-                  </label>
-                  <input
-                    type="password"
-                    maxLength={4}
-                    value={sellerLoginPin}
-                    onChange={(e) => setSellerLoginPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="••••"
-                    className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
-                  />
-                </div>
-              )}
-
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-                <label className="block text-xs font-extrabold text-emerald-950">
-                  {isShopWeb ? '2. ' : ''}Wallet Withdrawal &amp; Refund PIN (4 Digits) *
-                </label>
-                <input
-                  type="password"
-                  maxLength={4}
-                  value={walletPin}
-                  onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Enter 4-Digit Wallet PIN"
-                  className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
-                />
-                <input
-                  type="password"
-                  maxLength={4}
-                  value={confirmWalletPin}
-                  onChange={(e) => setConfirmWalletPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Confirm 4-Digit Wallet PIN"
-                  className="w-full px-4 py-2.5 text-center text-lg bg-white border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.5em]"
-                />
-              </div>
-
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleSavePinsAndFinish}
-                className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
-              >
-                {loading ? 'Saving...' : 'Encrypt PINs & Enter Account'}
-              </button>
-            </div>
-          )}
+        {/* Centered Logo */}
+        <div className="flex flex-col items-center text-center space-y-2">
+          <BrandLogo size="xl" />
+          <h1 className="text-xl font-extrabold text-[#1b4d3e]">
+            {stage === 'register'
+              ? isShopWeb
+                ? 'Seller & Service Registration'
+                : 'Buyer Registration'
+              : isShopWeb
+              ? 'Seller & Service Sign In'
+              : 'Buyer Sign In'}
+          </h1>
         </div>
+
+        {statusMsg && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-950 text-center">
+            {statusMsg}
+          </div>
+        )}
+
+        {stage === 'login' && (
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-emerald-950 mb-1">
+                Email Address {lookingUpCloud ? '(Checking...)' : ''}
+              </label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => {
+                  setLoginEmail(e.target.value);
+                  setSelectedAccountId('');
+                  setLoginSellerPin('');
+                  setStatusMsg('');
+                }}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 text-xs border border-emerald-200 rounded-xl font-medium"
+              />
+            </div>
+
+            {matchingEmailAccounts.length > 0 && (
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {matchingEmailAccounts.map((acc) => {
+                  const isPicked = activeSelectedAccount?.id === acc.id;
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAccountId(acc.id);
+                        setLoginSellerPin('');
+                      }}
+                      className={`w-full p-2.5 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
+                        isPicked
+                          ? 'border-[#1b4d3e] bg-emerald-50'
+                          : 'border-emerald-100 hover:bg-emerald-50/40'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-xs font-extrabold text-emerald-950">
+                          {acc.displayName}
+                        </div>
+                        <div className="text-[10px] text-emerald-800/70">
+                          {isShopWeb
+                            ? acc.kycVerified
+                              ? 'Pro Verified Seller'
+                              : 'Unverified Seller'
+                            : acc.phone}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#1b4d3e] text-white">
+                        {isShopWeb ? 'SELLER' : 'BUYER'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {isShopWeb && (
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-xs font-bold text-emerald-950">4-Digit Login PIN</label>
+                  <button
+                    type="button"
+                    onClick={(e) => handleStartOtpVerification(e, 'reset_pin', 'sms')}
+                    className="text-[11px] font-extrabold text-[#1b4d3e] hover:underline cursor-pointer"
+                  >
+                    Forgot PIN?
+                  </button>
+                </div>
+                <input
+                  type="password"
+                  maxLength={4}
+                  required
+                  value={loginSellerPin}
+                  onChange={(e) => setLoginSellerPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="••••"
+                  className="w-full px-3.5 py-2.5 text-sm border border-emerald-200 rounded-xl font-mono font-extrabold tracking-[0.4em] text-center"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Signing in...' : 'Sign In'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setStatusMsg('');
+                setStage('register');
+              }}
+              className="w-full py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-[#1b4d3e] text-xs font-extrabold cursor-pointer"
+            >
+              Create New Account
+            </button>
+          </form>
+        )}
+
+        {stage === 'register' && (
+          <form
+            onSubmit={(e) => handleStartOtpVerification(e, 'register')}
+            className="space-y-3 max-h-[62vh] overflow-y-auto pr-1"
+          >
+            {isShopWeb && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRegBusinessType('shop')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    regBusinessType === 'shop'
+                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                      : 'bg-white text-emerald-950 border-emerald-200'
+                  }`}
+                >
+                  Product Shop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRegBusinessType('service_provider')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    regBusinessType === 'service_provider'
+                      ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                      : 'bg-white text-emerald-950 border-emerald-200'
+                  }`}
+                >
+                  Service / Hotel
+                </button>
+              </div>
+            )}
+
+            {isShopWeb && (
+              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200">
+                {regAvatar ? (
+                  <img
+                    src={regAvatar}
+                    alt="Logo"
+                    className="w-12 h-12 rounded-xl object-cover border border-[#1b4d3e] shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center text-[10px] font-bold text-[#1b4d3e] shrink-0">
+                    Logo
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleShopLogoSelected}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg bg-[#1b4d3e] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Take Photo
+                  </button>
+                  <input
+                    ref={galleryInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleShopLogoSelected}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-[#1b4d3e] text-[11px] font-bold cursor-pointer"
+                  >
+                    Gallery
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <input
+              required
+              value={regName}
+              onChange={(e) => setRegName(e.target.value)}
+              placeholder={isShopWeb ? 'Business / Shop Name *' : 'Your Full Name *'}
+              className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
+            />
+            <input
+              type="email"
+              required
+              value={regEmail}
+              onChange={(e) => setRegEmail(e.target.value)}
+              placeholder="Email Address *"
+              className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl"
+            />
+            <input
+              required
+              value={regPhone}
+              onChange={(e) => setRegPhone(e.target.value)}
+              placeholder="Phone Number (+254...) *"
+              className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-bold"
+            />
+
+            {isShopWeb && (
+              <>
+                <input
+                  required
+                  value={regLocation}
+                  onChange={(e) => setRegLocation(e.target.value)}
+                  placeholder="Location / Area *"
+                  className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl"
+                />
+                <input
+                  required
+                  value={regCategory}
+                  onChange={(e) => setRegCategory(e.target.value)}
+                  placeholder="Category *"
+                  className="w-full px-3.5 py-2 text-xs border border-emerald-200 rounded-xl"
+                />
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                  <div className="text-[11px] font-extrabold text-emerald-950">
+                    KYC Document (Optional — skip for Unverified Seller)
+                  </div>
+                  <select
+                    value={regDocType}
+                    onChange={(e) => setRegDocType(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs border border-emerald-300 rounded-lg bg-white font-bold"
+                  >
+                    <option value="bn2">Business Registration (BN/2)</option>
+                    <option value="cr12">CR12 / Incorporation</option>
+                    <option value="sbp">Single Business Permit</option>
+                    <option value="kra">KRA PIN</option>
+                    <option value="national_id">National ID</option>
+                  </select>
+                  <div className="flex gap-2">
+                    <input
+                      ref={kycCameraRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => runKycDocumentVerification(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={scanningKyc}
+                      onClick={() => kycCameraRef.current?.click()}
+                      className="px-3 py-1.5 rounded-lg bg-[#1b4d3e] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Scan
+                    </button>
+                    <input
+                      ref={kycGalleryRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => runKycDocumentVerification(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={scanningKyc}
+                      onClick={() => kycGalleryRef.current?.click()}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-[#1b4d3e] text-[#1b4d3e] text-[11px] font-bold cursor-pointer"
+                    >
+                      Upload
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setVerifyChannel('email')}
+                className={`py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  verifyChannel === 'email'
+                    ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                    : 'bg-white text-emerald-950 border-emerald-200'
+                }`}
+              >
+                Email Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerifyChannel('sms')}
+                className={`py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                  verifyChannel === 'sms'
+                    ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                    : 'bg-white text-emerald-950 border-emerald-200'
+                }`}
+              >
+                SMS Code
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || scanningKyc}
+              className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Sending...' : 'Continue'}
+            </button>
+          </form>
+        )}
+
+        {stage === 'otp_verify' && (
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              <input
+                maxLength={10}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="6-Digit Code"
+                className="flex-1 px-3.5 py-2.5 text-sm border border-emerald-300 rounded-xl font-mono font-bold tracking-widest text-center"
+              />
+              {verifyChannel === 'email' && fallbackOtpHint && (
+                <button
+                  type="button"
+                  onClick={() => setOtpCode(fallbackOtpHint)}
+                  className="px-3 py-2 rounded-xl bg-emerald-50 text-[#1b4d3e] text-xs font-bold cursor-pointer"
+                >
+                  Fill
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleConfirmOtp}
+              className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Verifying...' : 'Confirm Code'}
+            </button>
+          </div>
+        )}
+
+        {stage === 'pin_setup' && (
+          <div className="space-y-3">
+            {isShopWeb && (
+              <input
+                type="password"
+                maxLength={4}
+                value={sellerLoginPin}
+                onChange={(e) => setSellerLoginPin(e.target.value.replace(/\D/g, ''))}
+                placeholder="Login PIN (4 Digits)"
+                className="w-full px-4 py-2.5 text-center text-sm bg-emerald-50 border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+              />
+            )}
+            <input
+              type="password"
+              maxLength={4}
+              value={walletPin}
+              onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, ''))}
+              placeholder="Wallet PIN (4 Digits)"
+              className="w-full px-4 py-2.5 text-center text-sm bg-emerald-50 border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+            />
+            <input
+              type="password"
+              maxLength={4}
+              value={confirmWalletPin}
+              onChange={(e) => setConfirmWalletPin(e.target.value.replace(/\D/g, ''))}
+              placeholder="Confirm Wallet PIN"
+              className="w-full px-4 py-2.5 text-center text-sm bg-emerald-50 border border-emerald-300 rounded-xl font-mono font-extrabold tracking-[0.4em]"
+            />
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleSavePinsAndFinish}
+              className="w-full py-3 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {loading ? 'Saving...' : 'Finish & Enter'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
