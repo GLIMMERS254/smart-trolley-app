@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   PhoneCall,
   CheckCircle2,
@@ -7,35 +7,27 @@ import {
   UserPlus,
   MessageSquare,
   SlidersHorizontal,
-  ShieldCheck,
   Sparkles,
   Tag,
-  CheckCheck,
   MapPin,
   Clock,
   Shuffle,
   X,
   Gift,
-  Send,
   Search,
-  UserCheck,
-  Image as ImageIcon,
   Briefcase
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
+import WhatsAppChatBox from '../components/WhatsAppChatBox.jsx';
 
 function parseLocationSearchQuery(rawQuery) {
   const clean = String(rawQuery || '').trim().toLowerCase();
   if (!clean) return { itemTerm: '', locationTerm: '' };
-
   const match = clean.match(
     /^(.*?)\s+\b(?:around|near|in|at|within|from)\b\s+([a-z0-9\s,.-]+)$/i
   );
   if (match) {
-    return {
-      itemTerm: match[1].trim(),
-      locationTerm: match[2].trim()
-    };
+    return { itemTerm: match[1].trim(), locationTerm: match[2].trim() };
   }
   return { itemTerm: clean, locationTerm: '' };
 }
@@ -59,7 +51,6 @@ function interleaveProductsAcrossShops(shopBuckets, seed) {
     ...bucket,
     items: seededShuffle(bucket.items, seed + bucket.shop.id.length * 17)
   }));
-
   const mixed = [];
   let round = 0;
   let addedInRound = true;
@@ -79,22 +70,23 @@ function interleaveProductsAcrossShops(shopBuckets, seed) {
 
 export default function BuyerWorkspace({
   isGuest = false,
-  buyerName,
+  buyerId = '',
+  buyerName = 'Guest Buyer',
   buyerPhone = '',
   onRequireAuth,
-  shops,
+  shops = [],
   services = [],
-  cart,
+  cart = {},
   onUpdateCart,
-  orders,
-  chats,
+  orders = [],
+  chats = {},
   typingByShop = {},
   navigationTarget = null,
   onNotifyTyping,
   onMarkChatRead,
   onSendChat,
-  paymentRequests,
-  walletBalance,
+  paymentRequests = {},
+  walletBalance = 0,
   onWithdrawWallet,
   onOpenCheckout,
   onAdvanceOrder,
@@ -117,12 +109,9 @@ export default function BuyerWorkspace({
     Math.floor(100000 + Math.random() * 899999)
   );
   const [focusedReelProdId, setFocusedReelProdId] = useState(null);
-  const [chatText, setChatText] = useState('');
-  const [chatSearch, setChatSearch] = useState('');
   const [offerPriceInput, setOfferPriceInput] = useState('');
   const [arrivalCallPhone, setArrivalCallPhone] = useState(buyerPhone || '');
 
-  // Shop for Other People (Gift / Proxy Shopping) state
   const [shopForOther, setShopForOther] = useState(false);
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
@@ -132,12 +121,10 @@ export default function BuyerWorkspace({
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
-  const chatPhotoInputRef = useRef(null);
-
   useEffect(() => {
     if (!navigationTarget) return;
     if (navigationTarget.shopId) {
-      setActiveShopId(navigationTarget.shopId);
+      setActiveShopId(String(navigationTarget.shopId).split('::')[0]);
     }
     if (navigationTarget.tab) {
       setTab(navigationTarget.tab);
@@ -145,21 +132,41 @@ export default function BuyerWorkspace({
   }, [navigationTarget]);
 
   const currentShop = shops.find((s) => s.id === activeShopId) || shops[0] || null;
-  const activeShopMessages = chats[currentShop?.id] || [];
+  const activeThreadKey = currentShop?.id
+    ? `${currentShop.id}::${buyerId || 'guest'}`
+    : '';
+  const activeShopMessages = (activeThreadKey && chats[activeThreadKey]) || [];
   const sellerTypingInfo =
-    currentShop && typingByShop[currentShop.id]?.role === 'seller'
-      ? typingByShop[currentShop.id]
-      : null;
+    (activeThreadKey && typingByShop[activeThreadKey]?.role === 'seller'
+      ? typingByShop[activeThreadKey]
+      : null) || null;
 
   useEffect(() => {
-    if (tab !== 'inbox' || !currentShop?.id || !onMarkChatRead) return;
-    const hasUnreadFromSeller = activeShopMessages.some(
-      (m) => m.sender !== 'buyer' && !m.read
-    );
-    if (hasUnreadFromSeller) {
-      onMarkChatRead(currentShop.id);
-    }
-  }, [tab, currentShop?.id, activeShopMessages, onMarkChatRead]);
+    if (tab !== 'inbox' || !activeThreadKey || !onMarkChatRead) return;
+    const hasUnread = activeShopMessages.some((m) => m.sender !== 'buyer' && !m.read);
+    if (hasUnread) onMarkChatRead(activeThreadKey);
+  }, [tab, activeThreadKey, activeShopMessages, onMarkChatRead]);
+
+  const buyerChatThreads = useMemo(() => {
+    return shops.map((s) => {
+      const privateKey = `${s.id}::${buyerId || 'guest'}`;
+      const msgs = chats[privateKey] || [];
+      const last = msgs[msgs.length - 1];
+      const unreadCount = msgs.filter((m) => m.sender !== 'buyer' && !m.read).length;
+      const isTyping = typingByShop[privateKey]?.role === 'seller';
+      return {
+        id: privateKey,
+        shopId: s.id,
+        name: s.name,
+        subtitle: s.area || 'Verified Shop',
+        avatar: s.avatar || '',
+        isTyping,
+        unreadCount,
+        lastText: last?.text || 'Tap to chat privately',
+        lastTime: last?.time || ''
+      };
+    });
+  }, [shops, chats, buyerId, typingByShop]);
 
   const handleSelectTab = (nextTab) => {
     if (nextTab === 'market' || nextTab === 'reels' || nextTab === 'services') {
@@ -169,66 +176,14 @@ export default function BuyerWorkspace({
     if (isGuest && onRequireAuth) {
       const actionMap = {
         cart: 'view your cart and bargain prices',
-        inbox: 'message shops and make enquiries',
-        orders: 'track your escrow orders',
+        inbox: 'message shops privately',
+        orders: 'track your orders',
         wallet: 'access your Buyer wallet'
       };
       if (!onRequireAuth(actionMap[nextTab] || 'continue')) return;
     }
     setTab(nextTab);
   };
-
-  const handleSendChatPhoto = (e) => {
-    const file = e?.target?.files?.[0];
-    if (!file || !currentShop) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const mediaUrl = String(reader.result || '');
-      if (!mediaUrl) return;
-      onSendChat(currentShop.id, {
-        type: 'media_attachment',
-        mediaUrl,
-        text: chatText.trim() || 'Sent a photo'
-      });
-      setChatText('');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
-  const buyerChatThreads = useMemo(() => {
-    const q = chatSearch.trim().toLowerCase();
-    return shops
-      .map((s) => {
-        const msgs = chats[s.id] || [];
-        const last = msgs[msgs.length - 1];
-        const unreadCount = msgs.filter((m) => m.sender !== 'buyer' && !m.read).length;
-        const hasPendingLink =
-          paymentRequests[s.id]?.status === 'PENDING_CUSTOMER_PAYMENT';
-        const isTyping = typingByShop[s.id]?.role === 'seller';
-        return {
-          shopId: s.id,
-          shopName: s.name,
-          area: s.area,
-          avatar: s.avatar,
-          kycVerified: s.kycVerified,
-          hasPendingLink,
-          unreadCount,
-          isTyping,
-          lastText: isTyping
-            ? 'typing...'
-            : last?.text || 'Tap to enquire & bargain with this shop',
-          lastTime: last?.time || ''
-        };
-      })
-      .filter(
-        (t) =>
-          !q ||
-          t.shopName.toLowerCase().includes(q) ||
-          (t.area || '').toLowerCase().includes(q) ||
-          t.lastText.toLowerCase().includes(q)
-      );
-  }, [shops, chats, paymentRequests, typingByShop, chatSearch]);
 
   const filteredServices = useMemo(() => {
     const q = servicesSearch.trim().toLowerCase();
@@ -292,12 +247,12 @@ export default function BuyerWorkspace({
       return { text: 'Out of Stock', cls: 'text-rose-600 font-extrabold', out: true };
     }
     if (tier === 'low' || (qty > 0 && qty <= 5)) {
-      return { text: 'Low Stock — Few Left', cls: 'text-orange-700 font-extrabold', out: false };
+      return { text: 'Low Stock', cls: 'text-orange-700 font-extrabold', out: false };
     }
     if (tier === 'medium' || (qty > 5 && qty < 25)) {
       return { text: 'Medium Stock', cls: 'text-amber-700 font-extrabold', out: false };
     }
-    return { text: 'In Stock', cls: 'text-emerald-800 font-extrabold', out: false };
+    return { text: 'In Stock', cls: 'text-[#3b7a1f] font-extrabold', out: false };
   };
 
   const resolveBuyerProductGroup = (product) => {
@@ -330,13 +285,13 @@ export default function BuyerWorkspace({
     if (shop.scheduleMode === 'open_forever') {
       return {
         label: 'OPEN 24/7',
-        cls: 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+        cls: 'bg-[#e8f4e2] text-[#255213] border border-[#3b7a1f]/30'
       };
     }
     const days = (shop.openDays || []).join(', ');
     return {
       label: `OPEN (${days || 'Daily'} • ${shop.opensAt} - ${shop.closesAt})`,
-      cls: 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+      cls: 'bg-[#e8f4e2] text-[#255213] border border-[#3b7a1f]/30'
     };
   };
 
@@ -354,7 +309,6 @@ export default function BuyerWorkspace({
 
   const { feedEntries, isFallbackNearbyResult } = useMemo(() => {
     const { itemTerm, locationTerm } = parsedSearch;
-
     const buildShopBuckets = (shopList, locationTagBuilder = null) => {
       const buckets = [];
       shopList.forEach((s) => {
@@ -370,8 +324,8 @@ export default function BuyerWorkspace({
               grp.toLowerCase().includes(itemTerm) ||
               (p.discountReason || '').toLowerCase().includes(itemTerm) ||
               (p.conversionNote || '').toLowerCase().includes(itemTerm) ||
-              s.area.toLowerCase().includes(itemTerm) ||
-              s.name.toLowerCase().includes(itemTerm)
+              (s.area || '').toLowerCase().includes(itemTerm) ||
+              (s.name || '').toLowerCase().includes(itemTerm)
             );
           })
           .map((p) => ({
@@ -380,10 +334,7 @@ export default function BuyerWorkspace({
             commodityGroup: resolveBuyerProductGroup(p),
             locationTag: locationTagBuilder ? locationTagBuilder(s) : ''
           }));
-
-        if (matchedItems.length > 0) {
-          buckets.push({ shop: s, items: matchedItems });
-        }
+        if (matchedItems.length > 0) buckets.push({ shop: s, items: matchedItems });
       });
       return buckets;
     };
@@ -397,12 +348,8 @@ export default function BuyerWorkspace({
         return locBlob.includes(locationTerm);
       });
       buckets = buildShopBuckets(inAreaShops, (s) => `In ${s.area || locationTerm}`);
-
       if (buckets.length === 0) {
-        buckets = buildShopBuckets(
-          shops || [],
-          (s) => `Nearby / Delivers (${s.area || 'Nairobi'})`
-        );
+        buckets = buildShopBuckets(shops || [], (s) => `Delivers (${s.area || 'Kenya'})`);
         if (buckets.length > 0) fallbackUsed = true;
       }
     } else {
@@ -410,25 +357,17 @@ export default function BuyerWorkspace({
     }
 
     let mixedEntries = interleaveProductsAcrossShops(buckets, feedSeed);
-
     if (sortBy === 'price_asc') {
-      mixedEntries = [...mixedEntries].sort(
-        (a, b) => Number(a.product.price || 0) - Number(b.product.price || 0)
-      );
+      mixedEntries = [...mixedEntries].sort((a, b) => Number(a.product.price || 0) - Number(b.product.price || 0));
     } else if (sortBy === 'price_desc') {
-      mixedEntries = [...mixedEntries].sort(
-        (a, b) => Number(b.product.price || 0) - Number(a.product.price || 0)
-      );
+      mixedEntries = [...mixedEntries].sort((a, b) => Number(b.product.price || 0) - Number(a.product.price || 0));
     } else if (sortBy === 'discounts') {
       mixedEntries = [...mixedEntries].sort((a, b) => {
-        const discA =
-          Number(a.product.originalPrice || 0) > Number(a.product.price || 0) ? 1 : 0;
-        const discB =
-          Number(b.product.originalPrice || 0) > Number(b.product.price || 0) ? 1 : 0;
+        const discA = Number(a.product.originalPrice || 0) > Number(a.product.price || 0) ? 1 : 0;
+        const discB = Number(b.product.originalPrice || 0) > Number(b.product.price || 0) ? 1 : 0;
         return discB - discA;
       });
     }
-
     return { feedEntries: mixedEntries, isFallbackNearbyResult: fallbackUsed };
   }, [shops, parsedSearch.itemTerm, parsedSearch.locationTerm, selectedCommodity, sortBy, feedSeed]);
 
@@ -447,7 +386,6 @@ export default function BuyerWorkspace({
         if (match) list.push({ shop: s, product: p });
       });
     });
-
     const shuffled = seededShuffle(list, reelsSeed);
     if (focusedReelProdId) {
       const idx = shuffled.findIndex((r) => r.product.id === focusedReelProdId);
@@ -462,76 +400,55 @@ export default function BuyerWorkspace({
   const handleEnquireSingleProduct = (shop, product, chosenVariant = null) => {
     const labelName = chosenVariant ? `${product.name} (${chosenVariant.size})` : product.name;
     const labelPrice = chosenVariant ? chosenVariant.price : product.price;
-
-    if (
-      isGuest &&
-      onRequireAuth &&
-      !onRequireAuth(`enquire about ${labelName} from ${shop.name}`)
-    ) {
-      return;
-    }
+    if (isGuest && onRequireAuth && !onRequireAuth(`enquire about ${labelName} from ${shop.name}`)) return;
+    const privateKey = `${shop.id}::${buyerId || 'guest'}`;
     setViewingShopProfileId(null);
     setActiveShopId(shop.id);
-    setChatText(
-      `Hi ${shop.name}! Is "${labelName}" (Listed at ${formatKES(
-        labelPrice
-      )}) still available? What is your best discounted price?`
+    onSendChat(
+      privateKey,
+      `Hi ${shop.name}! Is "${labelName}" (Listed at ${formatKES(labelPrice)}) still available? What is your best price?`
     );
     setTab('inbox');
   };
 
   const handleEnquireService = (srv, off) => {
-    if (
-      isGuest &&
-      onRequireAuth &&
-      !onRequireAuth(`enquire about ${off.name} from ${srv.name}`)
-    ) {
-      return;
-    }
+    if (isGuest && onRequireAuth && !onRequireAuth(`enquire about ${off.name} from ${srv.name}`)) return;
+    const privateKey = `${srv.id}::${buyerId || 'guest'}`;
     setActiveShopId(srv.id);
-    setChatText(
-      `Hi ${srv.name}! I'd like to enquire/bargain for "${off.name}" (Listed at ${formatKES(
-        off.price
-      )}). Is it available? What is your best price?`
+    onSendChat(
+      privateKey,
+      `Hi ${srv.name}! I'd like to enquire/bargain for "${off.name}" (${formatKES(off.price)}). Is it available?`
     );
     setTab('inbox');
   };
 
   const handleSendCartCatalogue = () => {
-    if (isGuest && onRequireAuth && !onRequireAuth('send your cart and bargain prices')) {
-      return;
-    }
+    if (isGuest && onRequireAuth && !onRequireAuth('send your cart and bargain prices')) return;
     if (cartItems.length === 0) {
-      notify('Your cart is empty! Add products to your cart first.');
+      notify('Your cart is empty! Add products first.');
       return;
     }
     if (shopForOther && (!recipientName.trim() || !recipientPhone.trim() || !recipientLocation.trim())) {
-      notify('Please enter the recipient name, phone number, and delivery location.');
+      notify('Enter recipient name, phone number, and delivery location.');
       return;
     }
     const targetShopId = cartItems[0].shopId || currentShop?.id;
     if (!targetShopId) return;
-
+    const privateKey = `${targetShopId}::${buyerId || 'guest'}`;
     const proposedOffer = Number(offerPriceInput || 0);
     const itemsListText = cartItems.map((it) => `${it.qty}x ${it.name}`).join(', ');
     const contactPhone = shopForOther ? recipientPhone.trim() : arrivalCallPhone || buyerPhone;
-
     const recipientText = shopForOther
-      ? ` • 🎁 SHOPPING FOR: ${recipientName.trim()} (${recipientPhone.trim()}) • Location: ${recipientLocation.trim()}${
+      ? ` • GIFT FOR: ${recipientName.trim()} (${recipientPhone.trim()}) • Location: ${recipientLocation.trim()}${
           recipientNote.trim() ? ` • Note: ${recipientNote.trim()}` : ''
         }`
       : '';
-
     const offerText =
       proposedOffer > 0
-        ? `Hi! I'd like to order: ${itemsListText} (Listed: ${formatKES(
-            cartSubtotal
-          )}). My proposed offer price is ${formatKES(proposedOffer)}. Call: ${contactPhone}${recipientText}`
-        : `Hi! Here is my Cart Catalogue (${itemsListText}) — Listed Subtotal: ${formatKES(
-            cartSubtotal
-          )}. Let's discuss the best price! Call: ${contactPhone}${recipientText}`;
+        ? `Hi! I'd like to order: ${itemsListText} (Listed: ${formatKES(cartSubtotal)}). My offer: ${formatKES(proposedOffer)}. Call: ${contactPhone}${recipientText}`
+        : `Hi! Here is my Cart (${itemsListText}) — Subtotal: ${formatKES(cartSubtotal)}. Call: ${contactPhone}${recipientText}`;
 
-    onSendChat(targetShopId, {
+    onSendChat(privateKey, {
       type: 'cart_catalogue',
       buyerName,
       arrivalPhone: contactPhone,
@@ -540,12 +457,7 @@ export default function BuyerWorkspace({
       recipientName: shopForOther ? recipientName.trim() : buyerName,
       recipientPhone: contactPhone,
       recipientLocation: shopForOther ? recipientLocation.trim() : '',
-      items: cartItems.map((it) => ({
-        id: it.id,
-        name: it.name,
-        qty: it.qty,
-        lineTotal: it.lineTotal
-      })),
+      items: cartItems.map((it) => ({ id: it.id, name: it.name, qty: it.qty, lineTotal: it.lineTotal })),
       subtotal: cartSubtotal,
       text: offerText
     });
@@ -553,11 +465,7 @@ export default function BuyerWorkspace({
     setActiveShopId(targetShopId);
     setOfferPriceInput('');
     setTab('inbox');
-    notify(
-      shopForOther
-        ? `Cart sent for ${recipientName.trim()}! Seller can now share a payment link.`
-        : 'Cart Catalogue & price offer sent to Shop Chat!'
-    );
+    notify('Cart sent privately to shop chat!');
   };
 
   const profiledShop = shops.find((s) => s.id === viewingShopProfileId) || null;
@@ -581,206 +489,136 @@ export default function BuyerWorkspace({
     return (
       <div
         key={`${shop.id}-${p.id}`}
-        className="border border-emerald-900/15 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-emerald-700 hover:shadow-md transition bg-white"
+        className="border border-[#3b7a1f]/20 rounded-xl sm:rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#3b7a1f] hover:shadow-md transition bg-white"
       >
         <div>
           {showShopHeader && (
             <button
               type="button"
               onClick={() => setViewingShopProfileId(shop.id)}
-              className="w-full px-3 py-2 bg-emerald-50/70 hover:bg-emerald-100/70 border-b border-emerald-100 flex items-center justify-between gap-2 text-left group cursor-pointer transition"
-              title={`Tap to view more about ${shop.name}`}
+              className="w-full px-1.5 sm:px-3 py-1.5 sm:py-2 bg-[#f4f9f1] hover:bg-[#e8f4e2] border-b border-[#3b7a1f]/15 flex items-center justify-between gap-1 text-left group cursor-pointer transition"
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1 sm:gap-2 min-w-0">
                 {shop.avatar ? (
                   <img
                     src={shop.avatar}
                     alt={shop.name}
-                    className="w-7 h-7 rounded-lg object-cover border border-emerald-200 shrink-0"
+                    className="w-5 h-5 sm:w-7 sm:h-7 rounded-full object-cover border border-[#3b7a1f]/30 shrink-0"
                   />
                 ) : (
-                  <div className="w-7 h-7 rounded-lg bg-[#1b4d3e] text-white flex items-center justify-center text-[10px] font-extrabold shrink-0">
-                    {shop.name.slice(0, 2).toUpperCase()}
+                  <div className="w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-[#3b7a1f] text-white flex items-center justify-center text-[8px] sm:text-[10px] font-extrabold shrink-0">
+                    {(shop.name || 'SH').slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-[11px] font-extrabold text-emerald-950 truncate group-hover:underline">
+                  <div className="flex items-center gap-0.5 flex-wrap">
+                    <span className="text-[9px] sm:text-[11px] font-extrabold text-[#255213] truncate group-hover:underline">
                       {shop.name}
                     </span>
                     {shop.kycVerified ? (
-                      <Sparkles
-                        className="w-3 h-3 text-emerald-700 shrink-0"
-                        title="Pro Verified Seller"
-                      />
+                      <Sparkles className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#3b7a1f] shrink-0" />
                     ) : (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[8px] font-extrabold shrink-0">
+                      <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[8px] font-extrabold shrink-0">
                         Unverified Seller
                       </span>
                     )}
                   </div>
-                  <div className="text-[9px] text-emerald-800/70 truncate">
+                  <div className="hidden sm:block text-[9px] text-[#3b7a1f]/80 truncate">
                     {shop.area || shop.pinnedAddress} • ★ {Number(shop.rating || 5).toFixed(1)}
                   </div>
                 </div>
               </div>
-
-              <span className="text-[10px] font-extrabold text-[#1b4d3e] group-hover:translate-x-0.5 transition shrink-0">
-                View Shop →
+              <span className="hidden sm:inline text-[10px] font-extrabold text-[#3b7a1f] shrink-0">
+                Shop →
               </span>
             </button>
           )}
 
           {displayImage && (
-            <div className="w-full h-52 bg-white border-b border-emerald-50 flex items-center justify-center p-2 relative">
+            <div className="w-full h-24 sm:h-48 lg:h-52 bg-white border-b border-[#e8f4e2] flex items-center justify-center p-1 sm:p-2 relative">
               {hasDiscount && (
-                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#1b4d3e] text-white text-[10px] font-extrabold shadow-xs">
+                <span className="absolute top-1 left-1 px-1 sm:px-2 py-0.5 rounded bg-[#3b7a1f] text-white text-[8px] sm:text-[10px] font-extrabold">
                   {p.discountLabel ||
-                    `SAVE ${Math.round(
-                      ((Number(displayOriginalPrice) - Number(displayPrice)) /
-                        Number(displayOriginalPrice)) *
-                        100
-                    )}%`}
+                    `-${Math.round(((Number(displayOriginalPrice) - Number(displayPrice)) / Number(displayOriginalPrice)) * 100)}%`}
                 </span>
               )}
-              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-[9px] font-extrabold">
+              <span className="hidden sm:inline absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#e8f4e2] border border-[#3b7a1f]/20 text-[#255213] text-[9px] font-extrabold">
                 {sectionName}
               </span>
               <img
                 src={displayImage}
                 alt={activeTier ? `${p.name} - ${activeTier.size}` : p.name}
-                className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg transition-all ${
+                className={`max-h-full max-w-full w-auto h-auto object-contain rounded-lg ${
                   st.out ? 'opacity-50 grayscale' : ''
                 }`}
               />
             </div>
           )}
 
-          <div className="p-3.5 space-y-1.5">
-            <div className="flex justify-between items-center text-[10px] gap-1">
+          <div className="p-1.5 sm:p-3.5 space-y-1">
+            <div className="hidden sm:flex justify-between items-center text-[10px] gap-1">
               <span className={st.cls}>{st.text}</span>
-              {locationTag ? (
-                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 font-bold truncate">
+              {locationTag && (
+                <span className="px-1.5 py-0.5 rounded bg-[#e8f4e2] text-[#255213] font-bold truncate">
                   {locationTag}
                 </span>
-              ) : (
-                !displayImage && (
-                  <span className="text-emerald-800/70 font-bold">{sectionName}</span>
-                )
               )}
             </div>
 
-            <h4 className="text-xs font-extrabold text-emerald-950">{p.name}</h4>
+            <h4 className="text-[10px] sm:text-xs font-extrabold text-slate-900 line-clamp-2 leading-tight">
+              {p.name}
+            </h4>
 
-            <div className="flex flex-wrap items-baseline gap-1.5">
-              <span className="text-base font-extrabold text-[#1b4d3e]">
+            <div className="flex flex-wrap items-baseline gap-1">
+              <span className="text-[11px] sm:text-base font-extrabold text-[#3b7a1f]">
                 {formatKES(displayPrice)}
               </span>
               {hasDiscount && (
-                <span className="text-xs font-bold line-through text-slate-400">
+                <span className="text-[9px] sm:text-xs font-bold line-through text-slate-400">
                   {formatKES(displayOriginalPrice)}
                 </span>
               )}
-              {activeTier && tiers.length > 1 && (
-                <span className="text-[11px] font-bold text-emerald-700">({activeTier.size})</span>
-              )}
             </div>
-
-            {hasDiscount && (p.discountReason || p.discountEndsAt) && (
-              <div className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-950">
-                {p.discountReason || 'Special Discount'}
-                {p.discountEndsAt ? ` • ${p.discountEndsAt}` : ''}
-              </div>
-            )}
-
-            {tiers.length > 1 && (
-              <div className="pt-1 space-y-1">
-                <div className="text-[10px] font-bold text-emerald-900/70">Select Pack / Size:</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {tiers.map((t, idx) => {
-                    const isSelected = activeTierIdx === idx;
-                    return (
-                      <button
-                        key={`${p.id}-opt-${idx}`}
-                        type="button"
-                        onClick={() =>
-                          setSelectedTierByProd((prev) => ({
-                            ...prev,
-                            [p.id]: idx
-                          }))
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
-                          isSelected
-                            ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
-                            : 'bg-white text-emerald-950 border-emerald-300 hover:bg-emerald-50'
-                        }`}
-                      >
-                        {t.image && (
-                          <img
-                            src={t.image}
-                            alt={t.size}
-                            className="w-4 h-4 rounded-xs object-contain bg-white"
-                          />
-                        )}
-                        <span>
-                          {t.size} • {formatKES(t.price)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
-        <div className="p-3 pt-0 space-y-1.5">
-          <div className="grid grid-cols-2 gap-1.5">
+        <div className="p-1.5 sm:p-3 pt-0 space-y-1">
+          <div className="grid grid-cols-2 gap-1">
             <button
               type="button"
               disabled={st.out}
               onClick={() => {
-                if (isGuest && onRequireAuth && !onRequireAuth(`add ${p.name} to your cart`)) {
-                  return;
-                }
+                if (isGuest && onRequireAuth && !onRequireAuth(`add ${p.name} to cart`)) return;
                 onUpdateCart(cartTargetKey, 1);
-                const addedLabel = activeTier ? `${p.name} (${activeTier.size})` : p.name;
-                notify(`Added ${addedLabel} to Cart (${totalCartCount + 1} items).`);
+                notify(`Added ${p.name} to Cart.`);
               }}
-              className="py-2 rounded-lg border border-emerald-700/40 text-[#1b4d3e] hover:bg-emerald-50 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+              className="py-1.5 sm:py-2 rounded-lg border border-[#3b7a1f]/40 text-[#3b7a1f] hover:bg-[#e8f4e2] text-[9px] sm:text-[11px] font-bold disabled:opacity-40 cursor-pointer"
             >
-              {st.out ? 'Out of Stock' : '+ Add Cart'}
+              {st.out ? 'Out' : '+ Cart'}
             </button>
             <button
               type="button"
               onClick={() =>
                 handleEnquireSingleProduct(shop, p, tiers.length > 1 ? activeTier : null)
               }
-              className="py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border border-emerald-300 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
+              className="py-1.5 sm:py-2 rounded-lg bg-[#e8f4e2] hover:bg-[#d6ebc9] text-[#255213] border border-[#3b7a1f]/30 text-[9px] sm:text-[11px] font-extrabold flex items-center justify-center gap-0.5 cursor-pointer"
             >
-              <Tag className="w-3 h-3" /> Enquire / Offer
+              <Tag className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> Chat
             </button>
           </div>
-          {p.videoUrl && (
-            <button
-              type="button"
-              onClick={() => {
-                setFocusedReelProdId(p.id);
-                setReelsSearch('');
-                setTab('reels');
-              }}
-              className="w-full py-2 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+          {shop.ownerPhone && (
+            <a
+              href={`tel:${shop.ownerPhone}`}
+              className="w-full py-1 sm:py-1.5 rounded-lg bg-[#f4f9f1] hover:bg-[#e8f4e2] text-[#255213] border border-[#3b7a1f]/25 text-[9px] sm:text-[10px] font-extrabold flex items-center justify-center gap-1"
             >
-              ▶ See How-to-Use Video
-            </button>
+              <PhoneCall className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> Call
+            </a>
           )}
           <button
             type="button"
             disabled={st.out}
             onClick={() => {
-              if (isGuest && onRequireAuth && !onRequireAuth(`purchase ${p.name}`)) {
-                return;
-              }
+              if (isGuest && onRequireAuth && !onRequireAuth(`buy ${p.name}`)) return;
               setViewingShopProfileId(null);
               onOpenCheckout({
                 type: 'direct',
@@ -792,10 +630,9 @@ export default function BuyerWorkspace({
                 qty: 1
               });
             }}
-            className="w-full py-2.5 rounded-lg bg-[#1b4d3e] hover:bg-emerald-800 text-white text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
+            className="w-full py-1.5 sm:py-2.5 rounded-lg bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-[9px] sm:text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
           >
-            Buy {activeTier && tiers.length > 1 ? activeTier.size : 'Direct'} (
-            {formatKES(displayPrice)})
+            Buy {formatKES(displayPrice)}
           </button>
         </div>
       </div>
@@ -803,137 +640,104 @@ export default function BuyerWorkspace({
   };
 
   return (
-    <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
+    <main className="flex-1 max-w-7xl w-full mx-auto px-2 sm:px-6 py-4 space-y-4">
       {isGuest && (
-        <div className="bg-[#1b4d3e] text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
-          <div>
-            <span className="font-extrabold">
-              Welcome to Smart Trolley Marketplace!
-            </span>{' '}
-            <span className="text-emerald-100">
-              Shop for yourself or send to family &amp; friends with 6-hour M-Pesa Escrow.
-            </span>
+        <div className="bg-[#3b7a1f] text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
+          <div className="font-extrabold">
+            Welcome to SMART Trolley! Browse shops &amp; services across Kenya.
           </div>
           <button
             type="button"
-            onClick={() => onRequireAuth && onRequireAuth('enquire, bargain, and buy')}
-            className="px-4 py-2 rounded-xl bg-white hover:bg-emerald-50 text-[#1b4d3e] font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
+            onClick={() => onRequireAuth && onRequireAuth('chat, bargain, and buy')}
+            className="px-4 py-2 rounded-xl bg-white hover:bg-[#e8f4e2] text-[#255213] font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
           >
-            <UserPlus className="w-4 h-4" />
-            Create Free Buyer Account / Sign In
+            <UserPlus className="w-4 h-4" /> Login / Register
           </button>
         </div>
       )}
 
-      {/* Top Buyer Navigation Bar — Jungle Green & White */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-emerald-900/15 shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2 rounded-2xl border border-[#3b7a1f]/20 shadow-2xs">
         <div className="flex flex-wrap gap-1.5">
           {[
-            ['market', 'Discover Products'],
-            ['services', 'Services & Hotels'],
+            ['market', 'Products'],
+            ['services', 'Services'],
             ['reels', '▶ Reels'],
-            ['cart', `Cart & Bargain (${totalCartCount})`],
-            ['inbox', 'Enquiries & Chat'],
-            ['orders', `My Escrow Orders (${orders.length})`],
+            ['cart', `Cart (${totalCartCount})`],
+            ['inbox', 'Chats'],
+            ['orders', `Orders (${orders.length})`],
             ['wallet', `Wallet (${formatKES(walletBalance)})`]
           ].map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => handleSelectTab(id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${
+              className={`px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${
                 tab === id
-                  ? 'bg-[#1b4d3e] text-white shadow-xs'
-                  : 'text-emerald-950 hover:bg-emerald-50'
+                  ? 'bg-[#3b7a1f] text-white shadow-xs'
+                  : 'text-[#255213] hover:bg-[#e8f4e2]'
               }`}
             >
               {label}
             </button>
           ))}
         </div>
-        <span className="text-[11px] font-bold text-[#1b4d3e] px-2 flex items-center gap-1">
-          <ShieldCheck className="w-3.5 h-3.5" /> 6-Hour Escrow Buyer Protection
-        </span>
       </div>
 
-      {/* SERVICES & HOTELS TAB */}
       {tab === 'services' && (
         <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-2xl border border-emerald-900/15 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="bg-white p-3.5 rounded-2xl border border-[#3b7a1f]/20 flex flex-wrap items-center justify-between gap-2.5">
             <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-emerald-700 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#3b7a1f] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 value={servicesSearch}
                 onChange={(e) => setServicesSearch(e.target.value)}
-                placeholder='Search services, hotels, salons, menus e.g. "hotel", "braids", "restaurant"...'
-                className="w-full pl-9 pr-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
+                placeholder="Search services, hotels, salons, menus..."
+                className="w-full pl-9 pr-3.5 py-2 text-xs border border-[#3b7a1f]/25 rounded-xl font-medium"
               />
             </div>
             <a
               href="?portal=seller"
-              className="px-4 py-2 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-xs font-extrabold flex items-center gap-1.5"
             >
-              <Briefcase className="w-3.5 h-3.5" /> List Your Service / Hotel
+              <Briefcase className="w-3.5 h-3.5" /> List Service
             </a>
           </div>
-
           {filteredServices.length === 0 ? (
-            <div className="bg-white rounded-2xl border p-10 text-center text-xs text-emerald-900/70">
-              No services or hotels matched yet. Service providers can register via the Seller portal!
+            <div className="bg-white rounded-2xl border border-[#3b7a1f]/20 p-10 text-center text-xs text-slate-500">
+              No services or hotels listed yet.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredServices.map((srv) => (
-                <div
-                  key={srv.id}
-                  className="bg-white rounded-2xl border border-emerald-900/15 overflow-hidden flex flex-col justify-between shadow-2xs"
-                >
-                  <div className="p-3.5 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between gap-2">
+                <div key={srv.id} className="bg-white rounded-2xl border border-[#3b7a1f]/20 overflow-hidden flex flex-col">
+                  <div className="p-3.5 bg-[#f4f9f1] border-b border-[#3b7a1f]/15 flex items-center justify-between">
                     <div>
-                      <div className="font-extrabold text-xs text-emerald-950">{srv.name}</div>
-                      <div className="text-[10px] text-emerald-800/70 flex items-center gap-1">
+                      <div className="font-extrabold text-xs text-[#255213]">{srv.name}</div>
+                      <div className="text-[10px] text-[#3b7a1f] flex items-center gap-1">
                         <MapPin className="w-3 h-3" /> {srv.area}
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full bg-[#1b4d3e] text-white text-[9px] font-extrabold uppercase">
-                      {(srv.providerType || 'service').replace('_', ' ')}
-                    </span>
                   </div>
-                  <div className="p-3.5 space-y-2.5 flex-1">
+                  <div className="p-3.5 space-y-2">
                     {(srv.offerings || []).map((off) => (
-                      <div
-                        key={off.id}
-                        className="p-2.5 rounded-xl border border-emerald-200 bg-white space-y-2"
-                      >
-                        {off.image && (
-                          <img
-                            src={off.image}
-                            alt={off.name}
-                            className="w-full h-36 object-cover rounded-lg"
-                          />
-                        )}
-                        <div className="flex justify-between gap-2">
-                          <span className="font-extrabold text-xs text-emerald-950">{off.name}</span>
-                          <span className="font-extrabold text-xs text-[#1b4d3e] shrink-0">
-                            {formatKES(off.price)}
-                          </span>
+                      <div key={off.id} className="p-2.5 rounded-xl border border-[#3b7a1f]/20 space-y-2">
+                        <div className="flex justify-between">
+                          <span className="font-extrabold text-xs">{off.name}</span>
+                          <span className="font-extrabold text-xs text-[#3b7a1f]">{formatKES(off.price)}</span>
                         </div>
-                        {off.description && (
-                          <p className="text-[11px] text-emerald-900/70">{off.description}</p>
-                        )}
                         <div className="grid grid-cols-2 gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleEnquireService(srv, off)}
-                            className="py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-emerald-300 text-[11px] font-extrabold cursor-pointer"
+                            className="py-1.5 rounded-lg bg-[#e8f4e2] text-[#255213] text-[11px] font-extrabold cursor-pointer"
                           >
-                            Enquire / Bargain
+                            Chat
                           </button>
                           <a
                             href={srv.phone ? `tel:${srv.phone}` : '#'}
-                            className="py-2 rounded-lg bg-[#1b4d3e] hover:bg-emerald-800 text-white text-[11px] font-extrabold text-center flex items-center justify-center gap-1"
+                            className="py-1.5 rounded-lg bg-[#3b7a1f] text-white text-[11px] font-extrabold text-center"
                           >
-                            <PhoneCall className="w-3 h-3" /> Call Provider
+                            Call
                           </a>
                         </div>
                       </div>
@@ -946,101 +750,17 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* REELS TAB */}
       {tab === 'reels' && (
         <div className="space-y-3">
-          <div className="bg-white p-3 rounded-2xl border border-emerald-900/15 flex flex-wrap items-center gap-2">
-            <input
-              value={reelsSearch}
-              onChange={(e) => {
-                setFocusedReelProdId(null);
-                setReelsSearch(e.target.value);
-              }}
-              placeholder='Search reels e.g. "how to connect a tv", "rice"...'
-              className="flex-1 min-w-[200px] px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setFocusedReelProdId(null);
-                setReelsSeed(Math.floor(100000 + Math.random() * 899999));
-              }}
-              className="px-3.5 py-2 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-            >
-              <Shuffle className="w-3.5 h-3.5" /> Shuffle Reels
-            </button>
-          </div>
-
           {reelEntries.length === 0 ? (
-            <div className="bg-[#1b4d3e] text-white rounded-2xl p-12 text-center text-xs space-y-2">
-              <div className="font-extrabold text-sm">No product videos found yet.</div>
-              <p className="text-emerald-100">
-                Try clearing your search or check back as shops upload how-to-use reels.
-              </p>
+            <div className="bg-[#255213] text-white rounded-2xl p-12 text-center text-xs">
+              No product videos uploaded yet.
             </div>
           ) : (
-            <div className="max-w-md mx-auto h-[72vh] overflow-y-auto snap-y snap-mandatory rounded-3xl bg-black border border-emerald-900 shadow-2xl">
+            <div className="max-w-md mx-auto h-[72vh] overflow-y-auto snap-y snap-mandatory rounded-3xl bg-black border border-[#3b7a1f]">
               {reelEntries.map(({ shop, product }) => (
-                <div
-                  key={`reel-${shop.id}-${product.id}`}
-                  className="relative w-full h-[72vh] snap-start flex items-center justify-center bg-black overflow-hidden"
-                >
-                  <video
-                    src={product.videoUrl}
-                    controls
-                    loop
-                    playsInline
-                    className="w-full h-full object-contain bg-black"
-                  />
-
-                  <div className="absolute bottom-14 left-3 right-3 p-3.5 rounded-2xl bg-[#1b4d3e]/90 backdrop-blur-md border border-white/20 text-white space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setViewingShopProfileId(shop.id)}
-                        className="text-[11px] font-extrabold text-emerald-100 hover:underline truncate cursor-pointer"
-                      >
-                        {shop.name} • {shop.area}
-                      </button>
-                      <span className="text-xs font-extrabold text-white shrink-0">
-                        {formatKES(product.price)}
-                      </span>
-                    </div>
-                    <div className="text-xs font-extrabold">{product.name}</div>
-                    <div className="grid grid-cols-3 gap-1.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearch(product.name);
-                          setTab('market');
-                        }}
-                        className="py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold cursor-pointer"
-                      >
-                        View Product
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isGuest && onRequireAuth && !onRequireAuth(`add ${product.name} to cart`)) return;
-                          onUpdateCart(product.id, 1);
-                          notify(`Added ${product.name} to Cart.`);
-                        }}
-                        className="py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[10px] font-extrabold cursor-pointer"
-                      >
-                        + Cart
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isGuest && onRequireAuth && !onRequireAuth(`buy ${product.name}`)) return;
-                          onOpenCheckout({ type: 'direct', shopId: shop.id, productId: product.id, qty: 1 });
-                        }}
-                        className="py-2 rounded-xl bg-white hover:bg-emerald-50 text-[#1b4d3e] text-[10px] font-extrabold cursor-pointer"
-                      >
-                        Buy Now
-                      </button>
-                    </div>
-                  </div>
+                <div key={product.id} className="relative w-full h-[72vh] snap-start flex items-center justify-center bg-black">
+                  <video src={product.videoUrl} controls loop playsInline className="w-full h-full object-contain" />
                 </div>
               ))}
             </div>
@@ -1048,103 +768,63 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: DISCOVERY FEED */}
       {tab === 'market' && (
-        <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-2xl border border-emerald-900/15 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="space-y-3">
+          <div className="bg-white p-3 rounded-2xl border border-[#3b7a1f]/20 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder='Search e.g. "rice around kasarani", "beans", "tissue papers", or shop name...'
-                className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
+                placeholder='Search "rice around kasarani", "beans", "shoes"...'
+                className="flex-1 min-w-[180px] px-3.5 py-2 text-xs border border-[#3b7a1f]/25 rounded-xl font-medium"
               />
-
-              <div className="flex flex-wrap items-center gap-2">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#1b4d3e]" />
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
-                  className="px-3 py-2 text-xs border border-emerald-200 rounded-xl font-bold bg-emerald-50/50 text-emerald-950"
-                >
-                  <option value="random_mix">Feed: Dynamic Multi-Shop Mix</option>
-                  <option value="discounts">Discounts First</option>
-                  <option value="price_asc">Price: Lowest to Highest</option>
-                  <option value="price_desc">Price: Highest to Lowest</option>
-                  <option value="verified">Pro Verified Shops Only</option>
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSortBy('random_mix');
-                    setFeedSeed(Math.floor(100000 + Math.random() * 899999));
-                  }}
-                  className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-emerald-300 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-                >
-                  <Shuffle className="w-3.5 h-3.5" /> Shuffle Feed
-                </button>
-              </div>
-
+              <button
+                type="button"
+                onClick={() => {
+                  setSortBy('random_mix');
+                  setFeedSeed(Math.floor(100000 + Math.random() * 899999));
+                }}
+                className="px-3 py-2 rounded-xl bg-[#e8f4e2] text-[#255213] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+              >
+                <Shuffle className="w-3.5 h-3.5" /> Shuffle
+              </button>
               {totalCartCount > 0 && (
                 <button
                   type="button"
                   onClick={() => handleSelectTab('cart')}
-                  className="px-4 py-2 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
                 >
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                  Cart &amp; Bargain ({totalCartCount} • {formatKES(cartSubtotal)})
+                  <ShoppingBag className="w-3.5 h-3.5" /> {totalCartCount}
                 </button>
               )}
             </div>
 
             {commodityCategories.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-emerald-100">
-                <span className="text-[10px] font-extrabold uppercase text-emerald-800/70 mr-1">
-                  Categories:
-                </span>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#e8f4e2]">
                 {commodityCategories.map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCommodity(cat)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold cursor-pointer ${
                       selectedCommodity === cat
-                        ? 'bg-[#1b4d3e] text-white'
-                        : 'bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
+                        ? 'bg-[#3b7a1f] text-white'
+                        : 'bg-[#e8f4e2] text-[#255213]'
                     }`}
                   >
-                    {cat === 'ALL' ? 'All Products' : cat}
+                    {cat === 'ALL' ? 'All' : cat}
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {isFallbackNearbyResult && parsedSearch.locationTerm && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                No shop directly inside{' '}
-                <strong className="capitalize">{parsedSearch.locationTerm}</strong> has{' '}
-                <strong>&ldquo;{parsedSearch.itemTerm}&rdquo;</strong> listed yet — showing{' '}
-                <strong>{feedEntries.length} products from nearby shops</strong> that deliver there!
-              </div>
-              <button
-                type="button"
-                onClick={() => setSearch(parsedSearch.itemTerm)}
-                className="px-3 py-1 rounded-lg bg-[#1b4d3e] text-white font-extrabold cursor-pointer"
-              >
-                Show All Locations
-              </button>
-            </div>
-          )}
-
           {feedEntries.length === 0 ? (
-            <div className="bg-white rounded-2xl border p-10 text-center text-xs text-emerald-900/60">
-              No matching products found yet. Try clearing your search or category filter.
+            <div className="bg-white rounded-2xl border border-[#3b7a1f]/20 p-10 text-center text-xs text-slate-500">
+              No matching products found yet.
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-1.5 sm:gap-4">
               {feedEntries.map(({ shop, product, commodityGroup, locationTag }) =>
                 renderProductCard(shop, product, commodityGroup, {
                   showShopHeader: true,
@@ -1156,73 +836,33 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* SHOP PROFILE MODAL */}
       {profiledShop && (
-        <div className="fixed inset-0 z-50 bg-black/75 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-emerald-900/20">
-            <div className="p-4 sm:p-5 bg-[#1b4d3e] text-white flex items-start justify-between gap-4 shrink-0">
-              <div className="flex items-center gap-3.5">
-                {profiledShop.avatar ? (
-                  <img
-                    src={profiledShop.avatar}
-                    alt={profiledShop.name}
-                    className="w-16 h-16 rounded-2xl object-cover border-2 border-white shrink-0"
-                  />
-                ) : (
-                  <div className="w-16 h-16 rounded-2xl bg-white text-[#1b4d3e] flex items-center justify-center text-lg font-extrabold shrink-0">
-                    {profiledShop.name.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-extrabold">{profiledShop.name}</h2>
-                    {profiledShop.kycVerified ? (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-white text-[#1b4d3e]">
-                        PRO VERIFIED
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-300 text-amber-950">
-                        Unverified Seller
-                      </span>
-                    )}
-                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-900 text-white">
-                      ★ {Number(profiledShop.rating || 5).toFixed(1)}
-                    </span>
-                  </div>
-                  <p className="text-xs text-emerald-100 mt-1 flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    {profiledShop.pinnedAddress} ({profiledShop.area})
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setViewingShopProfileId(null)}
-                className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-              >
+        <div className="fixed inset-0 z-50 bg-black/75 overflow-y-auto flex items-center justify-center p-3">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden border border-[#3b7a1f]/30">
+            <div className="p-4 bg-[#3b7a1f] text-white flex items-center justify-between">
+              <div className="font-extrabold text-sm">{profiledShop.name}</div>
+              <button type="button" onClick={() => setViewingShopProfileId(null)} className="cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                  <div className="text-[10px] font-extrabold uppercase text-emerald-800 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" /> Operating Hours
-                  </div>
-                  <div className="font-extrabold text-emerald-950 mt-0.5">
-                    {getShopScheduleBadge(profiledShop).label}
-                  </div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                  <div className="text-[10px] font-extrabold uppercase text-emerald-800">
-                    Escrow &amp; Delivery
-                  </div>
-                  <div className="font-extrabold text-[#1b4d3e] mt-0.5">
-                    6-Hour M-Pesa Escrow Supported
-                  </div>
-                </div>
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[#255213] flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" /> {getShopScheduleBadge(profiledShop).label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewingShopProfileId(null);
+                    setActiveShopId(profiledShop.id);
+                    setTab('inbox');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#3b7a1f] text-white font-extrabold flex items-center gap-1 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" /> Message
+                </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-3 md:grid-cols-3 lg:grid-cols-4 gap-1.5 sm:gap-4">
                 {(profiledShop.products || []).map((p) =>
                   renderProductCard(profiledShop, p, resolveBuyerProductGroup(p), {
                     showShopHeader: false
@@ -1234,490 +874,128 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 2: CART & SHOP FOR OTHER PEOPLE */}
       {tab === 'cart' && (
-        <div className="bg-white rounded-2xl border border-emerald-900/15 p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 pb-3">
-            <div>
-              <h2 className="text-base font-extrabold text-emerald-950">
-                Your Cart ({totalCartCount} items • Listed Subtotal: {formatKES(cartSubtotal)})
-              </h2>
-              <p className="text-[11px] text-emerald-800/70">
-                Shop for yourself or send to someone else by adding their name, phone number, and location below.
-              </p>
-            </div>
-          </div>
-
+        <div className="bg-white rounded-2xl border border-[#3b7a1f]/20 p-4 space-y-4">
+          <h2 className="text-base font-extrabold text-[#255213]">
+            Cart ({totalCartCount} • {formatKES(cartSubtotal)})
+          </h2>
           {cartItems.length === 0 ? (
-            <p className="text-xs text-emerald-900/60 py-6 text-center">Your cart is empty.</p>
+            <p className="text-xs text-slate-500 py-6 text-center">Your cart is empty.</p>
           ) : (
             <>
-              <div className="divide-y divide-emerald-100">
+              <div className="divide-y divide-[#e8f4e2]">
                 {cartItems.map((it) => (
-                  <div key={it.cartKey} className="py-3 flex items-center justify-between text-xs">
+                  <div key={it.cartKey} className="py-2.5 flex items-center justify-between text-xs">
                     <div>
-                      <div className="font-extrabold text-emerald-950">{it.name}</div>
-                      <div className="text-emerald-800/70">
-                        {it.shopName} • {formatKES(it.price)} each
-                      </div>
+                      <div className="font-extrabold">{it.name}</div>
+                      <div className="text-[#3b7a1f]">{formatKES(it.price)}</div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateCart(it.cartKey, -1)}
-                        className="w-7 h-7 rounded-lg border border-emerald-300 text-[#1b4d3e] font-bold cursor-pointer"
-                      >
-                        -
-                      </button>
-                      <span className="font-extrabold w-5 text-center text-emerald-950">{it.qty}</span>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateCart(it.cartKey, 1)}
-                        className="w-7 h-7 rounded-lg border border-emerald-300 text-[#1b4d3e] font-bold cursor-pointer"
-                      >
-                        +
-                      </button>
-                      <span className="font-extrabold w-24 text-right text-[#1b4d3e]">
-                        {formatKES(it.lineTotal)}
-                      </span>
+                      <button type="button" onClick={() => onUpdateCart(it.cartKey, -1)} className="w-6 h-6 border border-[#3b7a1f]/40 rounded font-bold cursor-pointer">-</button>
+                      <span className="font-extrabold">{it.qty}</span>
+                      <button type="button" onClick={() => onUpdateCart(it.cartKey, 1)} className="w-6 h-6 border border-[#3b7a1f]/40 rounded font-bold cursor-pointer">+</button>
+                      <span className="font-extrabold w-20 text-right text-[#3b7a1f]">{formatKES(it.lineTotal)}</span>
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 space-y-3 text-xs">
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-[#1b4d3e] text-white flex items-center justify-center shrink-0">
-                      <Gift className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <div className="font-extrabold text-emerald-950">
-                        Shopping for Someone Else? (Send to Their Location)
-                      </div>
-                      <div className="text-[10px] text-emerald-800">
-                        Enter the recipient&apos;s name, phone number &amp; location link/address.
-                      </div>
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={shopForOther}
-                    onChange={(e) => setShopForOther(e.target.checked)}
-                    className="w-5 h-5 accent-[#1b4d3e] cursor-pointer"
-                  />
+              <div className="p-3 rounded-xl bg-[#f4f9f1] border border-[#3b7a1f]/25 space-y-2 text-xs">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="font-extrabold text-[#255213] flex items-center gap-1.5">
+                    <Gift className="w-4 h-4 text-[#3b7a1f]" /> Shopping for Someone Else?
+                  </span>
+                  <input type="checkbox" checked={shopForOther} onChange={(e) => setShopForOther(e.target.checked)} className="accent-[#3b7a1f]" />
                 </label>
-
                 {shopForOther && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-emerald-200">
-                    <input
-                      value={recipientName}
-                      onChange={(e) => setRecipientName(e.target.value)}
-                      placeholder="Recipient Full Name *"
-                      className="px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
-                    />
-                    <input
-                      value={recipientPhone}
-                      onChange={(e) => setRecipientPhone(e.target.value)}
-                      placeholder="Recipient Phone Number (+254...) *"
-                      className="px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
-                    />
-                    <input
-                      value={recipientLocation}
-                      onChange={(e) => setRecipientLocation(e.target.value)}
-                      placeholder="Recipient Location / Estate / Google Maps Link *"
-                      className="sm:col-span-2 px-3 py-2 border border-emerald-300 rounded-xl bg-white font-medium"
-                    />
-                    <input
-                      value={recipientNote}
-                      onChange={(e) => setRecipientNote(e.target.value)}
-                      placeholder="Optional Gift / Delivery Note"
-                      className="sm:col-span-2 px-3 py-2 border border-emerald-300 rounded-xl bg-white font-medium"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+                    <input value={recipientName} onChange={(e) => setRecipientName(e.target.value)} placeholder="Recipient Name *" className="px-3 py-2 border rounded-xl bg-white" />
+                    <input value={recipientPhone} onChange={(e) => setRecipientPhone(e.target.value)} placeholder="Recipient Phone *" className="px-3 py-2 border rounded-xl bg-white" />
+                    <input value={recipientLocation} onChange={(e) => setRecipientLocation(e.target.value)} placeholder="Location / Maps Link *" className="sm:col-span-2 px-3 py-2 border rounded-xl bg-white" />
+                    <input value={recipientNote} onChange={(e) => setRecipientNote(e.target.value)} placeholder="Gift Note (optional)" className="sm:col-span-2 px-3 py-2 border rounded-xl bg-white" />
                   </div>
                 )}
               </div>
 
-              <div className="p-4 rounded-2xl bg-white border border-emerald-200 space-y-3 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input
-                    type="number"
-                    value={offerPriceInput}
-                    onChange={(e) => setOfferPriceInput(e.target.value)}
-                    placeholder={`Proposed Offer Price (Listed: ${cartSubtotal})`}
-                    className="px-3 py-2 border border-emerald-300 rounded-xl bg-white font-extrabold"
-                  />
-                  {!shopForOther && (
-                    <input
-                      value={arrivalCallPhone}
-                      onChange={(e) => setArrivalCallPhone(e.target.value)}
-                      placeholder="Phone to Call on Arrival (+2547...)"
-                      className="px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
-                    />
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={handleSendCartCatalogue}
-                    className="flex-1 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-extrabold cursor-pointer"
-                  >
-                    Send Cart &amp; Bargain in Chat
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenCheckout({
-                        type: 'cart',
-                        shopId: cartItems[0]?.shopId || currentShop?.id,
-                        overrideSubtotal: cartSubtotal
-                      })
-                    }
-                    className="flex-1 py-2.5 rounded-xl bg-[#1b4d3e] hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
-                  >
-                    Proceed to Checkout ({formatKES(cartSubtotal)})
-                  </button>
-                </div>
+              <div className="flex gap-2 text-xs">
+                <button type="button" onClick={handleSendCartCatalogue} className="flex-1 py-2.5 rounded-xl bg-[#255213] text-white font-extrabold cursor-pointer">
+                  Send Cart in Chat
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenCheckout({
+                      type: 'cart',
+                      shopId: cartItems[0]?.shopId || currentShop?.id,
+                      overrideSubtotal: cartSubtotal
+                    })
+                  }
+                  className="flex-1 py-2.5 rounded-xl bg-[#3b7a1f] text-white font-extrabold cursor-pointer"
+                >
+                  Checkout
+                </button>
               </div>
             </>
           )}
         </div>
       )}
 
-      {/* TAB 3: CLEAN WHATSAPP-STYLE CHAT WITH PHOTO SENDING & CALLS */}
       {tab === 'inbox' && (
-        <div className="bg-white rounded-2xl border border-emerald-900/20 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[75vh]">
-          <div className="lg:col-span-4 border-r border-emerald-100 flex flex-col bg-white">
-            <div className="p-3 bg-[#1b4d3e] text-white flex items-center justify-between shrink-0">
-              <div className="font-extrabold text-sm flex items-center gap-2">
-                <MessageSquare className="w-4 h-4" /> Chats
-              </div>
-              <span className="text-[10px] font-bold bg-white/20 px-2 py-0.5 rounded-full">
-                {buyerChatThreads.length} shops
-              </span>
-            </div>
-
-            <div className="p-2 border-b border-emerald-100 bg-white">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-emerald-700 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  value={chatSearch}
-                  onChange={(e) => setChatSearch(e.target.value)}
-                  placeholder="Search shops or messages..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-emerald-50/60 border border-emerald-200 rounded-full focus:outline-none focus:border-[#1b4d3e]"
-                />
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto divide-y divide-emerald-50">
-              {buyerChatThreads.map((t) => {
-                const isActive = currentShop?.id === t.shopId;
-                return (
-                  <button
-                    key={t.shopId}
-                    type="button"
-                    onClick={() => setActiveShopId(t.shopId)}
-                    className={`w-full px-3 py-3 text-left flex items-center gap-3 cursor-pointer transition ${
-                      isActive ? 'bg-emerald-50' : 'hover:bg-emerald-50/40'
-                    }`}
-                  >
-                    {t.avatar ? (
-                      <img
-                        src={t.avatar}
-                        alt={t.shopName}
-                        className="w-11 h-11 rounded-full object-cover border border-emerald-200 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-11 h-11 rounded-full bg-[#1b4d3e] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                        {t.shopName.slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-emerald-950 truncate flex items-center gap-1">
-                          {t.shopName}
-                          {t.kycVerified && <UserCheck className="w-3 h-3 text-[#1b4d3e] shrink-0" />}
-                        </span>
-                        <span className="text-[10px] font-semibold text-emerald-800/70 shrink-0">
-                          {t.lastTime}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <p className={`text-[11px] truncate ${t.isTyping ? 'text-[#1b4d3e] font-bold italic' : 'text-emerald-900/70'}`}>
-                          {t.lastText}
-                        </p>
-                        {t.unreadCount > 0 ? (
-                          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b4d3e] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">
-                            {t.unreadCount}
-                          </span>
-                        ) : (
-                          t.hasPendingLink && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-[#1b4d3e] text-[9px] font-extrabold shrink-0">
-                              LINK
-                            </span>
-                          )
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="lg:col-span-8 flex flex-col bg-[#f4f9f6]">
-            <div className="px-4 py-2.5 bg-[#1b4d3e] text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-white text-[#1b4d3e] text-xs font-extrabold flex items-center justify-center shrink-0">
-                  {(currentShop?.name || 'SH').slice(0, 2).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold truncate">
-                    {currentShop?.name || 'Select a Shop'}
-                  </div>
-                  <div className="text-[10px] text-emerald-100 truncate">
-                    {sellerTypingInfo ? 'typing...' : currentShop?.area || 'Online • Smart Trolley'}
-                  </div>
-                </div>
-              </div>
-              {currentShop?.ownerPhone && (
-                <a
-                  href={`tel:${currentShop.ownerPhone}`}
-                  className="px-3 py-1.5 rounded-full bg-white text-[#1b4d3e] hover:bg-emerald-50 text-[11px] font-extrabold flex items-center gap-1 shrink-0"
-                >
-                  <PhoneCall className="w-3.5 h-3.5" /> Call
-                </a>
-              )}
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-              {activeShopMessages.length === 0 ? (
-                <div className="h-full flex items-center justify-center">
-                  <div className="bg-white border border-emerald-200 rounded-2xl px-4 py-3 text-center text-xs text-emerald-900 shadow-2xs max-w-xs">
-                    Ask for discounts, send photos, or call directly. Payment links appear right here!
-                  </div>
-                </div>
-              ) : (
-                activeShopMessages.map((m) => {
-                  const isMine = m.sender === 'buyer';
-                  return (
-                    <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-                      <div
-                        className={`max-w-[80%] px-3.5 py-2.5 rounded-2xl text-xs shadow-2xs space-y-1.5 ${
-                          isMine
-                            ? 'bg-[#1b4d3e] text-white rounded-br-xs'
-                            : 'bg-white text-emerald-950 border border-emerald-200 rounded-bl-xs'
-                        }`}
-                      >
-                        {m.mediaUrl && (
-                          <img
-                            src={m.mediaUrl}
-                            alt="Chat attachment"
-                            className="max-h-56 rounded-xl object-contain bg-white/10"
-                          />
-                        )}
-                        <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
-                        {m.type === 'payment_link' && m.request && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenCheckout({
-                                type: 'request',
-                                shopId: m.request.shopId,
-                                customRequest: m.request
-                              })
-                            }
-                            className="mt-1.5 w-full py-2 px-3 rounded-xl bg-white text-[#1b4d3e] hover:bg-emerald-50 font-extrabold cursor-pointer border border-emerald-200"
-                          >
-                            Pay Discounted Link ({formatKES(m.request.agreedTotal)})
-                          </button>
-                        )}
-                        <div
-                          className={`text-[9px] flex items-center justify-end gap-1 ${
-                            isMine ? 'text-emerald-100' : 'text-emerald-800/60'
-                          }`}
-                        >
-                          <span>{m.time}</span>
-                          {isMine && <CheckCheck className="w-3 h-3" />}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!chatText.trim() || !currentShop) return;
-                onSendChat(currentShop.id, chatText.trim());
-                setChatText('');
-              }}
-              className="p-2.5 bg-white border-t border-emerald-200 flex items-center gap-2 shrink-0"
-            >
-              <input
-                ref={chatPhotoInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleSendChatPhoto}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => chatPhotoInputRef.current?.click()}
-                className="w-10 h-10 rounded-full bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-emerald-200 flex items-center justify-center cursor-pointer shrink-0"
-                title="Send Photo"
-              >
-                <ImageIcon className="w-4 h-4" />
-              </button>
-              <input
-                value={chatText}
-                onChange={(e) => {
-                  setChatText(e.target.value);
-                  if (onNotifyTyping && currentShop) onNotifyTyping(currentShop.id);
-                }}
-                placeholder="Type message, ask for discount..."
-                className="flex-1 px-4 py-2.5 text-xs bg-emerald-50/50 border border-emerald-200 rounded-full focus:outline-none focus:border-[#1b4d3e]"
-              />
-              <button
-                type="submit"
-                className="w-10 h-10 rounded-full bg-[#1b4d3e] hover:bg-emerald-800 text-white flex items-center justify-center cursor-pointer shrink-0"
-                title="Send message"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
-        </div>
+        <WhatsAppChatBox
+          role="buyer"
+          threads={buyerChatThreads}
+          activeThreadId={activeThreadKey}
+          messages={activeShopMessages}
+          isOtherTyping={Boolean(sellerTypingInfo)}
+          otherPhone={currentShop?.ownerPhone || ''}
+          headerTitle={currentShop?.name || 'Select a Shop'}
+          headerSubtitle={currentShop?.area || 'Online'}
+          headerAvatar={currentShop?.avatar || ''}
+          onSelectThread={(threadKey) => {
+            setActiveShopId(String(threadKey).split('::')[0]);
+          }}
+          onSendMessage={(threadKey, payload) => onSendChat(threadKey, payload)}
+          onNotifyTyping={(threadKey) => onNotifyTyping && onNotifyTyping(threadKey)}
+          onOpenPaymentLink={(reqObj) =>
+            onOpenCheckout({
+              type: 'request',
+              shopId: reqObj.shopId,
+              customRequest: reqObj
+            })
+          }
+        />
       )}
 
-      {/* TAB 4: MY ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-3">
           {orders.length === 0 ? (
-            <div className="bg-white rounded-2xl border p-10 text-center text-xs text-emerald-900/60">
-              You have no orders yet.
+            <div className="bg-white rounded-2xl border border-[#3b7a1f]/20 p-10 text-center text-xs text-slate-500">
+              No orders yet.
             </div>
           ) : (
-            orders.map((ord) => {
-              const canConfirmReceipt =
-                !ord.isDirectOffEscrow &&
-                ['NEW_PAID_ORDER', 'SCHEDULED_FOR_OPENING', 'IN_TRANSIT', 'INSPECTION_WINDOW'].includes(
-                  ord.status
-                );
-              return (
-                <div
-                  key={ord.id}
-                  className="bg-white rounded-2xl border border-emerald-900/15 p-4 space-y-3 text-xs"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="font-extrabold text-sm text-emerald-950 flex flex-wrap items-center gap-2">
-                        <span>
-                          {ord.id} • {ord.shopName} • {formatKES(ord.buyerPaidTotal)}
-                        </span>
-                        {ord.isGiftFromAbroad && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#1b4d3e] text-white text-[10px] font-extrabold">
-                            🎁 Gift / Proxy Order
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-emerald-800/80 mt-0.5">{ord.paymentMethod}</div>
-                      <div className="text-emerald-950 mt-0.5">
-                        <strong>Delivery Location:</strong> {ord.deliveryLocation} •{' '}
-                        <strong>Call Phone:</strong> {ord.arrivalPhone}
-                      </div>
-                    </div>
-
-                    <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-[#1b4d3e] border border-emerald-200 font-extrabold">
-                      {ord.status.replace(/_/g, ' ')}
-                      {ord.status === 'INSPECTION_WINDOW' &&
-                        ` (${formatCountdown(ord.remainingSeconds)})`}
-                    </span>
-                  </div>
-
-                  {canConfirmReceipt && (
-                    <div className="pt-2 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-emerald-800/80">
-                        Received your package? Release escrow payment to{' '}
-                        <strong>{ord.shopName}</strong>:
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onAdvanceOrder(ord.id, 'RELEASED')}
-                          className="px-4 py-2 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                          Tick Product Received &amp; Release Funds
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onAdvanceOrder(ord.id, 'REFUNDED_TO_WALLET');
-                          }}
-                          className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-extrabold flex items-center gap-1 cursor-pointer"
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          Cancel / Refund Order
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {ord.status === 'RELEASED' && (
-                    <div className="pt-2 border-t border-emerald-100 flex items-center justify-between">
-                      <span className="text-[#1b4d3e] font-extrabold">
-                        ✓ Completed &amp; Funds Released to Seller
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <button
-                            key={star}
-                            type="button"
-                            onClick={() => onRateShop && onRateShop(ord.id, star)}
-                            className={`text-sm cursor-pointer ${
-                              (ord.rating || 0) >= star ? 'text-amber-500' : 'text-slate-300'
-                            }`}
-                          >
-                            ★
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+            orders.map((ord) => (
+              <div key={ord.id} className="bg-white rounded-2xl border border-[#3b7a1f]/20 p-4 space-y-2 text-xs">
+                <div className="flex justify-between">
+                  <strong className="text-[#255213]">{ord.id} • {ord.shopName}</strong>
+                  <span className="px-2 py-0.5 rounded bg-[#e8f4e2] text-[#255213] font-extrabold">
+                    {ord.status.replace(/_/g, ' ')}
+                  </span>
                 </div>
-              );
-            })
+                <div>{formatKES(ord.buyerPaidTotal)} • {ord.deliveryLocation}</div>
+              </div>
+            ))
           )}
         </div>
       )}
 
-      {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
-        <div className="max-w-md bg-white rounded-2xl border border-emerald-900/15 p-5 space-y-3 text-xs">
-          <div className="p-4 rounded-xl bg-[#1b4d3e] text-white">
-            <div className="font-bold text-emerald-100">Buyer Escrow Refund &amp; Top-Up Wallet</div>
-            <div className="text-2xl font-extrabold mt-1">
-              {formatKES(walletBalance)}
-            </div>
+        <div className="max-w-md bg-white rounded-2xl border border-[#3b7a1f]/20 p-5 space-y-3 text-xs">
+          <div className="p-4 rounded-xl bg-[#3b7a1f] text-white">
+            <div className="font-bold text-[#e8f4e2]">Buyer Wallet</div>
+            <div className="text-2xl font-extrabold">{formatKES(walletBalance)}</div>
           </div>
-          <input
-            type="number"
-            value={wdAmt}
-            onChange={(e) => setWdAmt(e.target.value)}
-            placeholder="Withdraw Amount (KES)"
-            className="w-full px-3 py-2 border border-emerald-300 rounded-xl font-extrabold"
-          />
-          <input
-            type="password"
-            maxLength={4}
-            value={wdPin}
-            onChange={(e) => setWdPin(e.target.value.replace(/\D/g, ''))}
-            placeholder="Enter 4-Digit Wallet PIN"
-            className="w-full px-3 py-2 border border-emerald-300 rounded-xl font-mono"
-          />
+          <input type="number" value={wdAmt} onChange={(e) => setWdAmt(e.target.value)} placeholder="Amount (KES)" className="w-full px-3 py-2 border rounded-xl font-extrabold" />
+          <input type="password" maxLength={4} value={wdPin} onChange={(e) => setWdPin(e.target.value.replace(/\D/g, ''))} placeholder="4-Digit PIN" className="w-full px-3 py-2 border rounded-xl font-mono" />
           <button
             type="button"
             onClick={() => {
@@ -1725,7 +1003,7 @@ export default function BuyerWorkspace({
               setWdAmt('');
               setWdPin('');
             }}
-            className="w-full py-2.5 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white font-extrabold cursor-pointer"
+            className="w-full py-2.5 rounded-xl bg-[#3b7a1f] text-white font-extrabold cursor-pointer"
           >
             Withdraw to M-Pesa
           </button>

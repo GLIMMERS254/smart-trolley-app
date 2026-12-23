@@ -17,7 +17,6 @@ import { formatKES } from '../lib/formatters.js';
 
 const QUICK_EMOJIS = ['👍', '🙏', '✅', '❤️', '😊', '🔥', '📦', '💰'];
 
-// Subtle WhatsApp-like geometric SVG wallpaper tinted with Smart Trolley soft sage
 const WHATSAPP_WALLPAPER_STYLE = {
   backgroundColor: '#f0f5ed',
   backgroundImage: `radial-gradient(#3b7a1f18 1px, transparent 1px), radial-gradient(#3b7a1f12 1px, #f0f5ed 1px)`,
@@ -26,7 +25,7 @@ const WHATSAPP_WALLPAPER_STYLE = {
 };
 
 export default function WhatsAppChatBox({
-  role = 'buyer', // 'buyer' | 'seller'
+  role = 'buyer',
   threads = [],
   activeThreadId = '',
   messages = [],
@@ -63,7 +62,6 @@ export default function WhatsAppChatBox({
     );
   }, [threads, searchQuery]);
 
-  // Auto-scroll & new message alert indicator
   useEffect(() => {
     if (messages.length > prevLenRef.current) {
       const latest = messages[messages.length - 1];
@@ -113,13 +111,11 @@ export default function WhatsAppChatBox({
 
   return (
     <div className="bg-white rounded-2xl border border-[#3b7a1f]/25 shadow-md overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[76vh]">
-      {/* LEFT PANEL: Conversation List */}
       <div
         className={`lg:col-span-4 border-r border-[#3b7a1f]/15 flex flex-col bg-white ${
           mobileShowChat ? 'hidden lg:flex' : 'flex'
         }`}
       >
-        {/* Top Bar */}
         <div className="px-4 py-3 bg-[#3b7a1f] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5" />
@@ -132,7 +128,6 @@ export default function WhatsAppChatBox({
           </span>
         </div>
 
-        {/* Search */}
         <div className="p-2.5 border-b border-[#3b7a1f]/10 bg-white">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#3b7a1f] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -145,7 +140,6 @@ export default function WhatsAppChatBox({
           </div>
         </div>
 
-        {/* Threads */}
         <div className="flex-1 overflow-y-auto divide-y divide-[#e8f4e2]">
           {filteredThreads.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
@@ -208,13 +202,11 @@ export default function WhatsAppChatBox({
         </div>
       </div>
 
-      {/* RIGHT PANEL: Active Chat Window */}
       <div
         className={`lg:col-span-8 flex flex-col relative ${
           mobileShowChat ? 'flex' : 'hidden lg:flex'
         }`}
       >
-        {/* Chat Header */}
         <div className="px-3.5 py-2.5 bg-[#3b7a1f] text-white flex items-center justify-between gap-2 shrink-0 shadow-xs">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -272,14 +264,12 @@ export default function WhatsAppChatBox({
           </div>
         </div>
 
-        {/* New Message In-Chat Banner */}
         {newMsgBanner && (
           <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1 rounded-full bg-[#255213] text-white text-[10px] font-extrabold shadow-md flex items-center gap-1.5">
             <Bell className="w-3 h-3" /> New message received
           </div>
         )}
 
-        {/* Messages Area with Wallpaper */}
         <div
           style={WHATSAPP_WALLPAPER_STYLE}
           className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5"
@@ -348,7 +338,6 @@ export default function WhatsAppChatBox({
           <div ref={bottomRef} />
         </div>
 
-        {/* Emoji Quick Picker */}
         {showEmojis && (
           <div className="px-3 py-2 bg-white border-t border-[#3b7a1f]/15 flex items-center gap-2 overflow-x-auto">
             {QUICK_EMOJIS.map((em) => (
@@ -364,7 +353,6 @@ export default function WhatsAppChatBox({
           </div>
         )}
 
-        {/* Bottom Typing Bar */}
         <form
           onSubmit={handleSubmit}
           className="p-2.5 bg-[#f0f5ed] border-t border-[#3b7a1f]/20 flex items-center gap-2 shrink-0"
