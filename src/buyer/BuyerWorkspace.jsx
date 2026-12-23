@@ -14,7 +14,11 @@ import {
   MapPin,
   Clock,
   Shuffle,
-  X
+  X,
+  Gift,
+  Send,
+  Search,
+  UserCheck
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
 
@@ -111,8 +115,17 @@ export default function BuyerWorkspace({
   );
   const [focusedReelProdId, setFocusedReelProdId] = useState(null);
   const [chatText, setChatText] = useState('');
+  const [chatSearch, setChatSearch] = useState('');
   const [offerPriceInput, setOfferPriceInput] = useState('');
   const [arrivalCallPhone, setArrivalCallPhone] = useState(buyerPhone || '');
+
+  // Shop for Other People (Gift / Proxy Shopping) state
+  const [shopForOther, setShopForOther] = useState(false);
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
+  const [recipientLocation, setRecipientLocation] = useState('');
+  const [recipientNote, setRecipientNote] = useState('');
+
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
 
@@ -160,26 +173,39 @@ export default function BuyerWorkspace({
     setTab(nextTab);
   };
 
-  const buyerChatThreads = shops.map((s) => {
-    const msgs = chats[s.id] || [];
-    const last = msgs[msgs.length - 1];
-    const hasPendingLink =
-      paymentRequests[s.id]?.status === 'PENDING_CUSTOMER_PAYMENT';
-    const isTyping = typingByShop[s.id]?.role === 'seller';
-    return {
-      shopId: s.id,
-      shopName: s.name,
-      area: s.area,
-      avatar: s.avatar,
-      kycVerified: s.kycVerified,
-      hasPendingLink,
-      isTyping,
-      lastText: isTyping
-        ? 'Typing...'
-        : last?.text || 'Tap to enquire & bargain with this shop',
-      lastTime: last?.time || ''
-    };
-  });
+  const buyerChatThreads = useMemo(() => {
+    const q = chatSearch.trim().toLowerCase();
+    return shops
+      .map((s) => {
+        const msgs = chats[s.id] || [];
+        const last = msgs[msgs.length - 1];
+        const unreadCount = msgs.filter((m) => m.sender !== 'buyer' && !m.read).length;
+        const hasPendingLink =
+          paymentRequests[s.id]?.status === 'PENDING_CUSTOMER_PAYMENT';
+        const isTyping = typingByShop[s.id]?.role === 'seller';
+        return {
+          shopId: s.id,
+          shopName: s.name,
+          area: s.area,
+          avatar: s.avatar,
+          kycVerified: s.kycVerified,
+          hasPendingLink,
+          unreadCount,
+          isTyping,
+          lastText: isTyping
+            ? 'typing...'
+            : last?.text || 'Tap to enquire & bargain with this shop',
+          lastTime: last?.time || ''
+        };
+      })
+      .filter(
+        (t) =>
+          !q ||
+          t.shopName.toLowerCase().includes(q) ||
+          (t.area || '').toLowerCase().includes(q) ||
+          t.lastText.toLowerCase().includes(q)
+      );
+  }, [shops, chats, paymentRequests, typingByShop, chatSearch]);
 
   const cartItems = [];
   shops.forEach((s) => {
@@ -231,7 +257,7 @@ export default function BuyerWorkspace({
     if (tier === 'medium' || (qty > 5 && qty < 25)) {
       return { text: 'Medium Stock', cls: 'text-amber-700 font-extrabold', out: false };
     }
-    return { text: 'In Stock', cls: 'text-emerald-700 font-extrabold', out: false };
+    return { text: 'In Stock', cls: 'text-emerald-800 font-extrabold', out: false };
   };
 
   const resolveBuyerProductGroup = (product) => {
@@ -302,13 +328,13 @@ export default function BuyerWorkspace({
     if (shop.scheduleMode === 'open_forever') {
       return {
         label: 'OPEN 24/7',
-        cls: 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+        cls: 'bg-emerald-100 text-emerald-900 border border-emerald-300'
       };
     }
     const days = (shop.openDays || []).join(', ');
     return {
       label: `OPEN (${days || 'Daily'} • ${shop.opensAt} - ${shop.closesAt})`,
-      cls: 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+      cls: 'bg-emerald-100 text-emerald-900 border border-emerald-300'
     };
   };
 
@@ -467,27 +493,41 @@ export default function BuyerWorkspace({
       notify('Your cart is empty! Add products to your cart first.');
       return;
     }
+    if (shopForOther && (!recipientName.trim() || !recipientPhone.trim() || !recipientLocation.trim())) {
+      notify('Please enter the recipient name, phone number, and delivery location.');
+      return;
+    }
     const targetShopId = cartItems[0].shopId || currentShop?.id;
     if (!targetShopId) return;
 
     const proposedOffer = Number(offerPriceInput || 0);
     const itemsListText = cartItems.map((it) => `${it.qty}x ${it.name}`).join(', ');
+    const contactPhone = shopForOther ? recipientPhone.trim() : arrivalCallPhone || buyerPhone;
+
+    const recipientText = shopForOther
+      ? ` • 🎁 SHOPPING FOR: ${recipientName.trim()} (${recipientPhone.trim()}) • Location: ${recipientLocation.trim()}${
+          recipientNote.trim() ? ` • Note: ${recipientNote.trim()}` : ''
+        }`
+      : '';
+
     const offerText =
       proposedOffer > 0
         ? `Hi! I'd like to order: ${itemsListText} (Listed: ${formatKES(
             cartSubtotal
-          )}). My proposed offer price is ${formatKES(proposedOffer)}. Call me on ${
-            arrivalCallPhone || buyerPhone
-          } when ready.`
+          )}). My proposed offer price is ${formatKES(proposedOffer)}. Call: ${contactPhone}${recipientText}`
         : `Hi! Here is my Cart Catalogue (${itemsListText}) — Listed Subtotal: ${formatKES(
             cartSubtotal
-          )}. Let's discuss the best price! Arrival Phone: ${arrivalCallPhone || buyerPhone}`;
+          )}. Let's discuss the best price! Call: ${contactPhone}${recipientText}`;
 
     onSendChat(targetShopId, {
       type: 'cart_catalogue',
       buyerName,
-      arrivalPhone: arrivalCallPhone || buyerPhone,
+      arrivalPhone: contactPhone,
       proposedOffer: proposedOffer > 0 ? proposedOffer : undefined,
+      isGiftFromAbroad: shopForOther,
+      recipientName: shopForOther ? recipientName.trim() : buyerName,
+      recipientPhone: contactPhone,
+      recipientLocation: shopForOther ? recipientLocation.trim() : '',
       items: cartItems.map((it) => ({
         id: it.id,
         name: it.name,
@@ -501,7 +541,11 @@ export default function BuyerWorkspace({
     setActiveShopId(targetShopId);
     setOfferPriceInput('');
     setTab('inbox');
-    notify('Cart Catalogue & price offer sent to Shop Chat!');
+    notify(
+      shopForOther
+        ? `Cart sent for ${recipientName.trim()}! Seller can now share a payment link.`
+        : 'Cart Catalogue & price offer sent to Shop Chat!'
+    );
   };
 
   const profiledShop = shops.find((s) => s.id === viewingShopProfileId) || null;
@@ -525,14 +569,14 @@ export default function BuyerWorkspace({
     return (
       <div
         key={`${shop.id}-${p.id}`}
-        className="border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-slate-400 hover:shadow-md transition bg-white"
+        className="border border-emerald-900/15 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-emerald-700 hover:shadow-md transition bg-white"
       >
         <div>
           {showShopHeader && (
             <button
               type="button"
               onClick={() => setViewingShopProfileId(shop.id)}
-              className="w-full px-3 py-2 bg-slate-50 hover:bg-emerald-50/70 border-b border-slate-100 flex items-center justify-between gap-2 text-left group cursor-pointer transition"
+              className="w-full px-3 py-2 bg-emerald-50/70 hover:bg-emerald-100/70 border-b border-emerald-100 flex items-center justify-between gap-2 text-left group cursor-pointer transition"
               title={`Tap to view more about ${shop.name}`}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -540,41 +584,41 @@ export default function BuyerWorkspace({
                   <img
                     src={shop.avatar}
                     alt={shop.name}
-                    className="w-7 h-7 rounded-lg object-cover border shrink-0"
+                    className="w-7 h-7 rounded-lg object-cover border border-emerald-200 shrink-0"
                   />
                 ) : (
-                  <div className="w-7 h-7 rounded-lg bg-slate-900 group-hover:bg-emerald-800 text-white flex items-center justify-center text-[10px] font-extrabold shrink-0 transition">
+                  <div className="w-7 h-7 rounded-lg bg-[#1b4d3e] text-white flex items-center justify-center text-[10px] font-extrabold shrink-0">
                     {shop.name.slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0">
                   <div className="flex items-center gap-1">
-                    <span className="text-[11px] font-extrabold text-slate-900 truncate group-hover:text-emerald-800 group-hover:underline">
+                    <span className="text-[11px] font-extrabold text-emerald-950 truncate group-hover:underline">
                       {shop.name}
                     </span>
                     {shop.kycVerified && (
                       <Sparkles
-                        className="w-3 h-3 text-sky-700 shrink-0"
+                        className="w-3 h-3 text-emerald-700 shrink-0"
                         title="Pro Verified Shop"
                       />
                     )}
                   </div>
-                  <div className="text-[9px] text-slate-500 truncate">
+                  <div className="text-[9px] text-emerald-800/70 truncate">
                     {shop.area || shop.pinnedAddress} • ★ {Number(shop.rating || 5).toFixed(1)}
                   </div>
                 </div>
               </div>
 
-              <span className="text-[10px] font-extrabold text-emerald-700 group-hover:translate-x-0.5 transition shrink-0">
+              <span className="text-[10px] font-extrabold text-[#1b4d3e] group-hover:translate-x-0.5 transition shrink-0">
                 View Shop →
               </span>
             </button>
           )}
 
           {displayImage && (
-            <div className="w-full h-52 bg-slate-50/70 border-b border-slate-100 flex items-center justify-center p-2 relative">
+            <div className="w-full h-52 bg-white border-b border-emerald-50 flex items-center justify-center p-2 relative">
               {hasDiscount && (
-                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-extrabold shadow-xs">
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#1b4d3e] text-white text-[10px] font-extrabold shadow-xs">
                   {p.discountLabel ||
                     `SAVE ${Math.round(
                       ((Number(displayOriginalPrice) - Number(displayPrice)) /
@@ -583,7 +627,7 @@ export default function BuyerWorkspace({
                     )}%`}
                 </span>
               )}
-              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-white/95 border border-slate-200 text-slate-800 text-[9px] font-extrabold">
+              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-[9px] font-extrabold">
                 {sectionName}
               </span>
               <img
@@ -600,20 +644,20 @@ export default function BuyerWorkspace({
             <div className="flex justify-between items-center text-[10px] gap-1">
               <span className={st.cls}>{st.text}</span>
               {locationTag ? (
-                <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 font-bold truncate">
+                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-900 font-bold truncate">
                   {locationTag}
                 </span>
               ) : (
                 !displayImage && (
-                  <span className="text-slate-500 font-bold">{sectionName}</span>
+                  <span className="text-emerald-800/70 font-bold">{sectionName}</span>
                 )
               )}
             </div>
 
-            <h4 className="text-xs font-extrabold text-slate-950">{p.name}</h4>
+            <h4 className="text-xs font-extrabold text-emerald-950">{p.name}</h4>
 
             <div className="flex flex-wrap items-baseline gap-1.5">
-              <span className="text-base font-extrabold text-slate-950">
+              <span className="text-base font-extrabold text-[#1b4d3e]">
                 {formatKES(displayPrice)}
               </span>
               {hasDiscount && (
@@ -622,20 +666,20 @@ export default function BuyerWorkspace({
                 </span>
               )}
               {activeTier && tiers.length > 1 && (
-                <span className="text-[11px] font-bold text-sky-800">({activeTier.size})</span>
+                <span className="text-[11px] font-bold text-emerald-700">({activeTier.size})</span>
               )}
             </div>
 
             {hasDiscount && (p.discountReason || p.discountEndsAt) && (
-              <div className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[10px] font-extrabold text-amber-950">
-                🎉 {p.discountReason || 'Special Discount'}
+              <div className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-950">
+                {p.discountReason || 'Special Discount'}
                 {p.discountEndsAt ? ` • ${p.discountEndsAt}` : ''}
               </div>
             )}
 
             {tiers.length > 1 && (
               <div className="pt-1 space-y-1">
-                <div className="text-[10px] font-bold text-slate-500">Select Pack / Size:</div>
+                <div className="text-[10px] font-bold text-emerald-900/70">Select Pack / Size:</div>
                 <div className="flex flex-wrap gap-1.5">
                   {tiers.map((t, idx) => {
                     const isSelected = activeTierIdx === idx;
@@ -651,8 +695,8 @@ export default function BuyerWorkspace({
                         }
                         className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
                           isSelected
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                            ? 'bg-[#1b4d3e] text-white border-[#1b4d3e]'
+                            : 'bg-white text-emerald-950 border-emerald-300 hover:bg-emerald-50'
                         }`}
                       >
                         {t.image && (
@@ -673,7 +717,7 @@ export default function BuyerWorkspace({
             )}
 
             {p.deliveryPolicyText && (
-              <div className="text-[10px] text-slate-500 pt-0.5">{p.deliveryPolicyText}</div>
+              <div className="text-[10px] text-emerald-800/70 pt-0.5">{p.deliveryPolicyText}</div>
             )}
           </div>
         </div>
@@ -691,7 +735,7 @@ export default function BuyerWorkspace({
                 const addedLabel = activeTier ? `${p.name} (${activeTier.size})` : p.name;
                 notify(`Added ${addedLabel} to Cart (${totalCartCount + 1} items).`);
               }}
-              className="py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
+              className="py-2 rounded-lg border border-emerald-700/40 text-[#1b4d3e] hover:bg-emerald-50 text-[11px] font-bold disabled:opacity-40 cursor-pointer"
             >
               {st.out ? 'Out of Stock' : '+ Add Cart'}
             </button>
@@ -700,7 +744,7 @@ export default function BuyerWorkspace({
               onClick={() =>
                 handleEnquireSingleProduct(shop, p, tiers.length > 1 ? activeTier : null)
               }
-              className="py-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
+              className="py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border border-emerald-300 text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
             >
               <Tag className="w-3 h-3" /> Enquire / Offer
             </button>
@@ -713,7 +757,7 @@ export default function BuyerWorkspace({
                 setReelsSearch('');
                 setTab('reels');
               }}
-              className="w-full py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-emerald-300 text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               ▶ See How-to-Use Video
             </button>
@@ -736,7 +780,7 @@ export default function BuyerWorkspace({
                 qty: 1
               });
             }}
-            className="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
+            className="w-full py-2.5 rounded-lg bg-[#1b4d3e] hover:bg-emerald-800 text-white text-[11px] font-extrabold disabled:bg-slate-300 cursor-pointer"
           >
             Buy {activeTier && tiers.length > 1 ? activeTier.size : 'Direct'} (
             {formatKES(displayPrice)})
@@ -749,20 +793,19 @@ export default function BuyerWorkspace({
   return (
     <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
       {isGuest && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="bg-[#1b4d3e] text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
           <div>
-            <span className="font-extrabold text-emerald-950">
+            <span className="font-extrabold">
               Welcome to Smart Trolley Marketplace!
             </span>{' '}
-            <span className="text-emerald-900">
-              Explore randomized deals from verified Kenyan shops, choose pack sizes, and pay
-              safely in 6-hour M-Pesa Escrow.
+            <span className="text-emerald-100">
+              Shop for yourself or send to family &amp; friends with 6-hour M-Pesa Escrow.
             </span>
           </div>
           <button
             type="button"
             onClick={() => onRequireAuth && onRequireAuth('enquire, bargain, and buy')}
-            className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
+            className="px-4 py-2 rounded-xl bg-white hover:bg-emerald-50 text-[#1b4d3e] font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <UserPlus className="w-4 h-4" />
             Create Free Buyer Account / Sign In
@@ -770,8 +813,8 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* Top Buyer Navigation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200">
+      {/* Top Buyer Navigation Bar — Jungle Green & White */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-emerald-900/15 shadow-2xs">
         <div className="flex flex-wrap gap-1.5">
           {[
             ['market', 'Discover Products'],
@@ -785,15 +828,17 @@ export default function BuyerWorkspace({
               key={id}
               type="button"
               onClick={() => handleSelectTab(id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-                tab === id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${
+                tab === id
+                  ? 'bg-[#1b4d3e] text-white shadow-xs'
+                  : 'text-emerald-950 hover:bg-emerald-50'
               }`}
             >
               {label}
             </button>
           ))}
         </div>
-        <span className="text-[11px] font-bold text-emerald-700 px-2 flex items-center gap-1">
+        <span className="text-[11px] font-bold text-[#1b4d3e] px-2 flex items-center gap-1">
           <ShieldCheck className="w-3.5 h-3.5" /> 6-Hour Escrow Buyer Protection
         </span>
       </div>
@@ -801,7 +846,7 @@ export default function BuyerWorkspace({
       {/* TIKTOK-STYLE PRODUCT VIDEO REELS FEED */}
       {tab === 'reels' && (
         <div className="space-y-3">
-          <div className="bg-white p-3 rounded-2xl border flex flex-wrap items-center gap-2">
+          <div className="bg-white p-3 rounded-2xl border border-emerald-900/15 flex flex-wrap items-center gap-2">
             <input
               value={reelsSearch}
               onChange={(e) => {
@@ -809,7 +854,7 @@ export default function BuyerWorkspace({
                 setReelsSearch(e.target.value);
               }}
               placeholder='Search reels e.g. "how to connect a tv", "rice"...'
-              className="flex-1 min-w-[200px] px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+              className="flex-1 min-w-[200px] px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
             />
             <button
               type="button"
@@ -817,21 +862,21 @@ export default function BuyerWorkspace({
                 setFocusedReelProdId(null);
                 setReelsSeed(Math.floor(100000 + Math.random() * 899999));
               }}
-              className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
             >
               <Shuffle className="w-3.5 h-3.5" /> Shuffle Reels
             </button>
           </div>
 
           {reelEntries.length === 0 ? (
-            <div className="bg-slate-950 text-white rounded-2xl p-12 text-center text-xs space-y-2">
+            <div className="bg-[#1b4d3e] text-white rounded-2xl p-12 text-center text-xs space-y-2">
               <div className="font-extrabold text-sm">No product videos found yet.</div>
-              <p className="text-slate-400">
+              <p className="text-emerald-100">
                 Try clearing your search or check back as shops upload how-to-use reels.
               </p>
             </div>
           ) : (
-            <div className="max-w-md mx-auto h-[72vh] overflow-y-auto snap-y snap-mandatory rounded-3xl bg-black border border-slate-800 shadow-2xl">
+            <div className="max-w-md mx-auto h-[72vh] overflow-y-auto snap-y snap-mandatory rounded-3xl bg-black border border-emerald-900 shadow-2xl">
               {reelEntries.map(({ shop, product }) => (
                 <div
                   key={`reel-${shop.id}-${product.id}`}
@@ -845,12 +890,12 @@ export default function BuyerWorkspace({
                     className="w-full h-full object-contain bg-black"
                   />
 
-                  <div className="absolute bottom-14 left-3 right-3 p-3.5 rounded-2xl bg-slate-950/85 backdrop-blur-md border border-white/15 text-white space-y-2">
+                  <div className="absolute bottom-14 left-3 right-3 p-3.5 rounded-2xl bg-[#1b4d3e]/90 backdrop-blur-md border border-white/20 text-white space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => setViewingShopProfileId(shop.id)}
-                        className="text-[11px] font-extrabold text-emerald-300 hover:underline truncate cursor-pointer"
+                        className="text-[11px] font-extrabold text-emerald-100 hover:underline truncate cursor-pointer"
                       >
                         {shop.name} • {shop.area}
                       </button>
@@ -861,7 +906,7 @@ export default function BuyerWorkspace({
 
                     <div className="text-xs font-extrabold">{product.name}</div>
                     {product.videoCaption && (
-                      <p className="text-[11px] text-slate-300 line-clamp-2">
+                      <p className="text-[11px] text-emerald-50 line-clamp-2">
                         {product.videoCaption}
                       </p>
                     )}
@@ -890,7 +935,7 @@ export default function BuyerWorkspace({
                           onUpdateCart(product.id, 1);
                           notify(`Added ${product.name} to Cart.`);
                         }}
-                        className="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-extrabold cursor-pointer"
+                        className="py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-[10px] font-extrabold cursor-pointer"
                       >
                         + Cart
                       </button>
@@ -911,7 +956,7 @@ export default function BuyerWorkspace({
                             qty: 1
                           });
                         }}
-                        className="py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        className="py-2 rounded-xl bg-white hover:bg-emerald-50 text-[#1b4d3e] text-[10px] font-extrabold cursor-pointer"
                       >
                         Buy Now
                       </button>
@@ -924,27 +969,27 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 1: RANDOMIZED MULTI-SHOP PRODUCT DISCOVERY FEED */}
+      {/* TAB 1: DISCOVERY FEED */}
       {tab === 'market' && (
         <div className="space-y-4">
-          <div className="bg-white p-3.5 rounded-2xl border space-y-3">
+          <div className="bg-white p-3.5 rounded-2xl border border-emerald-900/15 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder='Search e.g. "rice around kasarani", "beans", "tissue papers", or shop name...'
-                className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-slate-300 rounded-xl font-medium"
+                className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-emerald-200 rounded-xl font-medium"
               />
 
               <div className="flex flex-wrap items-center gap-2">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#1b4d3e]" />
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
-                  className="px-3 py-2 text-xs border border-slate-300 rounded-xl font-bold bg-slate-50"
+                  className="px-3 py-2 text-xs border border-emerald-200 rounded-xl font-bold bg-emerald-50/50 text-emerald-950"
                 >
                   <option value="random_mix">Feed: Dynamic Multi-Shop Mix</option>
-                  <option value="discounts">Discounts &amp; Black November First</option>
+                  <option value="discounts">Discounts First</option>
                   <option value="price_asc">Price: Lowest to Highest</option>
                   <option value="price_desc">Price: Highest to Lowest</option>
                   <option value="verified">Pro Verified Shops Only</option>
@@ -956,9 +1001,9 @@ export default function BuyerWorkspace({
                     setSortBy('random_mix');
                     setFeedSeed(Math.floor(100000 + Math.random() * 899999));
                   }}
-                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#1b4d3e] border border-emerald-300 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
                 >
-                  <Shuffle className="w-3.5 h-3.5 text-emerald-700" /> Shuffle Feed
+                  <Shuffle className="w-3.5 h-3.5" /> Shuffle Feed
                 </button>
               </div>
 
@@ -966,7 +1011,7 @@ export default function BuyerWorkspace({
                 <button
                   type="button"
                   onClick={() => handleSelectTab('cart')}
-                  className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#1b4d3e] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
                   Cart &amp; Bargain ({totalCartCount} • {formatKES(cartSubtotal)})
@@ -975,8 +1020,8 @@ export default function BuyerWorkspace({
             </div>
 
             {commodityCategories.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
-                <span className="text-[10px] font-extrabold uppercase text-slate-500 mr-1">
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-emerald-100">
+                <span className="text-[10px] font-extrabold uppercase text-emerald-800/70 mr-1">
                   Categories:
                 </span>
                 {commodityCategories.map((cat) => (
@@ -986,8 +1031,8 @@ export default function BuyerWorkspace({
                     onClick={() => setSelectedCommodity(cat)}
                     className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
                       selectedCommodity === cat
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        ? 'bg-[#1b4d3e] text-white'
+                        : 'bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
                     }`}
                   >
                     {cat === 'ALL' ? 'All Products' : cat}
@@ -998,18 +1043,17 @@ export default function BuyerWorkspace({
           </div>
 
           {isFallbackNearbyResult && parsedSearch.locationTerm && (
-            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
               <div>
                 No shop directly inside{' '}
                 <strong className="capitalize">{parsedSearch.locationTerm}</strong> has{' '}
                 <strong>&ldquo;{parsedSearch.itemTerm}&rdquo;</strong> listed yet — showing{' '}
-                <strong>{feedEntries.length} products from nearby &amp; alternative shops</strong>{' '}
-                that deliver there!
+                <strong>{feedEntries.length} products from nearby shops</strong> that deliver there!
               </div>
               <button
                 type="button"
                 onClick={() => setSearch(parsedSearch.itemTerm)}
-                className="px-3 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 font-extrabold cursor-pointer"
+                className="px-3 py-1 rounded-lg bg-[#1b4d3e] text-white font-extrabold cursor-pointer"
               >
                 Show All Locations
               </button>
@@ -1017,7 +1061,7 @@ export default function BuyerWorkspace({
           )}
 
           {feedEntries.length === 0 ? (
-            <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
+            <div className="bg-white rounded-2xl border p-10 text-center text-xs text-emerald-900/60">
               No matching products found yet. Try clearing your search or category filter.
             </div>
           ) : (
@@ -1035,18 +1079,18 @@ export default function BuyerWorkspace({
 
       {/* FULL SHOP PROFILE MODAL */}
       {profiledShop && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
-            <div className="p-4 sm:p-5 bg-slate-950 text-white flex items-start justify-between gap-4 shrink-0">
+        <div className="fixed inset-0 z-50 bg-black/75 overflow-y-auto flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl border border-emerald-900/20">
+            <div className="p-4 sm:p-5 bg-[#1b4d3e] text-white flex items-start justify-between gap-4 shrink-0">
               <div className="flex items-center gap-3.5">
                 {profiledShop.avatar ? (
                   <img
                     src={profiledShop.avatar}
                     alt={profiledShop.name}
-                    className="w-16 h-16 rounded-2xl object-cover border-2 border-emerald-500 shrink-0"
+                    className="w-16 h-16 rounded-2xl object-cover border-2 border-white shrink-0"
                   />
                 ) : (
-                  <div className="w-16 h-16 rounded-2xl bg-emerald-700 text-white flex items-center justify-center text-lg font-extrabold shrink-0">
+                  <div className="w-16 h-16 rounded-2xl bg-white text-[#1b4d3e] flex items-center justify-center text-lg font-extrabold shrink-0">
                     {profiledShop.name.slice(0, 2).toUpperCase()}
                   </div>
                 )}
@@ -1054,17 +1098,17 @@ export default function BuyerWorkspace({
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base sm:text-lg font-extrabold">{profiledShop.name}</h2>
                     {profiledShop.kycVerified && (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-sky-600 text-white">
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-white text-[#1b4d3e]">
                         PRO VERIFIED
                       </span>
                     )}
-                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-400 text-slate-950">
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-emerald-900 text-white">
                       ★ {Number(profiledShop.rating || 5).toFixed(1)} (
                       {profiledShop.reviewCount || 0} reviews)
                     </span>
                   </div>
-                  <p className="text-xs text-slate-300 mt-1 flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <p className="text-xs text-emerald-100 mt-1 flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
                     {profiledShop.pinnedAddress} ({profiledShop.area})
                   </p>
                 </div>
@@ -1073,7 +1117,7 @@ export default function BuyerWorkspace({
               <button
                 type="button"
                 onClick={() => setViewingShopProfileId(null)}
-                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1081,53 +1125,39 @@ export default function BuyerWorkspace({
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-500 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-emerald-700" />
-                    Operating Hours &amp; Timelines
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+                  <div className="text-[10px] font-extrabold uppercase text-emerald-800 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    Operating Hours
                   </div>
-                  <div className="font-extrabold text-slate-900">
+                  <div className="font-extrabold text-emerald-950">
                     {getShopScheduleBadge(profiledShop).label}
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+                  <div className="text-[10px] font-extrabold uppercase text-emerald-800">
                     Delivery Policy
                   </div>
-                  <div className="font-extrabold text-slate-900">
+                  <div className="font-extrabold text-emerald-950">
                     {profiledShop.deliveryCostBearer === 'seller'
                       ? 'Free Delivery (Covered by Seller)'
                       : `Buyer Pays Delivery (+${formatKES(profiledShop.deliveryFeeKes)})`}
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-slate-50 border space-y-1">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+                  <div className="text-[10px] font-extrabold uppercase text-emerald-800">
                     Payment &amp; Escrow
                   </div>
-                  <div className="font-extrabold text-emerald-800">
+                  <div className="font-extrabold text-[#1b4d3e]">
                     6-Hour M-Pesa Escrow Supported
                   </div>
-                  {profiledShop.directPaybillInfo && (
-                    <div className="text-[10px] text-slate-600">
-                      Direct Till/Paybill: <strong>{profiledShop.directPaybillInfo}</strong>
-                    </div>
-                  )}
                 </div>
               </div>
 
-              {profiledShop.description && (
-                <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200">
-                  <div className="text-[10px] font-extrabold uppercase text-emerald-900 mb-1">
-                    About {profiledShop.name}
-                  </div>
-                  <p className="text-slate-800 leading-relaxed">{profiledShop.description}</p>
-                </div>
-              )}
-
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t">
-                <h3 className="text-sm font-extrabold text-slate-950">
+                <h3 className="text-sm font-extrabold text-emerald-950">
                   Full Shop Catalogue ({profiledShop.products?.length || 0} Items)
                 </h3>
                 <button
@@ -1146,10 +1176,10 @@ export default function BuyerWorkspace({
                     setEnquiringProduct(null);
                     setTab('inbox');
                   }}
-                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                 >
-                  <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
-                  Message &amp; Bargain With {profiledShop.name}
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  Chat With {profiledShop.name}
                 </button>
               </div>
 
@@ -1165,31 +1195,30 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 2: CART */}
+      {/* TAB 2: CART & SHOP FOR OTHER PEOPLE */}
       {tab === 'cart' && (
-        <div className="bg-white rounded-2xl border p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+        <div className="bg-white rounded-2xl border border-emerald-900/15 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 pb-3">
             <div>
-              <h2 className="text-base font-extrabold">
+              <h2 className="text-base font-extrabold text-emerald-950">
                 Your Cart ({totalCartCount} items • Listed Subtotal: {formatKES(cartSubtotal)})
               </h2>
-              <p className="text-[11px] text-slate-500">
-                Add your proposed offer price below and send your Cart Catalogue straight to the
-                shop&apos;s chat so the seller can send you a custom payment link!
+              <p className="text-[11px] text-emerald-800/70">
+                Shop for yourself or send to someone else by adding their name, phone number, and location below.
               </p>
             </div>
           </div>
 
           {cartItems.length === 0 ? (
-            <p className="text-xs text-slate-500 py-6 text-center">Your cart is empty.</p>
+            <p className="text-xs text-emerald-900/60 py-6 text-center">Your cart is empty.</p>
           ) : (
             <>
-              <div className="divide-y">
+              <div className="divide-y divide-emerald-100">
                 {cartItems.map((it) => (
                   <div key={it.cartKey} className="py-3 flex items-center justify-between text-xs">
                     <div>
-                      <div className="font-extrabold text-slate-900">{it.name}</div>
-                      <div className="text-slate-500">
+                      <div className="font-extrabold text-emerald-950">{it.name}</div>
+                      <div className="text-emerald-800/70">
                         {it.shopName} • {formatKES(it.price)} each
                       </div>
                     </div>
@@ -1197,19 +1226,19 @@ export default function BuyerWorkspace({
                       <button
                         type="button"
                         onClick={() => onUpdateCart(it.cartKey, -1)}
-                        className="w-7 h-7 rounded-lg border font-bold cursor-pointer"
+                        className="w-7 h-7 rounded-lg border border-emerald-300 text-[#1b4d3e] font-bold cursor-pointer"
                       >
                         -
                       </button>
-                      <span className="font-extrabold w-5 text-center">{it.qty}</span>
+                      <span className="font-extrabold w-5 text-center text-emerald-950">{it.qty}</span>
                       <button
                         type="button"
                         onClick={() => onUpdateCart(it.cartKey, 1)}
-                        className="w-7 h-7 rounded-lg border font-bold cursor-pointer"
+                        className="w-7 h-7 rounded-lg border border-emerald-300 text-[#1b4d3e] font-bold cursor-pointer"
                       >
                         +
                       </button>
-                      <span className="font-extrabold w-24 text-right">
+                      <span className="font-extrabold w-24 text-right text-[#1b4d3e]">
                         {formatKES(it.lineTotal)}
                       </span>
                     </div>
@@ -1217,10 +1246,84 @@ export default function BuyerWorkspace({
                 ))}
               </div>
 
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+              {/* Shop For Someone Else Card */}
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 space-y-3 text-xs">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#1b4d3e] text-white flex items-center justify-center shrink-0">
+                      <Gift className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="font-extrabold text-emerald-950">
+                        Shopping for Someone Else? (Send to Their Location)
+                      </div>
+                      <div className="text-[10px] text-emerald-800">
+                        Enter the recipient&apos;s name, phone number &amp; location link/address.
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={shopForOther}
+                    onChange={(e) => setShopForOther(e.target.checked)}
+                    className="w-5 h-5 accent-[#1b4d3e] cursor-pointer"
+                  />
+                </label>
+
+                {shopForOther && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-emerald-200">
+                    <div>
+                      <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                        Recipient Full Name *
+                      </label>
+                      <input
+                        value={recipientName}
+                        onChange={(e) => setRecipientName(e.target.value)}
+                        placeholder="e.g. Mary Wanjiku"
+                        className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                        Recipient Phone Number (+254...) *
+                      </label>
+                      <input
+                        value={recipientPhone}
+                        onChange={(e) => setRecipientPhone(e.target.value)}
+                        placeholder="+2547..."
+                        className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                        Recipient Location / Estate / Google Maps Link *
+                      </label>
+                      <input
+                        value={recipientLocation}
+                        onChange={(e) => setRecipientLocation(e.target.value)}
+                        placeholder="e.g. Kasarani Seasons, Gate B or https://maps.google.com/..."
+                        className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-medium"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                        Optional Gift / Delivery Note
+                      </label>
+                      <input
+                        value={recipientNote}
+                        onChange={(e) => setRecipientNote(e.target.value)}
+                        placeholder='e.g. "Call on arrival — surprise from Nairobi/abroad!"'
+                        className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-medium"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4 rounded-2xl bg-white border border-emerald-200 space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                    <label className="block text-[10px] font-bold text-emerald-900 mb-1">
                       Proposed Offer Price to Bargain (Optional KES)
                     </label>
                     <input
@@ -1228,28 +1331,32 @@ export default function BuyerWorkspace({
                       value={offerPriceInput}
                       onChange={(e) => setOfferPriceInput(e.target.value)}
                       placeholder={`Listed: ${cartSubtotal}`}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-extrabold"
+                      className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-extrabold"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                      Phone to Call on Arrival
-                    </label>
-                    <input
-                      value={arrivalCallPhone}
-                      onChange={(e) => setArrivalCallPhone(e.target.value)}
-                      placeholder="+2547..."
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold"
-                    />
-                  </div>
+                  {!shopForOther && (
+                    <div>
+                      <label className="block text-[10px] font-bold text-emerald-900 mb-1">
+                        Phone to Call on Arrival
+                      </label>
+                      <input
+                        value={arrivalCallPhone}
+                        onChange={(e) => setArrivalCallPhone(e.target.value)}
+                        placeholder="+2547..."
+                        className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
+                      />
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={handleSendCartCatalogue}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-extrabold cursor-pointer"
                   >
-                    Send Cart Catalogue &amp; Bargain in Chat
+                    {shopForOther
+                      ? `Send Cart for ${recipientName.trim() || 'Recipient'} in Chat`
+                      : 'Send Cart Catalogue & Bargain in Chat'}
                   </button>
                   <button
                     type="button"
@@ -1260,7 +1367,7 @@ export default function BuyerWorkspace({
                         overrideSubtotal: cartSubtotal
                       })
                     }
-                    className="flex-1 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-[#1b4d3e] hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
                   >
                     Proceed to Checkout ({formatKES(cartSubtotal)})
                   </button>
@@ -1271,96 +1378,179 @@ export default function BuyerWorkspace({
         </div>
       )}
 
-      {/* TAB 3: ENQUIRIES & LIVE CHAT */}
+      {/* TAB 3: CLEAN WHATSAPP-STYLE ENQUIRIES & LIVE CHAT (JUNGLE GREEN & WHITE) */}
       {tab === 'inbox' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 h-[74vh]">
-          <div className="bg-white rounded-2xl border overflow-hidden flex flex-col">
-            <div className="p-3 border-b font-extrabold text-xs bg-slate-50">
-              Shop Conversations
+        <div className="bg-white rounded-2xl border border-emerald-900/20 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[75vh]">
+          {/* Left Panel: WhatsApp-style Conversation List */}
+          <div className="lg:col-span-4 border-r border-emerald-100 flex flex-col bg-white">
+            <div className="p-3 bg-[#1b4d3e] text-white flex items-center justify-between shrink-0">
+              <div className="font-extrabold text-sm flex items-center gap-2">
+                <MessageSquare className="w-4 h-4" />
+                Chats
+              </div>
+              <span className="text-[10px] font-bold bg-white/20 px-2 py-0.5 rounded-full">
+                {buyerChatThreads.length} shops
+              </span>
             </div>
-            <div className="flex-1 overflow-y-auto divide-y">
-              {buyerChatThreads.map((t) => (
-                <button
-                  key={t.shopId}
-                  type="button"
-                  onClick={() => setActiveShopId(t.shopId)}
-                  className={`w-full p-3 text-left flex items-start gap-2.5 cursor-pointer ${
-                    currentShop?.id === t.shopId ? 'bg-emerald-50' : 'hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="w-9 h-9 rounded-xl bg-slate-900 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">
-                    {t.shopName.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex justify-between gap-1">
-                      <span className="text-xs font-extrabold truncate">{t.shopName}</span>
-                      <span className="text-[9px] text-slate-400">{t.lastTime}</span>
+
+            <div className="p-2 border-b border-emerald-100 bg-white">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-emerald-700 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={chatSearch}
+                  onChange={(e) => setChatSearch(e.target.value)}
+                  placeholder="Search shops or messages..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-emerald-50/60 border border-emerald-200 rounded-full focus:outline-none focus:border-[#1b4d3e]"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-emerald-50">
+              {buyerChatThreads.map((t) => {
+                const isActive = currentShop?.id === t.shopId;
+                return (
+                  <button
+                    key={t.shopId}
+                    type="button"
+                    onClick={() => setActiveShopId(t.shopId)}
+                    className={`w-full px-3 py-3 text-left flex items-center gap-3 cursor-pointer transition ${
+                      isActive ? 'bg-emerald-50' : 'hover:bg-emerald-50/40'
+                    }`}
+                  >
+                    {t.avatar ? (
+                      <img
+                        src={t.avatar}
+                        alt={t.shopName}
+                        className="w-11 h-11 rounded-full object-cover border border-emerald-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-full bg-[#1b4d3e] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                        {t.shopName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-emerald-950 truncate flex items-center gap-1">
+                          {t.shopName}
+                          {t.kycVerified && <UserCheck className="w-3 h-3 text-[#1b4d3e] shrink-0" />}
+                        </span>
+                        <span className="text-[10px] font-semibold text-emerald-800/70 shrink-0">
+                          {t.lastTime}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <p
+                          className={`text-[11px] truncate ${
+                            t.isTyping
+                              ? 'text-[#1b4d3e] font-bold italic'
+                              : 'text-emerald-900/70'
+                          }`}
+                        >
+                          {t.lastText}
+                        </p>
+                        {t.unreadCount > 0 ? (
+                          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#1b4d3e] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">
+                            {t.unreadCount}
+                          </span>
+                        ) : (
+                          t.hasPendingLink && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-[#1b4d3e] text-[9px] font-extrabold shrink-0">
+                              PAY
+                            </span>
+                          )
+                        )}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate">{t.lastText}</div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="lg:col-span-2 bg-white rounded-2xl border overflow-hidden flex flex-col">
-            <div className="p-3 border-b bg-slate-950 text-white flex items-center justify-between">
-              <div>
-                <div className="text-xs font-extrabold">
-                  {currentShop?.name || 'Select a Shop'}
+          {/* Right Panel: Active WhatsApp-style Chat Window */}
+          <div className="lg:col-span-8 flex flex-col bg-[#f4f9f6]">
+            {/* Chat Header */}
+            <div className="px-4 py-2.5 bg-[#1b4d3e] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-white text-[#1b4d3e] text-xs font-extrabold flex items-center justify-center shrink-0">
+                  {(currentShop?.name || 'SH').slice(0, 2).toUpperCase()}
                 </div>
-                {sellerTypingInfo && (
-                  <div className="text-[10px] text-emerald-400 font-bold">Typing...</div>
-                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold truncate">
+                    {currentShop?.name || 'Select a Shop'}
+                  </div>
+                  <div className="text-[10px] text-emerald-100 truncate">
+                    {sellerTypingInfo
+                      ? 'typing...'
+                      : currentShop?.area || 'Online • Smart Trolley Escrow'}
+                  </div>
+                </div>
               </div>
               {currentShop?.ownerPhone && (
                 <a
                   href={`tel:${currentShop.ownerPhone}`}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-full bg-white text-[#1b4d3e] hover:bg-emerald-50 text-[11px] font-extrabold flex items-center gap-1 shrink-0"
                 >
-                  <PhoneCall className="w-3.5 h-3.5" /> Call Shop
+                  <PhoneCall className="w-3.5 h-3.5" /> Call
                 </a>
               )}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-slate-50">
-              {activeShopMessages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`flex ${m.sender === 'buyer' ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-[82%] p-3 rounded-2xl text-xs space-y-1 ${
-                      m.sender === 'buyer'
-                        ? 'bg-emerald-700 text-white rounded-br-xs'
-                        : 'bg-white border text-slate-900 rounded-bl-xs'
-                    }`}
-                  >
-                    <p>{m.text}</p>
-                    {m.type === 'payment_link' && m.request && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenCheckout({
-                            type: 'request',
-                            shopId: m.request.shopId,
-                            customRequest: m.request
-                          })
-                        }
-                        className="mt-1 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold cursor-pointer"
-                      >
-                        Pay Agreed Link ({formatKES(m.request.agreedTotal)})
-                      </button>
-                    )}
-                    <div className="text-[9px] opacity-75 flex items-center justify-end gap-1">
-                      <span>{m.time}</span>
-                      {m.sender === 'buyer' && <CheckCheck className="w-3 h-3" />}
-                    </div>
+            {/* Messages Area */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {activeShopMessages.length === 0 ? (
+                <div className="h-full flex items-center justify-center">
+                  <div className="bg-white border border-emerald-200 rounded-2xl px-4 py-3 text-center text-xs text-emerald-900 shadow-2xs max-w-xs">
+                    Messages are protected by <strong>Smart Trolley</strong>. Say hello or bargain a price!
                   </div>
                 </div>
-              ))}
+              ) : (
+                activeShopMessages.map((m) => {
+                  const isMine = m.sender === 'buyer';
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div
+                        className={`max-w-[80%] px-3.5 py-2.5 rounded-2xl text-xs shadow-2xs space-y-1 ${
+                          isMine
+                            ? 'bg-[#1b4d3e] text-white rounded-br-xs'
+                            : 'bg-white text-emerald-950 border border-emerald-200 rounded-bl-xs'
+                        }`}
+                      >
+                        <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
+                        {m.type === 'payment_link' && m.request && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenCheckout({
+                                type: 'request',
+                                shopId: m.request.shopId,
+                                customRequest: m.request
+                              })
+                            }
+                            className="mt-1.5 w-full py-2 px-3 rounded-xl bg-white text-[#1b4d3e] hover:bg-emerald-50 font-extrabold cursor-pointer border border-emerald-200"
+                          >
+                            Pay Agreed Link ({formatKES(m.request.agreedTotal)})
+                          </button>
+                        )}
+                        <div
+                          className={`text-[9px] flex items-center justify-end gap-1 ${
+                            isMine ? 'text-emerald-100' : 'text-emerald-800/60'
+                          }`}
+                        >
+                          <span>{m.time}</span>
+                          {isMine && <CheckCheck className="w-3 h-3" />}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
 
+            {/* Bottom Typing Bar */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1369,7 +1559,7 @@ export default function BuyerWorkspace({
                 setChatText('');
                 setEnquiringProduct(null);
               }}
-              className="p-2.5 border-t bg-white flex gap-2 shrink-0"
+              className="p-2.5 bg-white border-t border-emerald-200 flex items-center gap-2 shrink-0"
             >
               <input
                 value={chatText}
@@ -1377,25 +1567,26 @@ export default function BuyerWorkspace({
                   setChatText(e.target.value);
                   if (onNotifyTyping && currentShop) onNotifyTyping(currentShop.id);
                 }}
-                placeholder="Type your message or bargain offer..."
-                className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-xl"
+                placeholder="Type a message or bargain offer..."
+                className="flex-1 px-4 py-2.5 text-xs bg-emerald-50/50 border border-emerald-200 rounded-full focus:outline-none focus:border-[#1b4d3e]"
               />
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[#1b4d3e] hover:bg-emerald-800 text-white flex items-center justify-center cursor-pointer shrink-0"
+                title="Send message"
               >
-                Send
+                <Send className="w-4 h-4" />
               </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* TAB 4: MY ESCROW ORDERS (WITH DIASPORA / SURPRISE GIFT BADGES) */}
+      {/* TAB 4: MY ESCROW ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-3">
           {orders.length === 0 ? (
-            <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
+            <div className="bg-white rounded-2xl border p-10 text-center text-xs text-emerald-900/60">
               You have no orders yet.
             </div>
           ) : (
@@ -1408,28 +1599,28 @@ export default function BuyerWorkspace({
               return (
                 <div
                   key={ord.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 text-xs"
+                  className="bg-white rounded-2xl border border-emerald-900/15 p-4 space-y-3 text-xs"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <div className="font-extrabold text-sm flex flex-wrap items-center gap-2">
+                      <div className="font-extrabold text-sm text-emerald-950 flex flex-wrap items-center gap-2">
                         <span>
                           {ord.id} • {ord.shopName} • {formatKES(ord.buyerPaidTotal)}
                         </span>
                         {ord.isGiftFromAbroad && (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold">
-                            🎁 Surprise Gift Delivery
+                          <span className="px-2 py-0.5 rounded-full bg-[#1b4d3e] text-white text-[10px] font-extrabold">
+                            🎁 Shopping for Other / Gift
                           </span>
                         )}
                       </div>
-                      <div className="text-slate-600 mt-0.5">{ord.paymentMethod}</div>
+                      <div className="text-emerald-800/80 mt-0.5">{ord.paymentMethod}</div>
                       {ord.isGiftFromAbroad && (
                         <div className="mt-1 p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] space-y-0.5">
                           <div>
-                            <strong>Recipient in Kenya:</strong> {ord.recipientName || 'Recipient'} (
+                            <strong>Recipient:</strong> {ord.recipientName || 'Recipient'} (
                             {ord.recipientPhone || ord.arrivalPhone})
                             {ord.hidePriceOnReceipt && (
-                              <span className="ml-1.5 font-extrabold text-sky-800">
+                              <span className="ml-1.5 font-extrabold text-[#1b4d3e]">
                                 • Price Hidden on Receipt
                               </span>
                             )}
@@ -1441,18 +1632,18 @@ export default function BuyerWorkspace({
                           )}
                         </div>
                       )}
-                      <div className="text-slate-700 mt-0.5">
+                      <div className="text-emerald-950 mt-0.5">
                         <strong>Delivery Location:</strong> {ord.deliveryLocation} •{' '}
                         <strong>Call Phone:</strong> {ord.arrivalPhone}
                       </div>
                       {ord.deliveryNote && (
-                        <div className="text-sky-900 font-semibold mt-0.5">
-                          <strong>Delivery Instructions:</strong> {ord.deliveryNote}
+                        <div className="text-[#1b4d3e] font-semibold mt-0.5">
+                          <strong>Instructions:</strong> {ord.deliveryNote}
                         </div>
                       )}
                     </div>
 
-                    <span className="px-3 py-1.5 rounded-xl bg-slate-100 font-extrabold">
+                    <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-[#1b4d3e] border border-emerald-200 font-extrabold">
                       {ord.status.replace(/_/g, ' ')}
                       {ord.status === 'INSPECTION_WINDOW' &&
                         ` (${formatCountdown(ord.remainingSeconds)})`}
@@ -1460,16 +1651,16 @@ export default function BuyerWorkspace({
                   </div>
 
                   {canConfirmReceipt && (
-                    <div className="pt-2 border-t flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500">
-                        Received your package? Tick below to release escrow payment to{' '}
+                    <div className="pt-2 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-emerald-800/80">
+                        Received your package? Release escrow payment to{' '}
                         <strong>{ord.shopName}</strong>:
                       </span>
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() => onAdvanceOrder(ord.id, 'RELEASED')}
-                          className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
+                          className="px-4 py-2 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
                         >
                           <CheckCircle2 className="w-4 h-4" />
                           Tick Product Received &amp; Release Funds
@@ -1492,8 +1683,8 @@ export default function BuyerWorkspace({
                   )}
 
                   {ord.status === 'RELEASED' && (
-                    <div className="pt-2 border-t flex items-center justify-between">
-                      <span className="text-emerald-700 font-extrabold">
+                    <div className="pt-2 border-t border-emerald-100 flex items-center justify-between">
+                      <span className="text-[#1b4d3e] font-extrabold">
                         ✓ Completed &amp; Funds Released to Seller
                       </span>
                       <div className="flex items-center gap-1">
@@ -1521,10 +1712,10 @@ export default function BuyerWorkspace({
 
       {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
-        <div className="max-w-md bg-white rounded-2xl border p-5 space-y-3 text-xs">
-          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
-            <div className="font-bold text-emerald-900">Buyer Escrow Refund &amp; Top-Up Wallet</div>
-            <div className="text-2xl font-extrabold text-emerald-950 mt-1">
+        <div className="max-w-md bg-white rounded-2xl border border-emerald-900/15 p-5 space-y-3 text-xs">
+          <div className="p-4 rounded-xl bg-[#1b4d3e] text-white">
+            <div className="font-bold text-emerald-100">Buyer Escrow Refund &amp; Top-Up Wallet</div>
+            <div className="text-2xl font-extrabold mt-1">
               {formatKES(walletBalance)}
             </div>
           </div>
@@ -1533,7 +1724,7 @@ export default function BuyerWorkspace({
             value={wdAmt}
             onChange={(e) => setWdAmt(e.target.value)}
             placeholder="Withdraw Amount (KES)"
-            className="w-full px-3 py-2 border rounded-xl font-extrabold"
+            className="w-full px-3 py-2 border border-emerald-300 rounded-xl font-extrabold"
           />
           <input
             type="password"
@@ -1541,7 +1732,7 @@ export default function BuyerWorkspace({
             value={wdPin}
             onChange={(e) => setWdPin(e.target.value.replace(/\D/g, ''))}
             placeholder="Enter 4-Digit Wallet PIN"
-            className="w-full px-3 py-2 border rounded-xl font-mono"
+            className="w-full px-3 py-2 border border-emerald-300 rounded-xl font-mono"
           />
           <button
             type="button"
@@ -1550,7 +1741,7 @@ export default function BuyerWorkspace({
               setWdAmt('');
               setWdPin('');
             }}
-            className="w-full py-2.5 rounded-xl bg-slate-900 text-white font-extrabold cursor-pointer"
+            className="w-full py-2.5 rounded-xl bg-[#1b4d3e] hover:bg-emerald-800 text-white font-extrabold cursor-pointer"
           >
             Withdraw to M-Pesa
           </button>
