@@ -1,196 +1,176 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
-  ArrowLeft,
-  PhoneCall,
-  Search,
   Send,
-  Image as ImageIcon,
-  CheckCheck,
+  Search,
   Check,
+  CheckCheck,
   Smile,
-  CreditCard,
-  ShieldCheck,
-  MessageSquare,
-  Bell
+  Receipt,
+  Tag,
+  PhoneCall,
+  Image as ImageIcon
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 
-const QUICK_EMOJIS = ['👍', '🙏', '✅', '❤️', '😊', '🔥', '📦', '💰'];
-
-const WHATSAPP_WALLPAPER_STYLE = {
-  backgroundColor: '#f0f5ed',
-  backgroundImage: `radial-gradient(#3b7a1f18 1px, transparent 1px), radial-gradient(#3b7a1f12 1px, #f0f5ed 1px)`,
-  backgroundSize: '28px 28px',
-  backgroundPosition: '0 0, 14px 14px'
-};
+const QUICK_EMOJIS = ['👍', '🙏', '🔥', '✅', '💰', '📦', '🤝', '😊', '❤️', '🧾', '🚚', '⭐'];
 
 export default function WhatsAppChatBox({
-  role = 'buyer',
+  currentRole = 'buyer', // 'buyer' | 'seller' | 'provider'
   threads = [],
   activeThreadId = '',
-  messages = [],
-  isOtherTyping = false,
-  otherPhone = '',
-  headerTitle = '',
-  headerSubtitle = '',
-  headerAvatar = '',
   onSelectThread,
+  messagesByThread = {},
+  typingByThread = {},
   onSendMessage,
+  onMarkRead,
   onNotifyTyping,
-  onOpenPaymentLink,
-  onOpenPushLinkModal,
-  onBackFromChat
+  onOpenBargainLinkModal,
+  onSendReceipt,
+  onPayLink
 }) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [text, setText] = useState('');
+  const [query, setQuery] = useState('');
+  const [draft, setDraft] = useState('');
   const [showEmojis, setShowEmojis] = useState(false);
-  const [mobileShowChat, setMobileShowChat] = useState(false);
-  const [newMsgBanner, setNewMsgBanner] = useState(false);
-
-  const fileInputRef = useRef(null);
+  const [bargainPrice, setBargainPrice] = useState('');
+  const [showBargainBar, setShowBargainBar] = useState(false);
   const bottomRef = useRef(null);
-  const prevLenRef = useRef(messages.length);
 
   const filteredThreads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
-        (t.name || '').toLowerCase().includes(q) ||
-        (t.lastText || '').toLowerCase().includes(q) ||
-        (t.subtitle || '').toLowerCase().includes(q)
-    );
-  }, [threads, searchQuery]);
+    const q = query.trim().toLowerCase();
+    return threads.filter((t) => {
+      const msgs = messagesByThread[t.id] || [];
+      const last = msgs[msgs.length - 1];
+      const blob = `${t.title || ''} ${t.subtitle || ''} ${last?.text || ''}`.toLowerCase();
+      return !q || blob.includes(q);
+    });
+  }, [threads, messagesByThread, query]);
+
+  const activeThread =
+    threads.find((t) => t.id === activeThreadId) || filteredThreads[0] || null;
+  const activeMessages = activeThread ? messagesByThread[activeThread.id] || [] : [];
+  const typingInfo = activeThread ? typingByThread[activeThread.id] : null;
 
   useEffect(() => {
-    if (messages.length > prevLenRef.current) {
-      const latest = messages[messages.length - 1];
-      if (latest && latest.sender !== role) {
-        setNewMsgBanner(true);
-        const timer = setTimeout(() => setNewMsgBanner(false), 4000);
-        prevLenRef.current = messages.length;
-        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-        return () => clearTimeout(timer);
-      }
-    }
-    prevLenRef.current = messages.length;
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-    return undefined;
-  }, [messages, role]);
+    if (!activeThread?.id || !onMarkRead) return;
+    const hasUnread = activeMessages.some((m) => m.senderRole !== currentRole && !m.read);
+    if (hasUnread) onMarkRead(activeThread.id);
+  }, [activeThread?.id, activeMessages, currentRole, onMarkRead]);
 
-  const handleThreadClick = (threadId) => {
-    if (onSelectThread) onSelectThread(threadId);
-    setMobileShowChat(true);
-    setNewMsgBanner(false);
-  };
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeMessages.length, activeThread?.id]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    const clean = text.trim();
-    if (!clean || !activeThreadId) return;
-    onSendMessage(activeThreadId, clean);
-    setText('');
+    if (!activeThread || !draft.trim()) return;
+    onSendMessage(activeThread.id, {
+      type: 'text',
+      text: draft.trim()
+    });
+    setDraft('');
     setShowEmojis(false);
   };
 
-  const handlePickPhoto = (e) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeThreadId) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      onSendMessage(activeThreadId, {
-        type: 'media_attachment',
-        mediaUrl: String(reader.result || ''),
-        text: text.trim() || 'Sent a photo'
-      });
-      setText('');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+  const handleSendBargainOffer = () => {
+    if (!activeThread || Number(bargainPrice) <= 0) return;
+    onSendMessage(activeThread.id, {
+      type: 'bargain_offer',
+      offerPrice: Number(bargainPrice),
+      text: `🤝 Bargain Offer: Can we do ${formatKES(Number(bargainPrice))}?`
+    });
+    setBargainPrice('');
+    setShowBargainBar(false);
+  };
+
+  const renderTicks = (msg) => {
+    if (msg.senderRole !== currentRole) return null;
+    if (msg.read) {
+      return (
+        <span className="inline-flex items-center gap-0.5 text-sky-200 font-extrabold" title="Read">
+          <CheckCheck className="w-3.5 h-3.5" />
+        </span>
+      );
+    }
+    if (msg.delivered) {
+      return (
+        <span className="inline-flex items-center gap-0.5 text-white/85" title="Delivered">
+          <CheckCheck className="w-3.5 h-3.5" />
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center text-white/75" title="Sent">
+        <Check className="w-3.5 h-3.5" />
+      </span>
+    );
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-[#3b7a1f]/25 shadow-md overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[76vh]">
-      <div
-        className={`lg:col-span-4 border-r border-[#3b7a1f]/15 flex flex-col bg-white ${
-          mobileShowChat ? 'hidden lg:flex' : 'flex'
-        }`}
-      >
-        <div className="px-4 py-3 bg-[#3b7a1f] text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <MessageSquare className="w-5 h-5" />
-            <span className="font-extrabold text-sm">
-              {role === 'seller' ? 'Customer Chats' : 'Smart Trolley Chats'}
-            </span>
-          </div>
-          <span className="text-[10px] font-bold bg-white/20 px-2.5 py-0.5 rounded-full">
+    <div className="bg-white rounded-2xl border border-[#3b7a1f]/25 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[76vh]">
+      {/* Threads Pane */}
+      <div className="lg:col-span-4 border-r border-[#e8f4e2] flex flex-col bg-white min-h-0">
+        <div className="p-3 bg-[#3b7a1f] text-white flex items-center justify-between shrink-0">
+          <span className="text-sm font-extrabold">Smart Trolley Chats</span>
+          <span className="text-[10px] font-bold bg-white/20 px-2 py-0.5 rounded-full">
             {threads.length}
           </span>
         </div>
 
-        <div className="p-2.5 border-b border-[#3b7a1f]/10 bg-white">
+        <div className="p-2 border-b border-[#e8f4e2]">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#3b7a1f] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search or start new chat..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-[#e8f4e2]/60 border border-[#3b7a1f]/20 rounded-full focus:outline-none focus:border-[#3b7a1f]"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search chats or messages..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#f4f9f1] border border-[#3b7a1f]/25 rounded-full outline-none"
             />
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-[#e8f4e2]">
+        <div className="flex-1 overflow-y-auto divide-y divide-[#e8f4e2] min-h-0">
           {filteredThreads.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500">
-              No conversations yet.
-            </div>
+            <div className="p-6 text-center text-xs text-slate-500">No conversations yet.</div>
           ) : (
             filteredThreads.map((t) => {
-              const active = t.id === activeThreadId;
+              const msgs = messagesByThread[t.id] || [];
+              const last = msgs[msgs.length - 1];
+              const unread = msgs.filter((m) => m.senderRole !== currentRole && !m.read).length;
+              const isSelected = activeThread?.id === t.id;
+              const isTyping = typingByThread[t.id]?.active && typingByThread[t.id]?.role !== currentRole;
+
               return (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => handleThreadClick(t.id)}
-                  className={`w-full px-3.5 py-3 flex items-center gap-3 text-left cursor-pointer transition ${
-                    active ? 'bg-[#e8f4e2]' : 'hover:bg-[#f4f9f1]'
+                  onClick={() => onSelectThread && onSelectThread(t.id)}
+                  className={`w-full px-3 py-3 text-left flex items-center gap-3 cursor-pointer transition ${
+                    isSelected ? 'bg-[#e8f4e2]' : 'hover:bg-[#f4f9f1]'
                   }`}
                 >
-                  {t.avatar ? (
-                    <img
-                      src={t.avatar}
-                      alt={t.name}
-                      className="w-11 h-11 rounded-full object-cover border border-[#3b7a1f]/30 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-11 h-11 rounded-full bg-[#3b7a1f] text-white font-extrabold text-xs flex items-center justify-center shrink-0">
-                      {(t.name || 'ST').slice(0, 2).toUpperCase()}
-                    </div>
-                  )}
-
+                  <div className="w-10 h-10 rounded-full bg-[#3b7a1f] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                    {(t.title || 'ST').slice(0, 2).toUpperCase()}
+                  </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-[#255213] truncate">
-                        {t.name}
+                        {t.title}
                       </span>
-                      <span className="text-[10px] font-semibold text-[#3b7a1f] shrink-0">
-                        {t.lastTime}
+                      <span className="text-[10px] text-[#3b7a1f] shrink-0">
+                        {last?.time || ''}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 mt-0.5">
                       <p
                         className={`text-[11px] truncate ${
-                          t.isTyping
-                            ? 'text-[#3b7a1f] font-bold italic'
-                            : 'text-slate-600'
+                          isTyping ? 'text-[#3b7a1f] font-extrabold italic' : 'text-slate-600'
                         }`}
                       >
-                        {t.isTyping ? 'typing...' : t.lastText}
+                        {isTyping ? 'typing...' : last?.text || 'Tap to chat & bargain'}
                       </p>
-                      {t.unreadCount > 0 && (
-                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#3b7a1f] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">
-                          {t.unreadCount}
+                      {unread > 0 && (
+                        <span className="min-w-[19px] h-[19px] px-1.5 rounded-full bg-[#3b7a1f] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">
+                          {unread}
                         </span>
                       )}
                     </div>
@@ -202,133 +182,124 @@ export default function WhatsAppChatBox({
         </div>
       </div>
 
-      <div
-        className={`lg:col-span-8 flex flex-col relative ${
-          mobileShowChat ? 'flex' : 'hidden lg:flex'
-        }`}
-      >
-        <div className="px-3.5 py-2.5 bg-[#3b7a1f] text-white flex items-center justify-between gap-2 shrink-0 shadow-xs">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileShowChat(false);
-                if (onBackFromChat) onBackFromChat();
-              }}
-              className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer lg:hidden"
-              title="Back to chats"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            {headerAvatar ? (
-              <img
-                src={headerAvatar}
-                alt={headerTitle}
-                className="w-9 h-9 rounded-full object-cover border border-white/60 shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-full bg-white text-[#3b7a1f] text-xs font-extrabold flex items-center justify-center shrink-0">
-                {(headerTitle || 'ST').slice(0, 2).toUpperCase()}
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="text-xs sm:text-sm font-extrabold truncate">
-                {headerTitle || 'Select a conversation'}
-              </div>
-              <div className="text-[10px] text-[#e8f4e2] truncate">
-                {isOtherTyping ? 'typing...' : headerSubtitle || 'online'}
-              </div>
+      {/* Messages Pane */}
+      <div className="lg:col-span-8 flex flex-col bg-[#f4f9f1] min-h-0">
+        <div className="px-4 py-2.5 bg-[#3b7a1f] text-white flex items-center justify-between shrink-0">
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold truncate">
+              {activeThread?.title || 'Select a conversation'}
+            </div>
+            <div className="text-[10px] text-[#e8f4e2] truncate">
+              {typingInfo?.active && typingInfo?.role !== currentRole
+                ? 'typing...'
+                : activeThread?.subtitle || 'Bargain • Payment Links • Receipts'}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {role === 'seller' && onOpenPushLinkModal && (
+          <div className="flex items-center gap-1.5">
+            {currentRole === 'buyer' ? (
               <button
                 type="button"
-                onClick={onOpenPushLinkModal}
-                className="px-3 py-1.5 rounded-full bg-white text-[#255213] hover:bg-[#e8f4e2] text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                onClick={() => setShowBargainBar((v) => !v)}
+                className="px-2.5 py-1.5 rounded-xl bg-white text-[#255213] text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
               >
-                <CreditCard className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Push Link</span>
+                <Tag className="w-3 h-3" /> Bargain
               </button>
+            ) : (
+              <>
+                {onOpenBargainLinkModal && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenBargainLinkModal(activeThread?.id)}
+                    className="px-2.5 py-1.5 rounded-xl bg-white text-[#255213] text-[10px] font-extrabold cursor-pointer"
+                  >
+                    + Payment Link
+                  </button>
+                )}
+                {onSendReceipt && (
+                  <button
+                    type="button"
+                    onClick={() => onSendReceipt(activeThread?.id)}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#255213] text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Receipt className="w-3 h-3" /> Receipt
+                  </button>
+                )}
+              </>
             )}
-            {otherPhone && (
+            {activeThread?.phone && (
               <a
-                href={`tel:${otherPhone}`}
-                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
-                title="Call"
+                href={`tel:${activeThread.phone}`}
+                className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold flex items-center gap-1"
               >
-                <PhoneCall className="w-4 h-4" />
+                <PhoneCall className="w-3 h-3" /> Call
               </a>
             )}
           </div>
         </div>
 
-        {newMsgBanner && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1 rounded-full bg-[#255213] text-white text-[10px] font-extrabold shadow-md flex items-center gap-1.5">
-            <Bell className="w-3 h-3" /> New message received
+        {showBargainBar && currentRole === 'buyer' && (
+          <div className="px-3 py-2 bg-[#e8f4e2] border-b border-[#3b7a1f]/20 flex items-center gap-2 text-xs shrink-0">
+            <input
+              type="number"
+              value={bargainPrice}
+              onChange={(e) => setBargainPrice(e.target.value)}
+              placeholder="Your offer price (KES)"
+              className="flex-1 px-3 py-1.5 rounded-xl border border-[#3b7a1f]/35 bg-white font-extrabold"
+            />
+            <button
+              type="button"
+              onClick={handleSendBargainOffer}
+              className="px-3.5 py-1.5 rounded-xl bg-[#3b7a1f] text-white font-extrabold cursor-pointer"
+            >
+              Send Offer
+            </button>
           </div>
         )}
 
-        <div
-          style={WHATSAPP_WALLPAPER_STYLE}
-          className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5"
-        >
-          <div className="flex justify-center mb-2">
-            <div className="px-3 py-1 rounded-full bg-white/90 border border-[#3b7a1f]/20 text-[10px] font-bold text-[#255213] flex items-center gap-1 shadow-2xs">
-              <ShieldCheck className="w-3 h-3 text-[#3b7a1f]" />
-              Private 1-on-1 Chat • Smart Trolley
-            </div>
-          </div>
-
-          {messages.length === 0 ? (
-            <div className="h-48 flex items-center justify-center">
-              <div className="bg-white/95 border border-[#3b7a1f]/20 rounded-2xl px-4 py-3 text-center text-xs text-[#255213] shadow-2xs">
-                Say hello to start bargaining or send a photo!
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 min-h-0">
+          {activeMessages.length === 0 ? (
+            <div className="h-full flex items-center justify-center">
+              <div className="bg-white border border-[#3b7a1f]/25 rounded-2xl px-4 py-3 text-xs text-[#255213]">
+                Start chatting, bargain a lower price, receive payment links, and get receipts here.
               </div>
             </div>
           ) : (
-            messages.map((m) => {
-              const isMine = m.sender === role;
+            activeMessages.map((m) => {
+              const mine = m.senderRole === currentRole;
               return (
-                <div
-                  key={m.id}
-                  className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
-                >
+                <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`max-w-[82%] sm:max-w-[70%] px-3 py-2 rounded-2xl text-xs shadow-xs space-y-1 ${
-                      isMine
-                        ? 'bg-[#d9f0c7] text-[#17330c] rounded-br-xs border border-[#3b7a1f]/20'
-                        : 'bg-white text-slate-900 rounded-bl-xs border border-slate-200'
+                    className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs shadow-2xs space-y-1.5 ${
+                      mine
+                        ? 'bg-[#3b7a1f] text-white rounded-br-xs'
+                        : 'bg-white text-[#255213] border border-[#3b7a1f]/25 rounded-bl-xs'
                     }`}
                   >
-                    {m.mediaUrl && (
-                      <img
-                        src={m.mediaUrl}
-                        alt="attachment"
-                        className="max-h-56 w-auto rounded-xl object-contain bg-white mb-1"
-                      />
+                    {m.type === 'receipt' && (
+                      <div className="text-[10px] font-extrabold uppercase tracking-wide opacity-90 flex items-center gap-1">
+                        <Receipt className="w-3.5 h-3.5" /> Receipt • {m.receiptId || 'PAID'}
+                      </div>
                     )}
-                    <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
+                    <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
 
-                    {m.type === 'payment_link' && m.request && onOpenPaymentLink && (
+                    {m.type === 'payment_link' && m.amount > 0 && currentRole === 'buyer' && (
                       <button
                         type="button"
-                        onClick={() => onOpenPaymentLink(m.request)}
-                        className="mt-1.5 w-full py-2 px-3 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white font-extrabold cursor-pointer transition"
+                        onClick={() => onPayLink && onPayLink(m)}
+                        className="w-full py-2 px-3 rounded-xl bg-white text-[#255213] hover:bg-[#e8f4e2] font-extrabold cursor-pointer border border-[#3b7a1f]/30"
                       >
-                        Pay Link ({formatKES(m.request.agreedTotal)})
+                        Pay Agreed Price ({formatKES(m.amount)})
                       </button>
                     )}
 
-                    <div className="flex items-center justify-end gap-1 text-[9px] text-[#255213]/70 pt-0.5">
-                      <span>{m.time}</span>
-                      {isMine &&
-                        (m.read ? (
-                          <CheckCheck className="w-3.5 h-3.5 text-sky-600" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5 text-[#3b7a1f]" />
-                        ))}
+                    <div
+                      className={`text-[9px] flex items-center justify-end gap-1 ${
+                        mine ? 'text-[#e8f4e2]' : 'text-[#3b7a1f]/70'
+                      }`}
+                    >
+                      <span>{m.time || ''}</span>
+                      {renderTicks(m)}
                     </div>
                   </div>
                 </div>
@@ -339,13 +310,13 @@ export default function WhatsAppChatBox({
         </div>
 
         {showEmojis && (
-          <div className="px-3 py-2 bg-white border-t border-[#3b7a1f]/15 flex items-center gap-2 overflow-x-auto">
+          <div className="px-3 py-2 bg-white border-t border-[#e8f4e2] flex flex-wrap gap-1.5 shrink-0">
             {QUICK_EMOJIS.map((em) => (
               <button
                 key={em}
                 type="button"
-                onClick={() => setText((prev) => `${prev}${em}`)}
-                className="text-lg hover:scale-125 transition cursor-pointer"
+                onClick={() => setDraft((d) => `${d}${em}`)}
+                className="px-2 py-1 rounded-lg hover:bg-[#e8f4e2] text-sm cursor-pointer"
               >
                 {em}
               </button>
@@ -355,46 +326,28 @@ export default function WhatsAppChatBox({
 
         <form
           onSubmit={handleSubmit}
-          className="p-2.5 bg-[#f0f5ed] border-t border-[#3b7a1f]/20 flex items-center gap-2 shrink-0"
+          className="p-2.5 bg-white border-t border-[#3b7a1f]/25 flex items-center gap-2 shrink-0"
         >
           <button
             type="button"
             onClick={() => setShowEmojis((v) => !v)}
-            className="w-9 h-9 rounded-full bg-white hover:bg-[#e8f4e2] text-[#3b7a1f] flex items-center justify-center cursor-pointer shrink-0 border border-[#3b7a1f]/20"
-            title="Emoji"
+            className="w-9 h-9 rounded-full bg-[#e8f4e2] text-[#255213] flex items-center justify-center cursor-pointer shrink-0"
+            title="Emojis"
           >
             <Smile className="w-4 h-4" />
           </button>
-
           <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handlePickPhoto}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="w-9 h-9 rounded-full bg-white hover:bg-[#e8f4e2] text-[#3b7a1f] flex items-center justify-center cursor-pointer shrink-0 border border-[#3b7a1f]/20"
-            title="Send photo"
-          >
-            <ImageIcon className="w-4 h-4" />
-          </button>
-
-          <input
-            value={text}
+            value={draft}
             onChange={(e) => {
-              setText(e.target.value);
-              if (onNotifyTyping && activeThreadId) onNotifyTyping(activeThreadId);
+              setDraft(e.target.value);
+              if (activeThread && onNotifyTyping) onNotifyTyping(activeThread.id);
             }}
-            placeholder="Type a message..."
-            className="flex-1 px-4 py-2 text-xs bg-white border border-[#3b7a1f]/25 rounded-full focus:outline-none focus:border-[#3b7a1f]"
+            placeholder="Message, bargain price, share link..."
+            className="flex-1 px-4 py-2 text-xs bg-[#f4f9f1] border border-[#3b7a1f]/25 rounded-full outline-none focus:border-[#3b7a1f]"
           />
-
           <button
             type="submit"
-            className="w-10 h-10 rounded-full bg-[#3b7a1f] hover:bg-[#2f6318] text-white flex items-center justify-center cursor-pointer shrink-0 shadow-xs"
+            className="w-10 h-10 rounded-full bg-[#3b7a1f] hover:bg-[#2f6318] text-white flex items-center justify-center cursor-pointer shrink-0"
             title="Send"
           >
             <Send className="w-4 h-4" />
