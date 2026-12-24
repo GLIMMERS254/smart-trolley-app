@@ -232,7 +232,6 @@ export async function upsertCloudAccount(acc) {
     kyc_scan_result: acc.kycScanResult || null,
     pin: safePin,
     wallet_pin: safeWalletPin,
-    wallet_balance: Number(acc.walletBalance || 0),
     buyer_preferences: {
       favoriteShopIds: acc.favoriteShopIds || [],
       viewedShopIds: acc.viewedShopIds || [],

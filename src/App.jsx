@@ -14,7 +14,10 @@ import {
   generateTransactionCode,
   createTransactionRecord
 } from './lib/securityStorage.js';
-import { WALLET_ACTIONS_ENABLED } from './lib/financialMode.js';
+import {
+  WALLET_ACTIONS_ENABLED,
+  WALLET_SIMULATION_MODE
+} from './lib/financialMode.js';
 import {
   supabase,
   isSupabaseConfigured,
@@ -299,7 +302,15 @@ export default function App() {
         if (cloud.accounts.length > 0) {
           setAccounts((prev) => {
             const mergedMap = new Map(prev.map((a) => [a.id, a]));
-            cloud.accounts.forEach((ca) => mergedMap.set(ca.id, ca));
+            cloud.accounts.forEach((ca) => {
+              const localAccount = mergedMap.get(ca.id);
+              mergedMap.set(
+                ca.id,
+                WALLET_SIMULATION_MODE && localAccount
+                  ? { ...ca, walletBalance: localAccount.walletBalance }
+                  : ca
+              );
+            });
             return Array.from(mergedMap.values());
           });
         }
@@ -307,7 +318,15 @@ export default function App() {
         if (cloud.shops.length > 0) {
           setShops((prev) => {
             const mergedMap = new Map(prev.map((s) => [s.id, s]));
-            cloud.shops.forEach((cs) => mergedMap.set(cs.id, cs));
+            cloud.shops.forEach((cs) => {
+              const localShop = mergedMap.get(cs.id);
+              mergedMap.set(
+                cs.id,
+                WALLET_SIMULATION_MODE && localShop
+                  ? { ...cs, products: localShop.products }
+                  : cs
+              );
+            });
             return Array.from(mergedMap.values());
           });
         }
@@ -401,8 +420,26 @@ export default function App() {
         if (Object.keys(cloud.paymentRequests).length > 0) {
           setPaymentRequests(cloud.paymentRequests);
         }
-        if (cloud.orders.length > 0) setOrders(cloud.orders);
-        if (cloud.transactions?.length > 0) setTransactions(cloud.transactions);
+        if (cloud.orders.length > 0) {
+          setOrders((prev) => {
+            const merged = new Map(cloud.orders.map((order) => [order.id, order]));
+            if (WALLET_SIMULATION_MODE) {
+              prev.forEach((order) => merged.set(order.id, order));
+            }
+            return Array.from(merged.values());
+          });
+        }
+        if (cloud.transactions?.length > 0) {
+          setTransactions((prev) => {
+            const merged = new Map(
+              cloud.transactions.map((transaction) => [transaction.id, transaction])
+            );
+            if (WALLET_SIMULATION_MODE) {
+              prev.forEach((transaction) => merged.set(transaction.id, transaction));
+            }
+            return Array.from(merged.values());
+          });
+        }
       } catch {
         // Ignore transient sync errors
       }
@@ -549,7 +586,7 @@ export default function App() {
   const recordTransaction = (txnPayload) => {
     const record = createTransactionRecord(txnPayload);
     setTransactions((prev) => [record, ...prev]);
-    insertCloudTransaction(record);
+    if (!WALLET_SIMULATION_MODE) insertCloudTransaction(record);
     return record;
   };
 
@@ -571,7 +608,7 @@ export default function App() {
             setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
             setSellerCleared((b) => b + o.sellerNetPayout);
             recordTransaction({
-              type: 'ESCROW_RELEASE',
+              type: WALLET_SIMULATION_MODE ? 'TEST_ESCROW_RELEASE' : 'ESCROW_RELEASE',
               orderId: o.id,
               shopId: o.shopId,
               shopName: o.shopName,
@@ -797,13 +834,23 @@ export default function App() {
     }));
 
     if (realtimeChannelRef.current) {
-      realtimeChannelRef.current.send({
-        type: 'broadcast',
-        event: 'instant_chat',
-        payload: { shopId: threadKey, msg: msgObj }
-      });
+      if (
+        !WALLET_SIMULATION_MODE ||
+        !['payment_link', 'order_confirmation', 'order_cancelled_notice'].includes(msgObj.type)
+      ) {
+        realtimeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'instant_chat',
+          payload: { shopId: threadKey, msg: msgObj }
+        });
+      }
     }
-    insertCloudChat(threadKey, msgObj);
+    if (
+      !WALLET_SIMULATION_MODE ||
+      !['payment_link', 'order_confirmation', 'order_cancelled_notice'].includes(msgObj.type)
+    ) {
+      insertCloudChat(threadKey, msgObj);
+    }
     return true;
   };
 
@@ -861,10 +908,10 @@ export default function App() {
       setAccounts((prev) =>
         prev.map((account) => (account.id === updatedBuyer.id ? updatedBuyer : account))
       );
-      void upsertCloudAccount(updatedBuyer);
+      if (!WALLET_SIMULATION_MODE) void upsertCloudAccount(updatedBuyer);
       setSellerLocked((balance) => Math.max(0, balance - Number(order.sellerNetPayout || 0)));
       const refundTxn = recordTransaction({
-        type: 'REFUND_TO_WALLET',
+        type: WALLET_SIMULATION_MODE ? 'TEST_REFUND_TO_WALLET' : 'REFUND_TO_WALLET',
         orderId: order.id,
         accountId: updatedBuyer.id,
         accountName: updatedBuyer.displayName || order.buyerName,
@@ -881,13 +928,17 @@ export default function App() {
         remainingSeconds: 0
       };
       setOrders((prev) => prev.map((item) => (item.id === orderId ? updatedOrder : item)));
-      upsertCloudOrder(updatedOrder);
+      if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(updatedOrder);
       const privateThread = buildPrivateThreadKey(order.shopId, updatedBuyer.id);
       handleSendChat(privateThread, isShopWeb || isAdminWeb ? 'seller' : 'buyer', {
         type: 'order_cancelled_notice',
-        text: `Order ${order.id} refunded ${formatKES(refundAmount)} to the buyer’s Smart Trolley wallet. Ref: ${refundTxn.txCode}. Reason: ${updatedOrder.refundReason}`
+        text: `${WALLET_SIMULATION_MODE ? 'TEST SIMULATION — no money moved. ' : ''}Order ${order.id} refund ${WALLET_SIMULATION_MODE ? 'simulated' : 'processed'} for ${formatKES(refundAmount)}. Ref: ${refundTxn.txCode}. Reason: ${updatedOrder.refundReason}`
       });
-      notify(`Refunded ${formatKES(refundAmount)} to ${updatedBuyer.displayName}’s wallet. Ref: ${refundTxn.txCode}`);
+      notify(
+        WALLET_SIMULATION_MODE
+          ? `TEST ONLY: simulated refund ${formatKES(refundAmount)} to ${updatedBuyer.displayName}. No money moved. Ref: ${refundTxn.txCode}`
+          : `Refunded ${formatKES(refundAmount)} to ${updatedBuyer.displayName}’s wallet. Ref: ${refundTxn.txCode}`
+      );
       return;
     }
 
@@ -898,14 +949,18 @@ export default function App() {
           setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
           setSellerCleared((b) => b + o.sellerNetPayout);
           const relTxn = recordTransaction({
-            type: 'ESCROW_RELEASE',
+            type: WALLET_SIMULATION_MODE ? 'TEST_ESCROW_RELEASE' : 'ESCROW_RELEASE',
             orderId: o.id,
             shopId: o.shopId,
             shopName: o.shopName,
             amountKes: o.sellerNetPayout,
             paymentMethod: 'Buyer Confirmed Receipt'
           });
-          notify(`Funds Released to ${o.shopName}! Ref: ${relTxn.txCode}`);
+          notify(
+            WALLET_SIMULATION_MODE
+              ? `TEST ONLY: simulated release of ${formatKES(o.sellerNetPayout)} to ${o.shopName}. No money moved. Ref: ${relTxn.txCode}`
+              : `Funds Released to ${o.shopName}! Ref: ${relTxn.txCode}`
+          );
         } else {
           notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
         }
@@ -916,7 +971,7 @@ export default function App() {
             nextStatus === 'IN_TRANSIT' ? details || o.riderDispatchInfo || null : o.riderDispatchInfo || null,
           remainingSeconds: nextStatus === 'INSPECTION_WINDOW' ? 6 * 3600 : 0
         };
-        upsertCloudOrder(updatedOrd);
+        if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(updatedOrd);
         return updatedOrd;
       })
     );
@@ -1365,7 +1420,7 @@ export default function App() {
         account.id === currentAccount.id ? updatedAccount : account
       )
     );
-    void upsertCloudAccount(updatedAccount);
+    if (!WALLET_SIMULATION_MODE) void upsertCloudAccount(updatedAccount);
     const testTopUp = recordTransaction({
       type: 'TEST_WALLET_CREDIT',
       accountId: currentAccount.id,
@@ -1531,11 +1586,11 @@ export default function App() {
           account.id === currentAccount.id ? updatedBuyer : account
         )
       );
-      void upsertCloudAccount(updatedBuyer);
+      if (!WALLET_SIMULATION_MODE) void upsertCloudAccount(updatedBuyer);
 
       const orderId = checkoutDetails.orderCode;
       const paymentTransaction = recordTransaction({
-        type: 'ESCROW_PAYMENT',
+        type: WALLET_SIMULATION_MODE ? 'TEST_ESCROW_PAYMENT' : 'ESCROW_PAYMENT',
         orderId,
         accountId: currentAccount.id,
         accountName: currentAccount.displayName,
@@ -1554,6 +1609,7 @@ export default function App() {
         deliveryLocation: checkoutDetails.location,
         arrivalPhone: checkoutDetails.phone,
         paymentMethod: checkoutDetails.paymentLabel,
+        isTestSimulation: WALLET_SIMULATION_MODE,
         buyerPaidTotal,
         sellerNetPayout,
         status: 'NEW_PAID_ORDER',
@@ -1572,7 +1628,7 @@ export default function App() {
         createdAt: new Date().toISOString()
       };
       setOrders((previous) => [order, ...previous]);
-      void upsertCloudOrder(order);
+      if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(order);
       setSellerLocked((previous) => previous + sellerNetPayout);
 
       const updatedShop = {
@@ -1592,7 +1648,7 @@ export default function App() {
       setShops((previous) =>
         previous.map((item) => (item.id === shop.id ? updatedShop : item))
       );
-      void upsertCloudShop(updatedShop);
+      if (!WALLET_SIMULATION_MODE) void upsertCloudShop(updatedShop);
 
       const cartKeys = items.map((item) => [item.cartKey || item.id, item.qty]);
       setCart((previous) => {
@@ -1624,19 +1680,25 @@ export default function App() {
             message.type === 'payment_link' && message.request?.id === customRequest.id
         );
         setChats((previous) => ({ ...previous, [threadKey]: updatedMessages }));
-        if (changedPaymentMessage) insertCloudChat(threadKey, changedPaymentMessage);
+        if (changedPaymentMessage && !WALLET_SIMULATION_MODE) {
+          insertCloudChat(threadKey, changedPaymentMessage);
+        }
       }
 
       handleSendChat(buildPrivateThreadKey(shop.id, currentAccount.id), 'buyer', {
         type: 'order_confirmation',
         orderId,
         txCode: paymentTransaction.txCode,
-        text: `Order ${orderId} confirmed. ${items.length} item line(s), paid ${formatKES(
+        text: `${WALLET_SIMULATION_MODE ? 'TEST SIMULATION — no money moved. ' : ''}Order ${orderId} ${WALLET_SIMULATION_MODE ? 'recorded locally' : 'confirmed'}. ${items.length} item line(s), ${WALLET_SIMULATION_MODE ? 'simulated total' : 'paid'} ${formatKES(
           buyerPaidTotal
         )} from your Smart Trolley Wallet.`
       });
       setCheckoutModal(null);
-      notify(`Order ${orderId} placed. ${formatKES(buyerPaidTotal)} paid from your wallet.`);
+      notify(
+        WALLET_SIMULATION_MODE
+          ? `TEST ONLY: order ${orderId} simulated for ${formatKES(buyerPaidTotal)}. No money moved.`
+          : `Order ${orderId} placed. ${formatKES(buyerPaidTotal)} paid from your wallet.`
+      );
       return true;
     } finally {
       checkoutProcessingRef.current = false;
@@ -1884,7 +1946,7 @@ export default function App() {
             setAccounts((prev) =>
               prev.map((account) => (account.id === currentAccount.id ? updatedAccount : account))
             );
-            void upsertCloudAccount(updatedAccount);
+            if (!WALLET_SIMULATION_MODE) void upsertCloudAccount(updatedAccount);
             const wdTxn = recordTransaction({
               type: 'TEST_BUYER_WITHDRAWAL',
               accountId: currentAccount.id,
@@ -1916,7 +1978,7 @@ export default function App() {
               prev.map((o) => {
                 if (o.id !== ordId) return o;
                 const updated = { ...o, rating };
-                upsertCloudOrder(updated);
+                if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(updated);
                 return updated;
               })
             );

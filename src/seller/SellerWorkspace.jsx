@@ -1089,7 +1089,7 @@ export default function SellerWorkspace({
             ['inbox', 'Customer Enquiries & Chat'],
             ['orders', `Orders & Dispatch (${orders.length})`],
             ['audit', 'Sales & Stock Audit'],
-            ['wallet', 'Seller Wallet (disabled)']
+            ['wallet', 'Seller Wallet (test only)']
           ].map(([id, label]) => (
             <button
               key={id}
@@ -3405,6 +3405,11 @@ export default function SellerWorkspace({
                       : `Seller Net: ${formatKES(ord.sellerNetPayout)}`}{' '}
                     ({ord.buyerName})
                   </div>
+                  {ord.isTestSimulation && (
+                    <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                      TEST ONLY — NO PAYMENT
+                    </span>
+                  )}
                   <div className="text-slate-600">{ord.paymentMethod}</div>
                   <div>
                     <strong>Location:</strong> {ord.deliveryLocation} • <strong>Phone:</strong>{' '}
@@ -3662,8 +3667,8 @@ export default function SellerWorkspace({
       {tab === 'wallet' && (
         !WALLET_ACTIONS_ENABLED ? (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-xs text-amber-950 space-y-2">
-            <h2 className="font-extrabold text-sm">Wallet and payouts are disabled</h2>
-            <p>Seller balances, order releases and withdrawals are unavailable. No M-Pesa payouts will be sent.</p>
+            <h2 className="font-extrabold text-sm">Seller test wallet</h2>
+            <p>Top-ups, purchases, refunds and payouts are local test amounts only. No real money or M-Pesa is used.</p>
           </div>
         ) : (
         <div className="space-y-5">

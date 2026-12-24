@@ -985,7 +985,7 @@ export default function BuyerWorkspace({
             ['cart', `Cart & Bargain (${totalCartCount})`],
             ['inbox', 'Enquiries & Chat'],
             ['orders', `My Orders (${orders.length})`],
-            ['wallet', 'Wallet (disabled)'],
+            ['wallet', 'Wallet (test only)'],
             ['activity', 'Yearly Recap']
           ].map(([id, label]) => (
             <button
@@ -1003,7 +1003,7 @@ export default function BuyerWorkspace({
           ))}
         </div>
         <span className="text-[11px] font-bold text-amber-700 px-2 flex items-center gap-1">
-          <ShieldCheck className="w-3.5 h-3.5" /> Wallet payments disabled
+          <ShieldCheck className="w-3.5 h-3.5" /> Test wallet only • no real funds
         </span>
       </div>
 
@@ -2006,6 +2006,11 @@ export default function BuyerWorkspace({
                         {ord.isGiftFromAbroad && (
                           <span className="px-2 py-0.5 rounded-full bg-[#4d8c32] text-white text-[10px] font-extrabold">
                             🎁 Shopping for Other / Gift
+                          </span>
+                        )}
+                        {ord.isTestSimulation && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">
+                            TEST ONLY — NO PAYMENT
                           </span>
                         )}
                       </div>

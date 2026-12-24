@@ -44,14 +44,16 @@ export default function TermsModal({ open, onClose }) {
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1">
               <div className="font-extrabold flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                Wallet and Payment Actions Disabled
+                Wallet Test Mode — Not Yet a Money-Transfer Service
               </div>
               <p>
-                Wallet top-ups, checkout purchases, order refunds, and seller payouts are currently
-                disabled. No wallet balances are accepted as payment, and no M-Pesa prompt or
-                payout is sent. Orders and payment links cannot be completed through the app until
-                Safaricom approval, server-side financial processing, and secured database
-                policies are in place.
+                Wallet top-ups, purchases, refunds, and seller payout actions change simulated
+                amounts in this browser only. They are not cash, M-Pesa funds, a bank deposit, or
+                proof that money has been received or paid out. No Safaricom payment prompt or
+                payout is sent, and test orders are not shared to the cloud. Do not use real funds
+                or rely on these records as a real-money escrow service. Real payment features
+                require Safaricom approval, server-side financial processing, and secured database
+                policies.
               </p>
             </div>
 
