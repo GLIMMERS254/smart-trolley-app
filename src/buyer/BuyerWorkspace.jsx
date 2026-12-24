@@ -20,15 +20,18 @@ import {
   Search,
   UserCheck,
   Paperclip,
-  Smile
+  Smile,
+  Star,
+  Navigation
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
 import ServicesDirectory from '../services/ServicesDirectory.jsx';
 import { readChatAttachment } from '../lib/chatAttachments.js';
+import { getProductCategory, getProductSearchText } from '../lib/productTaxonomy.js';
 
 const QUICK_CHAT_EMOJIS = ['👍', '🙏', '🔥', '✅', '💰', '📦', '🤝', '😊', '❤️', '🧾'];
 
-function parseLocationSearchQuery(rawQuery) {
+function parseLocationSearchQuery(rawQuery, shops = []) {
   const clean = String(rawQuery || '').trim().toLowerCase();
   if (!clean) return { itemTerm: '', locationTerm: '' };
 
@@ -39,6 +42,34 @@ function parseLocationSearchQuery(rawQuery) {
     return {
       itemTerm: match[1].trim(),
       locationTerm: match[2].trim()
+    };
+  }
+  const knownLocations = [
+    ...new Set(
+      (shops || [])
+        .flatMap((shop) => [shop.area, shop.pinnedAddress, shop.name])
+        .filter(Boolean)
+        .flatMap((value) =>
+          String(value)
+            .split(',')
+            .map((part) => part.trim().toLowerCase())
+            .filter(Boolean)
+        )
+    )
+  ].sort((a, b) => b.length - a.length);
+  const knownLocation = knownLocations.find((value) => {
+    const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, 'i').test(clean);
+  });
+  if (knownLocation) {
+    return {
+      itemTerm: clean
+        .replace(
+          new RegExp(`\\b${knownLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
+          ''
+        )
+        .replace(/^[,\s]+|[,\s]+$/g, ''),
+      locationTerm: knownLocation
     };
   }
   return { itemTerm: clean, locationTerm: '' };
@@ -81,8 +112,22 @@ function interleaveProductsAcrossShops(shopBuckets, seed) {
   return mixed;
 }
 
+function distanceBetweenKm(a, b) {
+  if (!a || !b) return Number.POSITIVE_INFINITY;
+  const radians = (value) => (value * Math.PI) / 180;
+  const latDelta = radians(b.latitude - a.latitude);
+  const lonDelta = radians(b.longitude - a.longitude);
+  const value =
+    Math.sin(latDelta / 2) ** 2 +
+    Math.cos(radians(a.latitude)) *
+      Math.cos(radians(b.latitude)) *
+      Math.sin(lonDelta / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+}
+
 export default function BuyerWorkspace({
   isGuest = false,
+  buyerId = '',
   buyerName,
   buyerPhone = '',
   onRequireAuth,
@@ -103,6 +148,13 @@ export default function BuyerWorkspace({
   onOpenCheckout,
   onAdvanceOrder,
   onRateShop,
+  transactions = [],
+  favoriteShopIds = [],
+  viewedShopIds = [],
+  onToggleFavoriteShop,
+  onViewShop,
+  defaultDeliveryLocation = '',
+  onSaveDefaultDeliveryLocation,
   onConfirmServiceBooking,
   notify
 }) {
@@ -130,6 +182,9 @@ export default function BuyerWorkspace({
   const [showOfferInput, setShowOfferInput] = useState(false);
   const [offerPriceInput, setOfferPriceInput] = useState('');
   const [arrivalCallPhone, setArrivalCallPhone] = useState(buyerPhone || '');
+  const [buyerCoordinates, setBuyerCoordinates] = useState(null);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [recapYear, setRecapYear] = useState(new Date().getFullYear());
 
   // Shop for Other People (Gift / Proxy Shopping) state
   const [shopForOther, setShopForOther] = useState(false);
@@ -144,7 +199,7 @@ export default function BuyerWorkspace({
   useEffect(() => {
     if (!navigationTarget) return;
     if (navigationTarget.shopId) {
-      setActiveShopId(navigationTarget.shopId);
+      setActiveShopId(String(navigationTarget.shopId).split('::')[0]);
     }
     if (navigationTarget.tab) {
       setTab(navigationTarget.tab);
@@ -152,21 +207,28 @@ export default function BuyerWorkspace({
   }, [navigationTarget]);
 
   const currentShop = shops.find((s) => s.id === activeShopId) || shops[0] || null;
-  const activeShopMessages = chats[currentShop?.id] || [];
+  const activeThreadId = currentShop
+    ? `${currentShop.id}::${buyerId || 'guest'}`
+    : '';
+  const legacyShopMessages = (chats[currentShop?.id] || []).filter(
+    (message) => message.buyerId && message.buyerId === buyerId
+  );
+  const activeShopMessages =
+    chats[activeThreadId] || legacyShopMessages;
   const sellerTypingInfo =
-    currentShop && typingByShop[currentShop.id]?.role === 'seller'
-      ? typingByShop[currentShop.id]
+    currentShop && typingByShop[activeThreadId]?.role === 'seller'
+      ? typingByShop[activeThreadId]
       : null;
 
   useEffect(() => {
-    if (tab !== 'inbox' || !currentShop?.id || !onMarkChatRead) return;
+    if (tab !== 'inbox' || !activeThreadId || !onMarkChatRead) return;
     const hasUnreadFromSeller = activeShopMessages.some(
       (m) => m.sender !== 'buyer' && !m.read
     );
     if (hasUnreadFromSeller) {
-      onMarkChatRead(currentShop.id);
+      onMarkChatRead(activeThreadId);
     }
-  }, [tab, currentShop?.id, activeShopMessages, onMarkChatRead]);
+  }, [tab, activeThreadId, activeShopMessages, onMarkChatRead]);
 
   const handleSelectTab = (nextTab) => {
     if (nextTab === 'market' || nextTab === 'reels') {
@@ -189,14 +251,20 @@ export default function BuyerWorkspace({
     const q = chatSearch.trim().toLowerCase();
     return shops
       .map((s) => {
-        const msgs = chats[s.id] || [];
+        const threadId = `${s.id}::${buyerId || 'guest'}`;
+        const msgs =
+          chats[threadId] ||
+          (chats[s.id] || []).filter(
+            (message) => message.buyerId && message.buyerId === buyerId
+          );
         const last = msgs[msgs.length - 1];
         const unreadCount = msgs.filter((m) => m.sender !== 'buyer' && !m.read).length;
         const hasPendingLink =
           paymentRequests[s.id]?.status === 'PENDING_CUSTOMER_PAYMENT';
-        const isTyping = typingByShop[s.id]?.role === 'seller';
+        const isTyping = typingByShop[threadId]?.role === 'seller';
         return {
           shopId: s.id,
+          threadId,
           shopName: s.name,
           area: s.area,
           avatar: s.avatar,
@@ -217,7 +285,7 @@ export default function BuyerWorkspace({
           (t.area || '').toLowerCase().includes(q) ||
           t.lastText.toLowerCase().includes(q)
       );
-  }, [shops, chats, paymentRequests, typingByShop, chatSearch]);
+  }, [shops, chats, paymentRequests, typingByShop, chatSearch, buyerId]);
 
   const cartItems = [];
   shops.forEach((s) => {
@@ -256,6 +324,14 @@ export default function BuyerWorkspace({
 
   const cartSubtotal = cartItems.reduce((s, i) => s + i.lineTotal, 0);
   const totalCartCount = cartItems.reduce((s, i) => s + i.qty, 0);
+  const recapTransactions = transactions.filter(
+    (transaction) =>
+      new Date(transaction.createdAt || 0).getFullYear() === Number(recapYear)
+  );
+  const recapTotal = recapTransactions.reduce(
+    (total, transaction) => total + Number(transaction.amountKes || 0),
+    0
+  );
 
   const getCustomerStockLabel = (product) => {
     const tier = product.stockTier;
@@ -272,63 +348,7 @@ export default function BuyerWorkspace({
     return { text: 'In Stock', cls: 'text-[#4d8c32] font-extrabold', out: false };
   };
 
-  const resolveBuyerProductGroup = (product) => {
-    const text = `${product?.name || ''} ${product?.conversionNote || ''} ${
-      product?.productCategory || ''
-    }`.toLowerCase();
-    if (/\b(?:rice|mchele|pishori|biryani|basmati|bismati|sindano|daawat|pearl)\b/.test(text)) {
-      return 'Rice';
-    }
-    if (/\b(?:beans?|maharagwe|rosecoco|nyayo|wairimu|yellow\s*beans|red\s*kidney)\b/.test(text)) {
-      return 'Beans';
-    }
-    if (/\b(?:green\s*grams?|ndengu|lentils?|kamande|peas|njahi)\b/.test(text)) {
-      return 'Lentils & Green Grams';
-    }
-    if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|hannan|toilex|rosy)\b/.test(text)) {
-      return 'Tissue Papers';
-    }
-    if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil|sunflower\s*oil)\b/.test(text)) {
-      return 'Cooking Oil';
-    }
-    if (/\b(?:maize\s*flour|maize\s*meal|soko|pembe|jogoo|hostess|unga\s*wa\s*ugali)\b/.test(text)) {
-      return 'Maize Flour';
-    }
-    if (/\b(?:wheat\s*flour|chapati\s*flour|exe|ajab|atta|baking\s*flour)\b/.test(text)) {
-      return 'Wheat Flour';
-    }
-    if (/\b(?:sugar|sukari|kabras|mumias|butali|nzoia)\b/.test(text)) {
-      return 'Sugar';
-    }
-    if (/\b(?:salt|chumvi|kensalt|kaysalt)\b/.test(text)) {
-      return 'Salt';
-    }
-    if (/\b(?:milk|maziwa|brookside|tuzo|ilama|fresh\s*milk|lala)\b/.test(text)) {
-      return 'Milk';
-    }
-    if (/\b(?:bread|mkate|supaloaf|broadways|festive)\b/.test(text)) {
-      return 'Bread';
-    }
-    if (/\b(?:tea|majani|ketepa|fahari|coffee|nescafe|dormans)\b/.test(text)) {
-      return 'Tea & Coffee';
-    }
-    if (/\b(?:soda|juice|water|minute\s*maid|del\s*monte|dasani|keringet|aquamist)\b/.test(text)) {
-      return 'Beverages & Water';
-    }
-    if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik|persil|toss)\b/.test(text)) {
-      return 'Soaps & Detergents';
-    }
-    if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|bulb|extension)\b/.test(text)) {
-      return 'Electronics';
-    }
-    if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|skirt|blouse)\b/.test(text)) {
-      return 'Clothing & Shoes';
-    }
-    if (product?.productCategory && String(product.productCategory).trim()) {
-      return String(product.productCategory).trim();
-    }
-    return 'General Items';
-  };
+  const resolveBuyerProductGroup = getProductCategory;
 
   const getShopScheduleBadge = (shop) => {
     if (shop.tempClosedActive || shop.isOpen === false) {
@@ -360,7 +380,7 @@ export default function BuyerWorkspace({
     return ['ALL', ...Array.from(allGroups)];
   }, [shops]);
 
-  const parsedSearch = parseLocationSearchQuery(search);
+  const parsedSearch = parseLocationSearchQuery(search, shops);
 
   const { feedEntries, isFallbackNearbyResult } = useMemo(() => {
     const { itemTerm, locationTerm } = parsedSearch;
@@ -374,14 +394,13 @@ export default function BuyerWorkspace({
           .filter((p) => {
             const grp = resolveBuyerProductGroup(p);
             if (selectedCommodity !== 'ALL' && grp !== selectedCommodity) return false;
-            if (!itemTerm) return true;
+            if (!itemTerm || itemTerm === 'shops') return true;
+            const searchText = getProductSearchText(p);
             return (
-              p.name.toLowerCase().includes(itemTerm) ||
+              searchText.includes(itemTerm) ||
               grp.toLowerCase().includes(itemTerm) ||
-              (p.discountReason || '').toLowerCase().includes(itemTerm) ||
-              (p.conversionNote || '').toLowerCase().includes(itemTerm) ||
-              s.area.toLowerCase().includes(itemTerm) ||
-              s.name.toLowerCase().includes(itemTerm)
+              (s.area || '').toLowerCase().includes(itemTerm) ||
+              (s.name || '').toLowerCase().includes(itemTerm)
             );
           })
           .map((p) => ({
@@ -402,10 +421,29 @@ export default function BuyerWorkspace({
     let fallbackUsed = false;
 
     if (locationTerm) {
-      const inAreaShops = (shops || []).filter((s) => {
-        const locBlob = `${s.area || ''} ${s.pinnedAddress || ''} ${s.name || ''}`.toLowerCase();
-        return locBlob.includes(locationTerm);
-      });
+      const inAreaShops =
+        ['me', 'my location', 'near me'].includes(locationTerm) && buyerCoordinates
+          ? [...(shops || [])]
+              .filter(
+                (shop) =>
+                  Number.isFinite(Number(shop.latitude)) &&
+                  Number.isFinite(Number(shop.longitude))
+              )
+              .sort(
+                (a, b) =>
+                  distanceBetweenKm(buyerCoordinates, {
+                    latitude: Number(a.latitude),
+                    longitude: Number(a.longitude)
+                  }) -
+                  distanceBetweenKm(buyerCoordinates, {
+                    latitude: Number(b.latitude),
+                    longitude: Number(b.longitude)
+                  })
+              )
+          : (shops || []).filter((s) => {
+              const locBlob = `${s.area || ''} ${s.pinnedAddress || ''} ${s.name || ''}`.toLowerCase();
+              return locBlob.includes(locationTerm);
+            });
       buckets = buildShopBuckets(inAreaShops, (s) => `In ${s.area || locationTerm}`);
 
       if (buckets.length === 0) {
@@ -416,7 +454,22 @@ export default function BuyerWorkspace({
         if (buckets.length > 0) fallbackUsed = true;
       }
     } else {
-      buckets = buildShopBuckets(shops || []);
+      const rankedShops = [...(shops || [])].sort((a, b) => {
+        const favoriteDiff = Number(favoriteShopIds.includes(b.id)) - Number(favoriteShopIds.includes(a.id));
+        if (favoriteDiff) return favoriteDiff;
+        if (!buyerCoordinates) return 0;
+        return (
+          distanceBetweenKm(buyerCoordinates, {
+            latitude: Number(a.latitude),
+            longitude: Number(a.longitude)
+          }) -
+          distanceBetweenKm(buyerCoordinates, {
+            latitude: Number(b.latitude),
+            longitude: Number(b.longitude)
+          })
+        );
+      });
+      buckets = buildShopBuckets(rankedShops);
     }
 
     let mixedEntries = interleaveProductsAcrossShops(buckets, feedSeed);
@@ -438,9 +491,41 @@ export default function BuyerWorkspace({
         return discB - discA;
       });
     }
+    mixedEntries.sort((a, b) => {
+      const favoriteDiff =
+        Number(favoriteShopIds.includes(b.shop.id)) -
+        Number(favoriteShopIds.includes(a.shop.id));
+      if (favoriteDiff) return favoriteDiff;
+      if (
+        buyerCoordinates &&
+        ['me', 'my location', 'near me'].includes(locationTerm)
+      ) {
+        return (
+          distanceBetweenKm(buyerCoordinates, {
+            latitude: Number(a.shop.latitude),
+            longitude: Number(a.shop.longitude)
+          }) -
+          distanceBetweenKm(buyerCoordinates, {
+            latitude: Number(b.shop.latitude),
+            longitude: Number(b.shop.longitude)
+          })
+        );
+      }
+      return 0;
+    });
 
     return { feedEntries: mixedEntries, isFallbackNearbyResult: fallbackUsed };
-  }, [shops, parsedSearch.itemTerm, parsedSearch.locationTerm, selectedCommodity, sortBy, feedSeed]);
+  }, [
+    shops,
+    search,
+    parsedSearch.itemTerm,
+    parsedSearch.locationTerm,
+    selectedCommodity,
+    sortBy,
+    feedSeed,
+    favoriteShopIds,
+    buyerCoordinates
+  ]);
 
   const reelEntries = useMemo(() => {
     const q = reelsSearch.trim().toLowerCase();
@@ -483,6 +568,7 @@ export default function BuyerWorkspace({
       return;
     }
     setViewingShopProfileId(null);
+    onViewShop?.(shop.id);
     setActiveShopId(shop.id);
     setEnquiringProduct({
       shopId: shop.id,
@@ -495,6 +581,38 @@ export default function BuyerWorkspace({
       )}) still available? What is your best final price & delivery time?`
     );
     setTab('inbox');
+  };
+
+  const openShopProfile = (shopId) => {
+    setViewingShopProfileId(shopId);
+    onViewShop?.(shopId);
+  };
+
+  const handleFindNearbyShops = () => {
+    if (!navigator.geolocation) {
+      notify('Location search is not supported by this browser.');
+      return;
+    }
+    setLocationLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setBuyerCoordinates({
+          latitude: coords.latitude,
+          longitude: coords.longitude
+        });
+        setSearch('shops around me');
+        setLocationLoading(false);
+      },
+      (error) => {
+        setLocationLoading(false);
+        notify(
+          error.code === error.PERMISSION_DENIED
+            ? 'Allow location access in your browser to find nearby shops.'
+            : 'Could not get your location. Try again or search by town/estate.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   const handleSendCartCatalogue = () => {
@@ -587,7 +705,7 @@ export default function BuyerWorkspace({
           {showShopHeader && (
             <button
               type="button"
-              onClick={() => setViewingShopProfileId(shop.id)}
+              onClick={() => openShopProfile(shop.id)}
               className="w-full px-3 py-2 bg-[#edf5e6]/70 hover:bg-[#dcebcf]/70 border-b border-[#4d8c32]/15 flex items-center justify-between gap-2 text-left group cursor-pointer transition"
               title={`Tap to view more about ${shop.name}`}
             >
@@ -835,7 +953,8 @@ export default function BuyerWorkspace({
             ['cart', `Cart & Bargain (${totalCartCount})`],
             ['inbox', 'Enquiries & Chat'],
             ['orders', `My Escrow Orders (${orders.length})`],
-            ['wallet', `Wallet (${formatKES(walletBalance)})`]
+            ['wallet', `Wallet (${formatKES(walletBalance)})`],
+            ['activity', 'Yearly Recap']
           ].map(([id, label]) => (
             <button
               key={id}
@@ -930,7 +1049,7 @@ export default function BuyerWorkspace({
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => setViewingShopProfileId(shop.id)}
+                        onClick={() => openShopProfile(shop.id)}
                         className="text-[11px] font-extrabold text-[#edf5e6] hover:underline truncate cursor-pointer"
                       >
                         {shop.name} • {shop.area}
@@ -1016,6 +1135,15 @@ export default function BuyerWorkspace({
                 placeholder='Search e.g. "rice around kasarani", "beans", "tissue papers", or shop name...'
                 className="flex-1 min-w-[220px] px-3.5 py-2 text-xs border border-[#4d8c32]/25 rounded-xl font-medium"
               />
+              <button
+                type="button"
+                onClick={handleFindNearbyShops}
+                disabled={locationLoading}
+                className="px-3 py-2 rounded-xl bg-[#edf5e6] text-[#254a1c] border border-[#4d8c32]/30 text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                {locationLoading ? 'Finding location…' : 'Shops near me'}
+              </button>
 
               <div className="flex flex-wrap items-center gap-2">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-[#4d8c32]" />
@@ -1156,6 +1284,22 @@ export default function BuyerWorkspace({
                 className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleFavoriteShop?.(profiledShop.id)}
+                aria-label={
+                  favoriteShopIds.includes(profiledShop.id)
+                    ? 'Remove shop from favorites'
+                    : 'Add shop to favorites'
+                }
+                className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white"
+              >
+                <Star
+                  className={`w-4 h-4 ${
+                    favoriteShopIds.includes(profiledShop.id) ? 'fill-amber-300 text-amber-300' : ''
+                  }`}
+                />
               </button>
             </div>
 
@@ -1416,9 +1560,9 @@ export default function BuyerWorkspace({
 
       {/* TAB 3: CLEAN WHATSAPP-STYLE ENQUIRIES & LIVE CHAT (LOGO GREEN & WHITE) */}
       {tab === 'inbox' && (
-        <div className="bg-white rounded-2xl border border-[#254a1c]/20 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[75vh]">
+        <div className="bg-white rounded-2xl border border-[#254a1c]/20 shadow-sm overflow-hidden grid grid-cols-1 grid-rows-[minmax(120px,34%)_minmax(0,1fr)] lg:grid-rows-1 lg:grid-cols-12 h-[min(70dvh,680px)] min-h-[420px]">
           {/* Left Panel: WhatsApp-style Conversation List */}
-          <div className="lg:col-span-4 border-r border-[#edf5e6] flex flex-col bg-white">
+          <div className="lg:col-span-4 border-r border-[#edf5e6] flex flex-col bg-white min-h-0">
             <div className="p-3 bg-[#4d8c32] text-white flex items-center justify-between shrink-0">
               <div className="font-extrabold text-sm flex items-center gap-2">
                 <MessageSquare className="w-4 h-4" />
@@ -1446,7 +1590,7 @@ export default function BuyerWorkspace({
                 const isActive = currentShop?.id === t.shopId;
                 return (
                   <button
-                    key={t.shopId}
+                    key={t.threadId}
                     type="button"
                     onClick={() => setActiveShopId(t.shopId)}
                     className={`w-full px-3 py-3 text-left flex items-center gap-3 cursor-pointer transition ${
@@ -1504,7 +1648,7 @@ export default function BuyerWorkspace({
           </div>
 
           {/* Right Panel: Active WhatsApp-style Chat Window */}
-          <div className="lg:col-span-8 flex flex-col bg-[#f5f8f1]">
+          <div className="lg:col-span-8 flex flex-col bg-[#f5f8f1] min-h-0">
             {/* Chat Header */}
             <div className="px-4 py-2.5 bg-[#4d8c32] text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -1533,7 +1677,7 @@ export default function BuyerWorkspace({
             </div>
 
             {/* Messages Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5">
               {activeShopMessages.length === 0 ? (
                 <div className="h-full flex items-center justify-center">
                   <div className="bg-white border border-[#4d8c32]/25 rounded-2xl px-4 py-3 text-center text-xs text-[#254a1c] shadow-2xs max-w-xs">
@@ -1625,7 +1769,7 @@ export default function BuyerWorkspace({
                   type="button"
                   onClick={() => {
                     if (!currentShop || Number(chatOfferPrice) <= 0) return;
-                    onSendChat(currentShop.id, {
+                    onSendChat(activeThreadId, {
                       type: 'bargain_offer',
                       offerPrice: Number(chatOfferPrice),
                       text: `🤝 Buyer offer: ${formatKES(Number(chatOfferPrice))}`
@@ -1659,7 +1803,7 @@ export default function BuyerWorkspace({
               onSubmit={(e) => {
                 e.preventDefault();
                 if ((!chatText.trim() && !chatAttachment) || !currentShop) return;
-                onSendChat(currentShop.id, {
+                onSendChat(activeThreadId, {
                   type: chatAttachment ? 'attachment' : 'text',
                   text: chatText.trim() || `Shared ${chatAttachment?.name || 'a receipt'}`,
                   attachment: chatAttachment || undefined
@@ -1708,7 +1852,7 @@ export default function BuyerWorkspace({
                 value={chatText}
                 onChange={(e) => {
                   setChatText(e.target.value);
-                  if (onNotifyTyping && currentShop) onNotifyTyping(currentShop.id);
+                  if (onNotifyTyping && currentShop) onNotifyTyping(activeThreadId);
                 }}
                 placeholder={chatAttachment?.name || 'Message, emoji, or attach a receipt...'}
                 className="flex-1 px-4 py-2.5 text-xs bg-[#edf5e6]/50 border border-[#4d8c32]/25 rounded-full focus:outline-none focus:border-[#4d8c32]"
@@ -1888,6 +2032,105 @@ export default function BuyerWorkspace({
           >
             Withdraw to M-Pesa
           </button>
+        </div>
+      )}
+
+      {tab === 'activity' && (
+        <div className="space-y-4">
+          <section className="bg-white rounded-2xl border border-[#254a1c]/15 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-[#254a1c]">Your Yearly Recap</h2>
+                <p className="text-xs text-slate-600">
+                  Account transactions and shops you have viewed.
+                </p>
+              </div>
+              <select
+                value={recapYear}
+                onChange={(event) => setRecapYear(Number(event.target.value))}
+                className="px-3 py-2 rounded-xl border border-[#4d8c32]/30 text-xs font-bold"
+              >
+                {[...new Set([
+                  new Date().getFullYear(),
+                  ...transactions.map((transaction) =>
+                    new Date(transaction.createdAt || 0).getFullYear()
+                  )
+                ])]
+                  .filter((year) => year > 1970)
+                  .sort((a, b) => b - a)
+                  .map((year) => (
+                    <option key={year} value={year}>
+                      {year}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-[#edf5e6] p-3">
+                <div className="text-[10px] font-bold text-[#4d8c32]">Transactions</div>
+                <div className="text-lg font-extrabold text-[#254a1c]">
+                  {recapTransactions.length}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#edf5e6] p-3">
+                <div className="text-[10px] font-bold text-[#4d8c32]">Recorded total</div>
+                <div className="text-lg font-extrabold text-[#254a1c]">
+                  {formatKES(recapTotal)}
+                </div>
+              </div>
+            </div>
+
+            {recapTransactions.length ? (
+              <div className="divide-y divide-[#edf5e6]">
+                {recapTransactions.map((transaction) => (
+                  <div
+                    key={transaction.id}
+                    className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-extrabold text-[#254a1c]">
+                        {String(transaction.type || 'Transaction').replaceAll('_', ' ')}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {transaction.shopName || transaction.paymentMethod || 'Smart Trolley'} ·{' '}
+                        {new Date(transaction.createdAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div className="font-extrabold text-[#4d8c32]">
+                      {formatKES(transaction.amountKes)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                No transaction records are available for {recapYear}.
+              </p>
+            )}
+          </section>
+
+          <section className="bg-white rounded-2xl border border-[#254a1c]/15 p-4 sm:p-5">
+            <h3 className="text-sm font-extrabold text-[#254a1c] mb-3">Recently Viewed Shops</h3>
+            <div className="flex flex-wrap gap-2">
+              {viewedShopIds
+                .map((id) => shops.find((shop) => shop.id === id))
+                .filter(Boolean)
+                .map((shop) => (
+                  <button
+                    key={shop.id}
+                    type="button"
+                    onClick={() => openShopProfile(shop.id)}
+                    className="px-3 py-2 rounded-xl bg-[#edf5e6] hover:bg-[#dcebcf] text-[#254a1c] text-xs font-bold"
+                  >
+                    {shop.name} · {shop.area}
+                  </button>
+                ))}
+              {!viewedShopIds.length && (
+                <p className="text-xs text-slate-500">Viewed shops will be collected here.</p>
+              )}
+            </div>
+          </section>
         </div>
       )}
     </main>

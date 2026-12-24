@@ -124,11 +124,11 @@ export async function fetchAllCloudState() {
   const [accRes, shopRes, chatRes, ordRes, txnRes, serviceRes, bookingRes] = await Promise.all([
     supabase
       .from('st_accounts')
-      .select('id,email,role,display_name,phone,location,category,description,avatar,kyc_verified,pin,wallet_pin,wallet_balance,created_at')
+      .select('id,email,role,business_type,display_name,phone,location,category,description,avatar,kyc_verified,pin,wallet_pin,wallet_balance,buyer_preferences,created_at')
       .order('created_at', { ascending: true }),
     supabase
       .from('st_shops')
-      .select('id,owner_account_id,name,area,pinned_address,category,description,avatar,kyc_verified,schedule_mode,open_days,opens_at,closes_at,temp_closed_active,closed_note,is_open,delivery_cost_bearer,delivery_fee_kes,rating,review_count,locked_balance,cleared_balance,products,updated_at')
+      .select('id,owner_account_id,name,area,pinned_address,latitude,longitude,category,description,avatar,kyc_verified,schedule_mode,open_days,opens_at,closes_at,temp_closed_active,closed_note,is_open,delivery_cost_bearer,delivery_fee_kes,rating,review_count,locked_balance,cleared_balance,products,updated_at')
       .order('updated_at', { ascending: false }),
     supabase.from('st_chats').select('*').order('created_at', { ascending: true }).limit(200),
     supabase.from('st_orders').select('*').order('created_at', { ascending: false }).limit(100),
@@ -207,6 +207,7 @@ export async function upsertCloudAccount(acc) {
     id: acc.id,
     email: cleanEmail,
     role: acc.role,
+    business_type: acc.businessType || (acc.role === 'customer' ? 'buyer' : 'shop'),
     display_name: acc.displayName,
     phone: acc.phone,
     location: acc.location || '',
@@ -221,6 +222,11 @@ export async function upsertCloudAccount(acc) {
     pin: safePin,
     wallet_pin: safeWalletPin,
     wallet_balance: Number(acc.walletBalance || 0),
+    buyer_preferences: {
+      favoriteShopIds: acc.favoriteShopIds || [],
+      viewedShopIds: acc.viewedShopIds || [],
+      defaultDeliveryLocation: acc.defaultDeliveryLocation || null
+    },
     updated_at: new Date().toISOString()
   });
   if (error) {
@@ -236,6 +242,8 @@ export async function upsertCloudShop(shop) {
     name: shop.name,
     area: shop.area,
     pinned_address: shop.pinnedAddress,
+    latitude: shop.latitude ?? null,
+    longitude: shop.longitude ?? null,
     category: shop.category || '',
     description: shop.description || '',
     avatar: shop.avatar || '',
@@ -345,6 +353,7 @@ function mapDbAccountToApp(row) {
     id: row.id,
     email: row.email,
     role: row.role,
+    businessType: row.business_type || (row.role === 'customer' ? 'buyer' : 'shop'),
     displayName: row.display_name,
     phone: row.phone,
     location: row.location,
@@ -359,6 +368,9 @@ function mapDbAccountToApp(row) {
     pin: row.pin || '',
     walletPin: row.wallet_pin || '',
     walletBalance: Number(row.wallet_balance || 0),
+    favoriteShopIds: row.buyer_preferences?.favoriteShopIds || [],
+    viewedShopIds: row.buyer_preferences?.viewedShopIds || [],
+    defaultDeliveryLocation: row.buyer_preferences?.defaultDeliveryLocation || null,
     lastAuthenticatedAt: Date.now(),
     emailVerified: true
   };
@@ -371,6 +383,8 @@ function mapDbShopToApp(row) {
     name: row.name,
     area: row.area,
     pinnedAddress: row.pinned_address,
+    latitude: row.latitude === null ? null : Number(row.latitude),
+    longitude: row.longitude === null ? null : Number(row.longitude),
     category: row.category || '',
     description: row.description || '',
     avatar: row.avatar || '',

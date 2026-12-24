@@ -13,6 +13,9 @@ export function getPortalMode() {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     if (params.get('portal') === 'seller' || params.get('portal') === 'shop') return 'seller';
+    if (params.get('portal') === 'provider' || params.get('portal') === 'service_provider') {
+      return 'provider';
+    }
     if (params.get('portal') === 'buyer') return 'buyer';
   }
   return 'buyer';
@@ -27,7 +30,8 @@ export default function AuthPortal({
   onBack
 }) {
   const portalMode = getPortalMode();
-  const isShopWeb = portalMode === 'seller';
+  const isShopWeb = portalMode === 'seller' || portalMode === 'provider';
+  const expectedBusinessType = portalMode === 'provider' ? 'service_provider' : 'shop';
 
   const [stage, setStage] = useState('login');
   const [authPurpose, setAuthPurpose] = useState('register');
@@ -44,7 +48,6 @@ export default function AuthPortal({
   const [regLocation, setRegLocation] = useState('');
   const [regCategory, setRegCategory] = useState('');
   const [regDescription, setRegDescription] = useState('');
-  const [regBusinessType, setRegBusinessType] = useState('shop');
   const [regAvatar, setRegAvatar] = useState('');
   const [regDocType, setRegDocType] = useState('bn2');
   const [regDocFront, setRegDocFront] = useState('');
@@ -74,6 +77,10 @@ export default function AuthPortal({
 
   const accountMatchesIdentifier = (acc) => {
     if (isShopWeb && acc?.role !== 'merchant') return false;
+    if (
+      isShopWeb &&
+      (acc?.businessType || 'shop') !== expectedBusinessType
+    ) return false;
     if (!isShopWeb && acc?.role !== 'customer') return false;
 
     const accEmail = String(acc?.email || '').trim().toLowerCase();
@@ -344,7 +351,7 @@ export default function AuthPortal({
         id: `acc-${Date.now()}`,
         email: resolvedEmail,
         role: isShopWeb ? 'merchant' : 'customer',
-        businessType: isShopWeb ? regBusinessType : 'buyer',
+        businessType: isShopWeb ? expectedBusinessType : 'buyer',
         displayName: regName.trim(),
         phone: regPhone.trim(),
         location: isShopWeb ? regLocation.trim() : '',
@@ -582,29 +589,8 @@ export default function AuthPortal({
             className="space-y-3 max-h-[62vh] overflow-y-auto pr-1"
           >
             {isShopWeb && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRegBusinessType('shop')}
-                  className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                    regBusinessType === 'shop'
-                      ? 'bg-[#4d8c32] text-white border-[#4d8c32]'
-                      : 'bg-white text-[#254a1c] border-[#4d8c32]/30'
-                  }`}
-                >
-                  Product Shop
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRegBusinessType('service_provider')}
-                  className={`py-2 px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                    regBusinessType === 'service_provider'
-                      ? 'bg-[#4d8c32] text-white border-[#4d8c32]'
-                      : 'bg-white text-[#254a1c] border-[#4d8c32]/30'
-                  }`}
-                >
-                  Service / Hotel
-                </button>
+              <div className="rounded-xl bg-[#edf5e6] border border-[#4d8c32]/25 px-3 py-2 text-xs font-extrabold text-[#254a1c]">
+                Registering in the {expectedBusinessType === 'service_provider' ? 'Service Provider' : 'Seller'} Portal
               </div>
             )}
 

@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS public.st_accounts (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('customer', 'merchant', 'rider')),
+  business_type TEXT DEFAULT 'shop',
   display_name TEXT NOT NULL,
   phone TEXT NOT NULL,
   location TEXT DEFAULT '',
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS public.st_accounts (
   pin TEXT DEFAULT '',          -- SHA-256 hashed Seller Login PIN
   wallet_pin TEXT DEFAULT '',   -- SHA-256 hashed 4-Digit Wallet PIN
   wallet_balance NUMERIC(12, 2) DEFAULT 0,
+  buyer_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -33,6 +35,8 @@ CREATE TABLE IF NOT EXISTS public.st_shops (
   name TEXT NOT NULL,
   area TEXT DEFAULT '',
   pinned_address TEXT DEFAULT '',
+  latitude DOUBLE PRECISION,
+  longitude DOUBLE PRECISION,
   category TEXT DEFAULT '',
   description TEXT DEFAULT '',
   avatar TEXT DEFAULT '',

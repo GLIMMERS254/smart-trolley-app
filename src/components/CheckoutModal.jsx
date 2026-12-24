@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   ShieldCheck,
@@ -23,6 +23,8 @@ export default function CheckoutModal({
   buyerName = '',
   buyerPhone = '',
   buyerEmail = '',
+  defaultDeliveryLocation = null,
+  onSaveDefaultDeliveryLocation,
   walletBalance = 0,
   platformFeePercent = 2,
   onClose,
@@ -35,13 +37,38 @@ export default function CheckoutModal({
   const [hidePriceOnReceipt, setHidePriceOnReceipt] = useState(true);
   const [giftMessage, setGiftMessage] = useState('');
 
-  const [location, setLocation] = useState(shop?.area || '');
+  const [location, setLocation] = useState(
+    defaultDeliveryLocation?.address || defaultDeliveryLocation || shop?.area || ''
+  );
+  const [deliveryCoordinates, setDeliveryCoordinates] = useState(
+    defaultDeliveryLocation?.latitude && defaultDeliveryLocation?.longitude
+      ? {
+          latitude: Number(defaultDeliveryLocation.latitude),
+          longitude: Number(defaultDeliveryLocation.longitude)
+        }
+      : null
+  );
+  const [saveAsDefaultLocation, setSaveAsDefaultLocation] = useState(false);
   const [phone, setPhone] = useState(buyerPhone || '');
   const [deliveryNote, setDeliveryNote] = useState('');
   const [deliveryMode, setDeliveryMode] = useState('SELLER_DISPATCH');
   const [paymentMethod, setPaymentMethod] = useState('mpesa_escrow');
   const [mpesaNumber, setMpesaNumber] = useState(buyerPhone || '');
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setLocation(defaultDeliveryLocation?.address || defaultDeliveryLocation || shop?.area || '');
+    setDeliveryCoordinates(
+      defaultDeliveryLocation?.latitude && defaultDeliveryLocation?.longitude
+        ? {
+            latitude: Number(defaultDeliveryLocation.latitude),
+            longitude: Number(defaultDeliveryLocation.longitude)
+          }
+        : null
+    );
+    setSaveAsDefaultLocation(false);
+  }, [open, defaultDeliveryLocation, shop?.id, shop?.area]);
 
   if (!open || !shop) return null;
 
@@ -125,9 +152,17 @@ export default function CheckoutModal({
       .filter(Boolean)
       .join(' | ');
 
+    if (saveAsDefaultLocation && location.trim()) {
+      onSaveDefaultDeliveryLocation?.({
+        address: location.trim(),
+        ...(deliveryCoordinates || {})
+      });
+    }
+
     onConfirmOrder({
       orderCode,
       location: location.trim(),
+      deliveryCoordinates,
       deliveryNote: combinedDeliveryNote,
       phone: finalPhone,
       deliveryMode,
@@ -283,10 +318,57 @@ export default function CheckoutModal({
                 <input
                   required
                   value={location}
-                  onChange={(e) => setLocation(e.target.value)}
+                  onChange={(e) => {
+                    setLocation(e.target.value);
+                    setDeliveryCoordinates(null);
+                  }}
                   placeholder="e.g. Kasarani Seasons, Nairobi"
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold"
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!navigator.geolocation) {
+                      setErrorMsg('Location pinning is not supported by this browser.');
+                      return;
+                    }
+                    navigator.geolocation.getCurrentPosition(
+                      ({ coords }) => {
+                        const pinned = {
+                          latitude: coords.latitude,
+                          longitude: coords.longitude
+                        };
+                        setDeliveryCoordinates(pinned);
+                        setLocation(
+                          `Pinned location (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)})`
+                        );
+                        setErrorMsg('');
+                      },
+                      (error) => {
+                        setErrorMsg(
+                          error.code === error.PERMISSION_DENIED
+                            ? 'Allow location access in your browser to pin this delivery address.'
+                            : 'Could not get your location. Enter the estate or town manually.'
+                        );
+                      },
+                      { enableHighAccuracy: true, timeout: 10000 }
+                    );
+                  }}
+                  className="mt-1 px-2.5 py-1.5 rounded-lg bg-[#edf5e6] text-[#254a1c] border border-[#4d8c32]/30 text-[10px] font-extrabold"
+                >
+                  <MapPin className="inline w-3 h-3 mr-1" />
+                  Pin current location
+                </button>
+                {deliveryCoordinates && (
+                  <a
+                    href={`https://www.google.com/maps?q=${deliveryCoordinates.latitude},${deliveryCoordinates.longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-2 text-[10px] font-bold text-[#4d8c32] underline"
+                  >
+                    View pinned map
+                  </a>
+                )}
               </div>
               {!isGiftFromAbroad && (
                 <div>
@@ -309,6 +391,15 @@ export default function CheckoutModal({
               placeholder="Delivery note (e.g. Gate B, call before entering)"
               className="w-full px-3 py-2 border border-slate-300 rounded-xl font-medium"
             />
+            <label className="flex items-center gap-2 text-[10px] font-bold text-slate-700">
+              <input
+                type="checkbox"
+                checked={saveAsDefaultLocation}
+                onChange={(event) => setSaveAsDefaultLocation(event.target.checked)}
+                className="accent-emerald-700"
+              />
+              Save this address as my default delivery location
+            </label>
           </div>
 
           {/* Delivery Mode Accountability */}

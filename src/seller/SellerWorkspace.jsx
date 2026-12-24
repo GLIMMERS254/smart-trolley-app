@@ -30,63 +30,15 @@ import {
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 import { readChatAttachment } from '../lib/chatAttachments.js';
+import { getProductCategory } from '../lib/productTaxonomy.js';
 
 const QUICK_CHAT_EMOJIS = ['👍', '🙏', '🔥', '✅', '💰', '📦', '🤝', '😊', '❤️', '🧾'];
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function detectGeneralProductCategory(nameStr = '', descStr = '') {
-  const text = `${nameStr} ${descStr}`.toLowerCase();
-  if (!text.trim()) return '';
-  if (/\b(?:rice|mchele|pishori|biryani|basmati|bismati|sindano|daawat|pearl)\b/.test(text)) {
-    return 'Rice';
-  }
-  if (/\b(?:beans?|maharagwe|rosecoco|nyayo|wairimu|yellow\s*beans|red\s*kidney)\b/.test(text)) {
-    return 'Beans';
-  }
-  if (/\b(?:green\s*grams?|ndengu|lentils?|kamande|peas|njahi)\b/.test(text)) {
-    return 'Lentils & Green Grams';
-  }
-  if (/\b(?:tissue|toilet\s*paper|serviette|paper\s*towel|hanan|hannan|toilex|rosy)\b/.test(text)) {
-    return 'Tissue Papers';
-  }
-  if (/\b(?:cooking\s*oil|elianto|fresh\s*fri|rina|salit|mafuta|vegetable\s*oil|sunflower\s*oil)\b/.test(text)) {
-    return 'Cooking Oil';
-  }
-  if (/\b(?:maize\s*flour|maize\s*meal|soko|pembe|jogoo|hostess|unga\s*wa\s*ugali)\b/.test(text)) {
-    return 'Maize Flour';
-  }
-  if (/\b(?:wheat\s*flour|chapati\s*flour|exe|ajab|atta|baking\s*flour)\b/.test(text)) {
-    return 'Wheat Flour';
-  }
-  if (/\b(?:sugar|sukari|kabras|mumias|butali|nzoia)\b/.test(text)) {
-    return 'Sugar';
-  }
-  if (/\b(?:salt|chumvi|kensalt|kaysalt)\b/.test(text)) {
-    return 'Salt';
-  }
-  if (/\b(?:milk|maziwa|brookside|tuzo|ilama|fresh\s*milk|lala)\b/.test(text)) {
-    return 'Milk';
-  }
-  if (/\b(?:bread|mkate|supaloaf|broadways|festive)\b/.test(text)) {
-    return 'Bread';
-  }
-  if (/\b(?:tea|majani|ketepa|fahari|coffee|nescafe|dormans)\b/.test(text)) {
-    return 'Tea & Coffee';
-  }
-  if (/\b(?:soda|juice|water|minute\s*maid|del\s*monte|dasani|keringet|aquamist)\b/.test(text)) {
-    return 'Beverages & Water';
-  }
-  if (/\b(?:soap|detergent|omo|ariel|sunlight|jamaa|menengai|bleach|jik|persil|toss)\b/.test(text)) {
-    return 'Soaps & Detergents';
-  }
-  if (/\b(?:phone|charger|cable|earphone|airpod|laptop|tv|speaker|battery|bulb|extension)\b/.test(text)) {
-    return 'Electronics';
-  }
-  if (/\b(?:shoe|sneaker|shirt|dress|trouser|jacket|bag|skirt|blouse)\b/.test(text)) {
-    return 'Clothing & Shoes';
-  }
-  return '';
+  if (!`${nameStr} ${descStr}`.trim()) return '';
+  return getProductCategory({ name: nameStr, description: descStr });
 }
 
 function compressPhotoForVision(file, maxDim = 768, quality = 0.78) {
@@ -182,6 +134,10 @@ export default function SellerWorkspace({
   const [name, setName] = useState(shop?.name || sellerAccount?.displayName || '');
   const [area, setArea] = useState(shop?.area || sellerAccount?.location || '');
   const [address, setAddress] = useState(shop?.pinnedAddress || sellerAccount?.location || '');
+  const [shopCoordinates, setShopCoordinates] = useState({
+    latitude: Number(shop?.latitude) || null,
+    longitude: Number(shop?.longitude) || null
+  });
   const [description, setDescription] = useState(shop?.description || sellerAccount?.description || '');
   const [directPaybillInfo, setDirectPaybillInfo] = useState(shop?.directPaybillInfo || '');
   const [avatar, setAvatar] = useState(shop?.avatar || sellerAccount?.avatar || '');
@@ -679,6 +635,7 @@ export default function SellerWorkspace({
       async (pos) => {
         try {
           const { latitude, longitude } = pos.coords;
+          setShopCoordinates({ latitude, longitude });
           const res = await fetch(
             `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`
           );
@@ -1427,6 +1384,8 @@ export default function SellerWorkspace({
                   name,
                   area,
                   pinnedAddress: address,
+                  latitude: shopCoordinates.latitude,
+                  longitude: shopCoordinates.longitude,
                   description,
                   directPaybillInfo: directPaybillInfo.trim(),
                   avatar,

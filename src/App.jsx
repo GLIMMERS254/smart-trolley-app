@@ -64,7 +64,9 @@ function writeSavedAccountsRegistry(list) {
 
 export default function App() {
   const portalMode = getPortalMode();
-  const isShopWeb = portalMode === 'seller';
+  const isProviderWeb = portalMode === 'provider';
+  const isShopWeb = portalMode === 'seller' || isProviderWeb;
+  const expectedMerchantType = isProviderWeb ? 'service_provider' : 'shop';
   const isAdminWeb =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('portal') === 'admin';
@@ -573,7 +575,10 @@ export default function App() {
 
   const currentAccount =
     rawAccount &&
-    ((isShopWeb && rawAccount.role === 'merchant') || (!isShopWeb && rawAccount.role === 'customer'))
+    ((isShopWeb &&
+      rawAccount.role === 'merchant' &&
+      (rawAccount.businessType || 'shop') === expectedMerchantType) ||
+      (!isShopWeb && rawAccount.role === 'customer'))
       ? rawAccount
       : null;
 
@@ -667,6 +672,17 @@ export default function App() {
     setActiveEmail('');
     setCheckoutModal(null);
     notify('Logged out cleanly.');
+  };
+
+  const updateBuyerPreferences = (update) => {
+    if (!currentAccount || currentAccount.role !== 'customer') return;
+    const updatedAccount = { ...currentAccount, ...update };
+    setAccounts((previous) =>
+      previous.map((account) =>
+        account.id === currentAccount.id ? updatedAccount : account
+      )
+    );
+    void upsertCloudAccount(updatedAccount);
   };
 
   const handleSendChat = (shopOrThreadId, senderRole, payload) => {
@@ -1213,6 +1229,7 @@ export default function App() {
       <Navbar
         currentAccount={currentAccount}
         shopName={ownedSellerShop?.name}
+        portalMode={portalMode}
         isGuestBuyer={!isShopWeb && !currentAccount}
         unreadCount={unreadChatCount}
         onOpenNotifications={() => {
@@ -1362,6 +1379,31 @@ export default function App() {
           buyerId={currentAccount?.id || ''}
           buyerName={currentAccount?.displayName || 'Guest Buyer'}
           buyerPhone={currentAccount?.phone || ''}
+          defaultDeliveryLocation={currentAccount?.defaultDeliveryLocation || null}
+          onSaveDefaultDeliveryLocation={(location) =>
+            updateBuyerPreferences({ defaultDeliveryLocation: location })
+          }
+          favoriteShopIds={currentAccount?.favoriteShopIds || []}
+          viewedShopIds={currentAccount?.viewedShopIds || []}
+          transactions={transactions.filter(
+            (transaction) => transaction.accountId === currentAccount?.id
+          )}
+          onViewShop={(shopId) => {
+            if (!currentAccount || !shopId) return;
+            const viewedShopIds = [
+              shopId,
+              ...(currentAccount.viewedShopIds || []).filter((id) => id !== shopId)
+            ].slice(0, 100);
+            updateBuyerPreferences({ viewedShopIds });
+          }}
+          onToggleFavoriteShop={(shopId) => {
+            if (!currentAccount || !shopId) return;
+            const currentFavorites = currentAccount.favoriteShopIds || [];
+            const favoriteShopIds = currentFavorites.includes(shopId)
+              ? currentFavorites.filter((id) => id !== shopId)
+              : [shopId, ...currentFavorites];
+            updateBuyerPreferences({ favoriteShopIds });
+          }}
           onRequireAuth={requireBuyerAccount}
           shops={enrichedShopsForBuyer}
           services={services}
@@ -1460,12 +1502,21 @@ export default function App() {
           shops[0] ||
           null
         }
-        itemsSubtotal={0}
+        itemsSubtotal={Number(
+          checkoutModal?.overrideSubtotal ??
+            checkoutModal?.customRequest?.agreedTotal ??
+            checkoutModal?.overridePrice ??
+            0
+        )}
         buyerName={currentAccount?.displayName || ''}
         buyerPhone={currentAccount?.phone || ''}
         buyerEmail={currentAccount?.email || ''}
         walletBalance={activeBuyerWallet}
         platformFeePercent={platformSettings.feePercent}
+        defaultDeliveryLocation={currentAccount?.defaultDeliveryLocation || null}
+        onSaveDefaultDeliveryLocation={(location) =>
+          updateBuyerPreferences({ defaultDeliveryLocation: location })
+        }
         onClose={() => setCheckoutModal(null)}
         onConfirmOrder={() => setCheckoutModal(null)}
       />

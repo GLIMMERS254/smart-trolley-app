@@ -5,6 +5,7 @@ import BrandLogo from './BrandLogo.jsx';
 export default function Navbar({
   currentAccount,
   shopName,
+  portalMode = 'buyer',
   isGuestBuyer = false,
   unreadCount = 0,
   onOpenBuyerAuth,
@@ -58,12 +59,20 @@ export default function Navbar({
             )}
           </button>
 
-          {!isSeller && (
+          {(!isSeller || portalMode === 'provider') && (
             <a
               href="?portal=seller"
-              className="hidden sm:inline-flex px-3 py-1.5 rounded-full bg-[#edf5e6] hover:bg-[#dcebcf] text-[#254a1c] border border-[#4d8c32]/30 text-[11px] font-extrabold transition"
+              className="inline-flex px-2.5 py-1.5 rounded-full bg-[#edf5e6] hover:bg-[#dcebcf] text-[#254a1c] border border-[#4d8c32]/30 text-[10px] sm:text-[11px] font-extrabold transition"
             >
-              Seller Login
+              Seller
+            </a>
+          )}
+          {(!isSeller || portalMode === 'seller') && (
+            <a
+              href="?portal=provider"
+              className="inline-flex px-2.5 py-1.5 rounded-full bg-[#edf5e6] hover:bg-[#dcebcf] text-[#254a1c] border border-[#4d8c32]/30 text-[10px] sm:text-[11px] font-extrabold transition"
+            >
+              Provider
             </a>
           )}
 
