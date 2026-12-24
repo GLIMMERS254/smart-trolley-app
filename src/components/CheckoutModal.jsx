@@ -6,12 +6,9 @@ import {
   Globe2,
   MapPin,
   PhoneCall,
-  CreditCard,
-  Smartphone,
   Wallet,
   Truck,
-  Store,
-  AlertTriangle
+  Store
 } from 'lucide-react';
 import { formatKES, calculatePaymentBreakdown } from '../lib/formatters.js';
 import { generateTransactionCode } from '../lib/securityStorage.js';
@@ -19,12 +16,12 @@ import { generateTransactionCode } from '../lib/securityStorage.js';
 export default function CheckoutModal({
   open = false,
   shop = null,
+  items = [],
   itemsSubtotal = 0,
   buyerName = '',
   buyerPhone = '',
   buyerEmail = '',
   defaultDeliveryLocation = null,
-  onSaveDefaultDeliveryLocation,
   walletBalance = 0,
   platformFeePercent = 2,
   onClose,
@@ -52,8 +49,7 @@ export default function CheckoutModal({
   const [phone, setPhone] = useState(buyerPhone || '');
   const [deliveryNote, setDeliveryNote] = useState('');
   const [deliveryMode, setDeliveryMode] = useState('SELLER_DISPATCH');
-  const [paymentMethod, setPaymentMethod] = useState('mpesa_escrow');
-  const [mpesaNumber, setMpesaNumber] = useState(buyerPhone || '');
+  const [walletPinInput, setWalletPinInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -68,6 +64,7 @@ export default function CheckoutModal({
         : null
     );
     setSaveAsDefaultLocation(false);
+    setWalletPinInput('');
   }, [open, defaultDeliveryLocation, shop?.id, shop?.area]);
 
   if (!open || !shop) return null;
@@ -101,7 +98,7 @@ export default function CheckoutModal({
     }
   ];
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -122,23 +119,17 @@ export default function CheckoutModal({
       setErrorMsg('Please enter the name of the person receiving the surprise gift.');
       return;
     }
-    if (paymentMethod === 'wallet' && walletBalance < breakdown.buyerGrossTotal) {
-      setErrorMsg(
-        `Insufficient wallet balance (${formatKES(walletBalance)}). Pick M-Pesa or Card.`
-      );
+    if (walletBalance < breakdown.buyerGrossTotal) {
+      setErrorMsg(`Insufficient wallet balance (${formatKES(walletBalance)}).`);
+      return;
+    }
+    if (!/^\d{4}$/.test(walletPinInput)) {
+      setErrorMsg('Enter your 4-digit wallet PIN to confirm this payment.');
       return;
     }
 
     const chosenMode = deliveryModes.find((m) => m.id === deliveryMode) || deliveryModes[0];
     const orderCode = generateTransactionCode('ORD');
-    const isDirectOffEscrow = paymentMethod === 'direct_seller';
-
-    const paymentLabelMap = {
-      mpesa_escrow: `M-Pesa Escrow (${mpesaNumber || buyerPhone || 'STK Push'})`,
-      card_diaspora: 'Visa / Mastercard / Apple Pay (6h Escrow)',
-      wallet: 'Smart Trolley Wallet Balance (6h Escrow)',
-      direct_seller: `Direct to Seller Till/Paybill (${shop.directPaybillInfo || 'No Escrow'})`
-    };
 
     const giftNoteSummary = isGiftFromAbroad
       ? `🎁 SURPRISE GIFT FOR ${recipientName.trim().toUpperCase()} (${recipientPhone.trim()}) • Sender Abroad: ${
@@ -152,14 +143,7 @@ export default function CheckoutModal({
       .filter(Boolean)
       .join(' | ');
 
-    if (saveAsDefaultLocation && location.trim()) {
-      onSaveDefaultDeliveryLocation?.({
-        address: location.trim(),
-        ...(deliveryCoordinates || {})
-      });
-    }
-
-    onConfirmOrder({
+    const confirmed = await onConfirmOrder({
       orderCode,
       location: location.trim(),
       deliveryCoordinates,
@@ -167,16 +151,21 @@ export default function CheckoutModal({
       phone: finalPhone,
       deliveryMode,
       deliveryModeLabel: chosenMode.label,
-      isDirectOffEscrow,
+      isDirectOffEscrow: false,
       isGiftFromAbroad,
       recipientName: isGiftFromAbroad ? recipientName.trim() : buyerName,
       recipientPhone: finalPhone,
       hidePriceOnReceipt: isGiftFromAbroad ? hidePriceOnReceipt : false,
       giftMessage: isGiftFromAbroad ? giftMessage.trim() : '',
-      paymentLabel: paymentLabelMap[paymentMethod] || 'M-Pesa Escrow',
-      usedWallet: paymentMethod === 'wallet',
-      breakdown
+      paymentLabel: 'Smart Trolley Wallet Balance (6h Escrow)',
+      paymentMethod: 'Smart Trolley Wallet Balance',
+      usedWallet: true,
+      walletPin: walletPinInput,
+      breakdown,
+      items,
+      saveAsDefaultLocation
     });
+    if (!confirmed) return;
   };
 
   return (
@@ -190,10 +179,10 @@ export default function CheckoutModal({
           <div>
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-base font-extrabold">Secure Checkout • {shop.name}</h2>
+              <h2 className="text-base font-extrabold">Test Wallet Checkout • {shop.name}</h2>
             </div>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              6-Hour Escrow holds your money safely until delivery is confirmed.
+              Simulation only. The test wallet has no cash value; no M-Pesa or bank funds move.
             </p>
           </div>
           <button
@@ -435,83 +424,29 @@ export default function CheckoutModal({
 
           {/* Payment Options */}
           <div className="space-y-2">
-            <div className="font-extrabold text-slate-900">3. Payment Method</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('mpesa_escrow')}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
-                  paymentMethod === 'mpesa_escrow'
-                    ? 'bg-emerald-50 border-emerald-600'
-                    : 'bg-white border-slate-200'
-                }`}
-              >
-                <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-slate-900">M-Pesa Escrow (STK Push)</div>
-                  <div className="text-[10px] text-emerald-700 font-bold">6-Hour Protection</div>
+            <div className="font-extrabold text-slate-900">3. Wallet Payment</div>
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+              <Wallet className="w-5 h-5 text-emerald-800 shrink-0" />
+              <div>
+                <div className="font-extrabold text-slate-900">Smart Trolley Wallet • 6-hour escrow</div>
+                <div className="text-[10px] text-slate-600">
+                  Available balance: {formatKES(walletBalance)}
                 </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('card_diaspora')}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
-                  paymentMethod === 'card_diaspora'
-                    ? 'bg-sky-50 border-sky-600'
-                    : 'bg-white border-slate-200'
-                }`}
-              >
-                <CreditCard className="w-4 h-4 text-sky-700 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-slate-900">Visa / Mastercard / Apple Pay</div>
-                  <div className="text-[10px] text-sky-700 font-bold">Best for Diaspora / Abroad</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('wallet')}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
-                  paymentMethod === 'wallet'
-                    ? 'bg-emerald-50 border-emerald-600'
-                    : 'bg-white border-slate-200'
-                }`}
-              >
-                <Wallet className="w-4 h-4 text-slate-800 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-slate-900">Smart Trolley Wallet</div>
-                  <div className="text-[10px] text-slate-500 font-bold">
-                    Balance: {formatKES(walletBalance)}
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('direct_seller')}
-                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer ${
-                  paymentMethod === 'direct_seller'
-                    ? 'bg-amber-50 border-amber-500'
-                    : 'bg-white border-slate-200'
-                }`}
-              >
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <div>
-                  <div className="font-extrabold text-slate-900">Direct Seller Till/Paybill</div>
-                  <div className="text-[10px] text-amber-700 font-bold">No Escrow Protection</div>
-                </div>
-              </button>
+              </div>
             </div>
-
-            {paymentMethod === 'mpesa_escrow' && (
-              <input
-                value={mpesaNumber}
-                onChange={(e) => setMpesaNumber(e.target.value)}
-                placeholder="M-Pesa Phone Number (07... or +2547...)"
-                className="w-full px-3 py-2 border border-emerald-300 rounded-xl font-bold bg-emerald-50/40"
-              />
-            )}
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="current-password"
+              maxLength={4}
+              value={walletPinInput}
+              onChange={(event) =>
+                setWalletPinInput(event.target.value.replace(/\D/g, '').slice(0, 4))
+              }
+              placeholder="4-digit Wallet PIN"
+              aria-label="4-digit Wallet PIN"
+              className="w-full px-3 py-2 border border-emerald-300 rounded-xl font-mono font-bold"
+            />
           </div>
 
           {/* Summary Breakdown */}
@@ -547,9 +482,7 @@ export default function CheckoutModal({
             type="submit"
             className="w-full py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold cursor-pointer transition"
           >
-            {isGiftFromAbroad
-              ? `Send Surprise Gift Now (${formatKES(breakdown.buyerGrossTotal)})`
-              : `Confirm & Pay (${formatKES(breakdown.buyerGrossTotal)})`}
+            {`Pay from Wallet (${formatKES(breakdown.buyerGrossTotal)})`}
           </button>
         </div>
       </form>

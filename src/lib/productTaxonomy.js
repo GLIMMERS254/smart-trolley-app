@@ -28,6 +28,11 @@ const CATEGORY_RULES = [
   ['Automotive', /\b(car|automotive|motorcycle|vehicle|tyre|tire|oil filter|spare part|motorbike)\b/i]
 ];
 
+export const PRODUCT_CATEGORIES = [
+  ...CATEGORY_RULES.map(([category]) => category),
+  'General Items'
+];
+
 export function getProductCategory(product = {}) {
   const text = [
     product.name,

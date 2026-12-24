@@ -14,6 +14,7 @@ import {
   generateTransactionCode,
   createTransactionRecord
 } from './lib/securityStorage.js';
+import { WALLET_ACTIONS_ENABLED } from './lib/financialMode.js';
 import {
   supabase,
   isSupabaseConfigured,
@@ -36,6 +37,7 @@ import {
 const STORAGE_KEY = 'smart_trolley_production_clean_v1';
 const ACCOUNTS_BACKUP_KEY = 'smart_trolley_accounts_registry_v1';
 const TONE_PREF_KEY = 'smart_trolley_notification_tone_v1';
+const CHAT_RESET_PREF_KEY = 'smart_trolley_chat_reset_at_v1';
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 function readSavedAccountsRegistry() {
@@ -95,6 +97,7 @@ export default function App() {
   const [sellerCleared, setSellerCleared] = useState(0);
   const [checkoutModal, setCheckoutModal] = useState(null);
   const [sellerSessionPinInput, setSellerSessionPinInput] = useState('');
+  const checkoutProcessingRef = useRef(false);
   const [platformSettings, setPlatformSettings] = useState({
     feePercent: 2,
     broadcastBanner: ''
@@ -308,6 +311,27 @@ export default function App() {
             return Array.from(mergedMap.values());
           });
         }
+        let chatHistoryReset = false;
+        if (cloud.chatResetAt) {
+          let previousResetAt = '';
+          try {
+            previousResetAt = localStorage.getItem(CHAT_RESET_PREF_KEY) || '';
+          } catch {
+            chatHistoryReset = true;
+          }
+          if (previousResetAt !== cloud.chatResetAt) {
+            chatHistoryReset = true;
+            try {
+              localStorage.setItem(CHAT_RESET_PREF_KEY, cloud.chatResetAt);
+            } catch {
+              console.error('Could not save the chat reset marker in this browser.');
+            }
+          }
+        }
+        if (chatHistoryReset) {
+          setChats(cloud.chats || {});
+          initialChatSyncDoneRef.current = true;
+        }
         if (cloud.services?.length > 0) {
           setServices((prev) => {
             const merged = new Map((prev || []).map((provider) => [provider.id, provider]));
@@ -323,7 +347,7 @@ export default function App() {
           });
         }
 
-        if (Object.keys(cloud.chats).length > 0) {
+        if (!chatHistoryReset && Object.keys(cloud.chats).length > 0) {
           setChats((prev) => {
             const merged = { ...prev };
             Object.entries(cloud.chats).forEach(([sid, cloudList]) => {
@@ -538,6 +562,7 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!WALLET_ACTIONS_ENABLED) return undefined;
     const t = setInterval(() => {
       setOrders((prev) =>
         prev.map((o) => {
@@ -687,7 +712,7 @@ export default function App() {
 
   const handleSendChat = (shopOrThreadId, senderRole, payload) => {
     if (senderRole === 'buyer' && !requireBuyerAccount('message shops')) {
-      return;
+      return false;
     }
     const rawKey = String(shopOrThreadId || ownedSellerShop?.id || shops[0]?.id || 'default');
     const isComposite = rawKey.includes('::');
@@ -697,8 +722,45 @@ export default function App() {
       : senderRole === 'buyer'
       ? buildPrivateThreadKey(targetShopId, currentAccount?.id)
       : rawKey;
+    const threadBuyerId = threadKey.includes('::') ? threadKey.split('::')[1] : '';
+    const targetShopObj = shops.find((shop) => shop.id === targetShopId);
+    const targetProvider = services.find((provider) => provider.id === targetShopId);
 
-    const targetShopObj = shops.find((s) => s.id === targetShopId);
+    if (senderRole === 'seller') {
+      const isProviderAccount =
+        isProviderWeb || currentAccount?.businessType === 'service_provider';
+      const ownsShop =
+        !isProviderAccount && targetShopObj?.ownerAccountId === currentAccount?.id;
+      const ownsProvider =
+        isProviderAccount && targetProvider?.ownerAccountId === currentAccount?.id;
+      if (!isAdminWeb && !ownsShop && !ownsProvider) {
+        notify('You can only reply from your own seller or service-provider portal.');
+        return false;
+      }
+
+      const threadMessages = chats[threadKey] || [];
+      const buyerStartedConversation = threadMessages.some(
+        (message) =>
+          message.sender === 'buyer' && message.buyerId === threadBuyerId
+      );
+      const buyerHasPurchased = orders.some(
+        (order) => order.shopId === targetShopId && order.buyerId === threadBuyerId
+      );
+      const buyerHasBookedService =
+        isProviderAccount &&
+        serviceBookings.some(
+          (booking) =>
+            booking.providerId === targetShopId && booking.buyerId === threadBuyerId
+        );
+      if (
+        !threadBuyerId ||
+        (!buyerStartedConversation && !buyerHasPurchased && !buyerHasBookedService)
+      ) {
+        notify('Wait for the buyer to message, buy from your shop, or book your service before replying.');
+        return false;
+      }
+    }
+
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const msgId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const senderPhone = currentAccount?.phone || '';
@@ -711,10 +773,13 @@ export default function App() {
       sender: senderRole,
       senderName:
         senderRole === 'seller'
-          ? ownedSellerShop?.name || currentAccount?.displayName || 'Shop'
+          ? targetProvider?.name ||
+            ownedSellerShop?.name ||
+            currentAccount?.displayName ||
+            'Shop'
           : currentAccount?.displayName || 'Buyer',
       senderPhone,
-      shopName: targetShopObj?.name || '',
+      shopName: targetShopObj?.name || targetProvider?.name || '',
       delivered: true,
       read: false,
       time
@@ -739,9 +804,17 @@ export default function App() {
       });
     }
     insertCloudChat(threadKey, msgObj);
+    return true;
   };
 
   const handleAdvanceOrder = (orderId, nextStatus, details = null) => {
+    if (
+      !WALLET_ACTIONS_ENABLED &&
+      ['RELEASED', 'REFUNDED_TO_WALLET'].includes(nextStatus)
+    ) {
+      notify('Order payment release and wallet refunds are disabled.');
+      return;
+    }
     if (nextStatus === 'REFUNDED_TO_WALLET') {
       const order = orders.find((item) => item.id === orderId);
       if (!order) {
@@ -850,8 +923,10 @@ export default function App() {
   };
 
   const ownedSellerShop =
-    currentAccount?.role === 'merchant'
-      ? shops.find((s) => s.ownerAccountId === currentAccount.id) || shops[0] || null
+    currentAccount?.role === 'merchant' &&
+    !isProviderWeb &&
+    currentAccount.businessType !== 'service_provider'
+      ? shops.find((s) => s.ownerAccountId === currentAccount.id) || null
       : null;
 
   const enrichedShopsForBuyer = shops.map((s) => {
@@ -862,6 +937,10 @@ export default function App() {
 
   const handleSaveShop = (patch) => {
     if (!currentAccount) return;
+    if (isProviderWeb || currentAccount.businessType === 'service_provider') {
+      notify('Use the Service Provider portal to manage your business profile.');
+      return;
+    }
     setShops((prev) => {
       if (ownedSellerShop) {
         const updated = { ...ownedSellerShop, ownerPhone: currentAccount.phone || '', ...patch };
@@ -1020,41 +1099,78 @@ export default function App() {
   };
 
   const handlePushRequest = async (threadOrShopId, selectedItems, agreedTotal, sellerPinInput) => {
-    if (!currentAccount) return;
+    if (!WALLET_ACTIONS_ENABLED) {
+      notify('Purchases and payment links are disabled while wallet payments are unavailable.');
+      return false;
+    }
+    if (!currentAccount) return false;
+    const cleanTotal = Number(agreedTotal);
+    if (
+      !Number.isFinite(cleanTotal) ||
+      cleanTotal <= 0 ||
+      !Array.isArray(selectedItems) ||
+      selectedItems.length === 0 ||
+      selectedItems.some((item) => {
+        const quantity = Number(item?.qty ?? 1);
+        const lineTotal = Number(item?.lineTotal ?? 0);
+        return (
+          !Number.isFinite(quantity) ||
+          quantity <= 0 ||
+          !Number.isFinite(lineTotal) ||
+          lineTotal < 0
+        );
+      })
+    ) {
+      notify('Payment link needs at least one product and a valid agreed total.');
+      return false;
+    }
     const realShopId = String(threadOrShopId || '').split('::')[0];
     const targetShop = shops.find((s) => s.id === realShopId) || ownedSellerShop;
-    if (!targetShop) return;
+    if (!targetShop) {
+      notify('Could not find the shop for this payment link.');
+      return false;
+    }
     const isValidSellerPin = await verifyPin(sellerPinInput, currentAccount.pin, currentAccount.email);
     if (!isValidSellerPin) {
       notify('Invalid Seller 4-Digit Login PIN.');
-      return;
+      return false;
     }
+    const cleanItems = selectedItems.map((item) => ({
+      ...item,
+      qty: Number(item.qty ?? 1),
+      lineTotal: Number(item.lineTotal ?? 0)
+    }));
     const fee =
       targetShop.deliveryCostBearer === 'buyer' ? Number(targetShop.deliveryFeeKes || 0) : 0;
     const txCode = generateTransactionCode('STL');
+    const buyerId = String(threadOrShopId || '').split('::')[1] || '';
+    const buyerAccount = accounts.find((account) => account.id === buyerId);
     const reqObj = {
       id: `REQ-${Math.floor(1000 + Math.random() * 9000)}`,
       txCode,
       shopId: targetShop.id,
       shopName: targetShop.name,
-      buyerName: 'Buyer',
-      items: selectedItems,
-      itemsSubtotal: agreedTotal,
-      agreedTotal: agreedTotal + fee,
+      buyerId,
+      buyerName: buyerAccount?.displayName || 'Buyer',
+      items: cleanItems,
+      itemsSubtotal: cleanTotal,
+      agreedTotal: cleanTotal + fee,
       status: 'PENDING_CUSTOMER_PAYMENT'
     };
+    const sent = handleSendChat(threadOrShopId, 'seller', {
+      type: 'payment_link',
+      request: reqObj,
+      text: `Discount / Payment Link [${txCode}] Ready (${formatKES(
+        cleanTotal + fee
+      )}): ${cleanItems.map((i) => `${i.qty}x ${i.name}`).join(', ')}`
+    });
+    if (!sent) return false;
     setPaymentRequests((prev) => ({
       ...prev,
       [targetShop.id]: reqObj
     }));
-    handleSendChat(threadOrShopId, 'seller', {
-      type: 'payment_link',
-      request: reqObj,
-      text: `Discount / Payment Link [${txCode}] Ready (${formatKES(
-        agreedTotal + fee
-      )}): ${selectedItems.map((i) => `${i.qty}x ${i.name}`).join(', ')}`
-    });
     notify(`Payment link [${txCode}] pushed to Buyer!`);
+    return true;
   };
 
   const appFooter = (
@@ -1222,6 +1338,311 @@ export default function App() {
     : [];
   const activeBuyerWallet = Number(currentAccount?.walletBalance ?? buyerWallet);
 
+  const handleWalletTopUp = async (amount) => {
+    if (!WALLET_ACTIONS_ENABLED) {
+      notify('Wallet top-ups are disabled. No M-Pesa or wallet transactions are available.');
+      return false;
+    }
+    if (!currentAccount || currentAccount.role !== 'customer') {
+      notify('Sign in to a buyer account before topping up your wallet.');
+      return false;
+    }
+    const simulatedAmount = Number(amount);
+    if (
+      !Number.isInteger(simulatedAmount) ||
+      simulatedAmount < 10 ||
+      simulatedAmount > 100000
+    ) {
+      notify('Enter a whole test amount between KES 10 and KES 100,000.');
+      return false;
+    }
+    const updatedAccount = {
+      ...currentAccount,
+      walletBalance: Number(currentAccount.walletBalance || 0) + simulatedAmount
+    };
+    setAccounts((previous) =>
+      previous.map((account) =>
+        account.id === currentAccount.id ? updatedAccount : account
+      )
+    );
+    void upsertCloudAccount(updatedAccount);
+    const testTopUp = recordTransaction({
+      type: 'TEST_WALLET_CREDIT',
+      accountId: currentAccount.id,
+      accountName: currentAccount.displayName,
+      amountKes: simulatedAmount,
+      paymentMethod: 'TEST SIMULATION — no M-Pesa payment'
+    });
+    notify(
+      `TEST ONLY: added ${formatKES(simulatedAmount)} to the simulated wallet. Ref: ${testTopUp.txCode}. No money moved.`
+    );
+    return true;
+  };
+
+  const handleCheckoutConfirmation = async (checkoutDetails) => {
+    if (!WALLET_ACTIONS_ENABLED) {
+      notify('Checkout is disabled while wallet payments are unavailable.');
+      return false;
+    }
+    if (checkoutProcessingRef.current) return false;
+    checkoutProcessingRef.current = true;
+    try {
+      if (!currentAccount || currentAccount.role !== 'customer') {
+        notify('Sign in to a buyer account before placing an order.');
+        return false;
+      }
+
+      const activeCheckout = checkoutModal;
+      const shop = shops.find((item) => item.id === activeCheckout?.shopId);
+      if (!activeCheckout || !shop) {
+        notify('This shop is no longer available for checkout.');
+        return false;
+      }
+
+      const customRequest = activeCheckout.customRequest;
+      if (
+        customRequest &&
+        (customRequest.shopId !== shop.id ||
+          customRequest.buyerId !== currentAccount.id ||
+          customRequest.status !== 'PENDING_CUSTOMER_PAYMENT')
+      ) {
+        notify('This payment link is no longer valid for your account.');
+        return false;
+      }
+
+      let rawItems = customRequest?.items || activeCheckout.items;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        const product = shop.products?.find(
+          (item) => item.id === activeCheckout.productId
+        );
+        if (product) {
+          const tier =
+            Number.isInteger(Number(activeCheckout.variantIndex)) &&
+            product.sizeTiers?.[Number(activeCheckout.variantIndex)]
+              ? product.sizeTiers[Number(activeCheckout.variantIndex)]
+              : null;
+          const qty = Math.max(1, Number(activeCheckout.qty || 1));
+          const unitPrice = Number(
+            activeCheckout.overridePrice ?? tier?.price ?? product.price ?? 0
+          );
+          rawItems = [
+            {
+              id: product.id,
+              name: tier?.size
+                ? `${product.name} (${tier.size})`
+                : product.name,
+              cartKey: tier
+                ? `${product.id}::${Number(activeCheckout.variantIndex)}`
+                : product.id,
+              qty,
+              price: unitPrice,
+              lineTotal: unitPrice * qty,
+              shopId: shop.id
+            }
+          ];
+        }
+      }
+
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        notify('No products were found for this checkout.');
+        return false;
+      }
+
+      const items = rawItems.map((item) => {
+        const qty = Number(item?.qty ?? 1);
+        const lineTotal = Number(item?.lineTotal ?? 0);
+        return {
+          ...item,
+          qty,
+          lineTotal,
+          shopId: item.shopId || shop.id
+        };
+      });
+      if (
+        items.some(
+          (item) =>
+            !item.id ||
+            item.shopId !== shop.id ||
+            !Number.isFinite(item.qty) ||
+            item.qty <= 0 ||
+            !Number.isFinite(item.lineTotal) ||
+            item.lineTotal < 0
+        )
+      ) {
+        notify('One or more checkout items are invalid. Please review the cart.');
+        return false;
+      }
+
+      const requiredStock = new Map();
+      items.forEach((item) => {
+        requiredStock.set(item.id, (requiredStock.get(item.id) || 0) + item.qty);
+      });
+      for (const [productId, qty] of requiredStock) {
+        const product = shop.products?.find((item) => item.id === productId);
+        if (
+          !product ||
+          product.stockTier === 'out' ||
+          Number(product.stock || 0) < qty
+        ) {
+          notify(`Not enough stock is available for ${items.find((item) => item.id === productId)?.name || 'a cart item'}.`);
+          return false;
+        }
+      }
+
+      const buyerPaidTotal = Number(checkoutDetails?.breakdown?.buyerGrossTotal);
+      const sellerNetPayout = Number(checkoutDetails?.breakdown?.sellerNetTarget);
+      if (
+        !Number.isFinite(buyerPaidTotal) ||
+        buyerPaidTotal <= 0 ||
+        !Number.isFinite(sellerNetPayout) ||
+        sellerNetPayout < 0
+      ) {
+        notify('The checkout total is invalid. Please close checkout and try again.');
+        return false;
+      }
+      if (activeBuyerWallet < buyerPaidTotal) {
+        notify(`Insufficient wallet balance (${formatKES(activeBuyerWallet)}).`);
+        return false;
+      }
+      const validWalletPin = await verifyPin(
+        checkoutDetails.walletPin,
+        currentAccount.walletPin,
+        currentAccount.email
+      );
+      if (!validWalletPin) {
+        notify('Invalid 4-digit Wallet PIN.');
+        return false;
+      }
+
+      const updatedBuyer = {
+        ...currentAccount,
+        walletBalance: activeBuyerWallet - buyerPaidTotal,
+        ...(checkoutDetails.saveAsDefaultLocation
+          ? {
+              defaultDeliveryLocation: {
+                address: checkoutDetails.location,
+                ...(checkoutDetails.deliveryCoordinates || {})
+              }
+            }
+          : {})
+      };
+      setAccounts((previous) =>
+        previous.map((account) =>
+          account.id === currentAccount.id ? updatedBuyer : account
+        )
+      );
+      void upsertCloudAccount(updatedBuyer);
+
+      const orderId = checkoutDetails.orderCode;
+      const paymentTransaction = recordTransaction({
+        type: 'ESCROW_PAYMENT',
+        orderId,
+        accountId: currentAccount.id,
+        accountName: currentAccount.displayName,
+        shopId: shop.id,
+        shopName: shop.name,
+        amountKes: buyerPaidTotal,
+        paymentMethod: 'Smart Trolley Wallet Balance'
+      });
+      const order = {
+        id: orderId,
+        txCode: paymentTransaction.txCode,
+        shopId: shop.id,
+        shopName: shop.name,
+        buyerId: currentAccount.id,
+        buyerName: currentAccount.displayName,
+        deliveryLocation: checkoutDetails.location,
+        arrivalPhone: checkoutDetails.phone,
+        paymentMethod: checkoutDetails.paymentLabel,
+        buyerPaidTotal,
+        sellerNetPayout,
+        status: 'NEW_PAID_ORDER',
+        remainingSeconds: 0,
+        rating: 0,
+        items,
+        deliveryMode: checkoutDetails.deliveryMode,
+        deliveryModeLabel: checkoutDetails.deliveryModeLabel,
+        deliveryNote: checkoutDetails.deliveryNote,
+        deliveryCoordinates: checkoutDetails.deliveryCoordinates,
+        isGiftFromAbroad: checkoutDetails.isGiftFromAbroad,
+        recipientName: checkoutDetails.recipientName,
+        recipientPhone: checkoutDetails.recipientPhone,
+        hidePriceOnReceipt: checkoutDetails.hidePriceOnReceipt,
+        giftMessage: checkoutDetails.giftMessage,
+        createdAt: new Date().toISOString()
+      };
+      setOrders((previous) => [order, ...previous]);
+      void upsertCloudOrder(order);
+      setSellerLocked((previous) => previous + sellerNetPayout);
+
+      const updatedShop = {
+        ...shop,
+        products: shop.products.map((product) => {
+          const soldQty = requiredStock.get(product.id) || 0;
+          if (!soldQty) return product;
+          const stock = Math.max(0, Number(product.stock || 0) - soldQty);
+          return {
+            ...product,
+            stock,
+            stockTier:
+              stock === 0 ? 'out' : stock <= 5 ? 'low' : stock < 25 ? 'medium' : 'large'
+          };
+        })
+      };
+      setShops((previous) =>
+        previous.map((item) => (item.id === shop.id ? updatedShop : item))
+      );
+      void upsertCloudShop(updatedShop);
+
+      const cartKeys = items.map((item) => [item.cartKey || item.id, item.qty]);
+      setCart((previous) => {
+        const next = { ...previous };
+        cartKeys.forEach(([key, qty]) => {
+          const remaining = Math.max(0, Number(next[key] || 0) - Number(qty));
+          if (remaining === 0) delete next[key];
+          else next[key] = remaining;
+        });
+        return next;
+      });
+
+      if (customRequest) {
+        const paidRequest = {
+          ...customRequest,
+          status: 'PAID',
+          orderId,
+          paidAt: new Date().toISOString()
+        };
+        setPaymentRequests((previous) => ({ ...previous, [shop.id]: paidRequest }));
+        const threadKey = buildPrivateThreadKey(shop.id, currentAccount.id);
+        const updatedMessages = (chats[threadKey] || []).map((message) =>
+          message.type === 'payment_link' && message.request?.id === customRequest.id
+            ? { ...message, request: paidRequest }
+            : message
+        );
+        const changedPaymentMessage = updatedMessages.find(
+          (message) =>
+            message.type === 'payment_link' && message.request?.id === customRequest.id
+        );
+        setChats((previous) => ({ ...previous, [threadKey]: updatedMessages }));
+        if (changedPaymentMessage) insertCloudChat(threadKey, changedPaymentMessage);
+      }
+
+      handleSendChat(buildPrivateThreadKey(shop.id, currentAccount.id), 'buyer', {
+        type: 'order_confirmation',
+        orderId,
+        txCode: paymentTransaction.txCode,
+        text: `Order ${orderId} confirmed. ${items.length} item line(s), paid ${formatKES(
+          buyerPaidTotal
+        )} from your Smart Trolley Wallet.`
+      });
+      setCheckoutModal(null);
+      notify(`Order ${orderId} placed. ${formatKES(buyerPaidTotal)} paid from your wallet.`);
+      return true;
+    } finally {
+      checkoutProcessingRef.current = false;
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#f5f8f1] text-slate-900 flex flex-col pb-10">
       <InstallAppBanner />
@@ -1322,6 +1743,16 @@ export default function App() {
               notify('Booking update failed: booking could not be found.');
               return;
             }
+            const bookingProvider = services.find(
+              (provider) => provider.id === booking.providerId
+            );
+            if (
+              !isAdminWeb &&
+              bookingProvider?.ownerAccountId !== currentAccount?.id
+            ) {
+              notify('You can only manage bookings for your own service provider profile.');
+              return;
+            }
             const updatedBooking = { ...booking, status, updatedAt: new Date().toISOString() };
             setServiceBookings((prev) =>
               (prev || []).map((item) =>
@@ -1350,6 +1781,10 @@ export default function App() {
           lockedBalance={sellerLocked}
           clearedBalance={sellerCleared}
           onWithdrawCleared={async (amount, pin) => {
+            if (!WALLET_ACTIONS_ENABLED) {
+              notify('Seller payouts are disabled.');
+              return;
+            }
             const ok = await verifyPin(pin, currentAccount.walletPin, currentAccount.email);
             if (!ok) {
               notify('Invalid 4-Digit Wallet PIN.');
@@ -1361,15 +1796,15 @@ export default function App() {
             }
             setSellerCleared((b) => b - amount);
             const wdTxn = recordTransaction({
-              type: 'SELLER_WITHDRAWAL',
+              type: 'TEST_SELLER_WITHDRAWAL',
               accountId: currentAccount.id,
               accountName: currentAccount.displayName,
               shopId: ownedSellerShop?.id || '',
               shopName: ownedSellerShop?.name || '',
               amountKes: amount,
-              paymentMethod: 'M-Pesa B2C Withdrawal'
+              paymentMethod: 'TEST SIMULATION — no M-Pesa payout'
             });
-            notify(`Withdrawal of ${formatKES(amount)} sent! Ref: ${wdTxn.txCode}`);
+            notify(`TEST ONLY: simulated payout of ${formatKES(amount)}. No M-Pesa transfer was sent. Ref: ${wdTxn.txCode}`);
           }}
           onTriggerSuccessRedirect={triggerSuccessRedirect}
         />
@@ -1426,7 +1861,12 @@ export default function App() {
           onSendChat={(sid, msg) => handleSendChat(sid, 'buyer', msg)}
           paymentRequests={paymentRequests}
           walletBalance={activeBuyerWallet}
+          onTopUpWallet={handleWalletTopUp}
           onWithdrawWallet={async (amount, pin) => {
+            if (!WALLET_ACTIONS_ENABLED) {
+              notify('Wallet withdrawals are disabled.');
+              return;
+            }
             if (!currentAccount) return;
             const ok = await verifyPin(pin, currentAccount.walletPin, currentAccount.email);
             if (!ok) {
@@ -1446,15 +1886,21 @@ export default function App() {
             );
             void upsertCloudAccount(updatedAccount);
             const wdTxn = recordTransaction({
-              type: 'BUYER_WITHDRAWAL',
+              type: 'TEST_BUYER_WITHDRAWAL',
               accountId: currentAccount.id,
               accountName: currentAccount.displayName,
               amountKes: amount,
-              paymentMethod: 'M-Pesa Withdrawal'
+              paymentMethod: 'TEST SIMULATION — no M-Pesa payout'
             });
-            notify(`Withdrew ${formatKES(amount)}! Ref: ${wdTxn.txCode}`);
+            notify(`TEST ONLY: simulated wallet withdrawal of ${formatKES(amount)}. No payout was sent. Ref: ${wdTxn.txCode}`);
           }}
-          onOpenCheckout={(payload) => setCheckoutModal(payload)}
+          onOpenCheckout={(payload) => {
+            if (!WALLET_ACTIONS_ENABLED) {
+              notify('Purchases are disabled while wallet payments are unavailable.');
+              return;
+            }
+            setCheckoutModal(payload);
+          }}
           onConfirmServiceBooking={(booking) => {
             const savedBooking = { ...booking, createdAt: new Date().toISOString() };
             setServiceBookings((prev) => [
@@ -1502,8 +1948,10 @@ export default function App() {
           shops[0] ||
           null
         }
+        items={checkoutModal?.items || checkoutModal?.customRequest?.items || []}
         itemsSubtotal={Number(
           checkoutModal?.overrideSubtotal ??
+            checkoutModal?.customRequest?.itemsSubtotal ??
             checkoutModal?.customRequest?.agreedTotal ??
             checkoutModal?.overridePrice ??
             0
@@ -1514,11 +1962,8 @@ export default function App() {
         walletBalance={activeBuyerWallet}
         platformFeePercent={platformSettings.feePercent}
         defaultDeliveryLocation={currentAccount?.defaultDeliveryLocation || null}
-        onSaveDefaultDeliveryLocation={(location) =>
-          updateBuyerPreferences({ defaultDeliveryLocation: location })
-        }
         onClose={() => setCheckoutModal(null)}
-        onConfirmOrder={() => setCheckoutModal(null)}
+        onConfirmOrder={handleCheckoutConfirmation}
       />
 
       <TermsModal open={termsModalOpen} onClose={() => setTermsModalOpen(false)} />

@@ -29,10 +29,12 @@ import {
   Receipt
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
+import { WALLET_ACTIONS_ENABLED } from '../lib/financialMode.js';
 import { readChatAttachment } from '../lib/chatAttachments.js';
 import { getProductCategory } from '../lib/productTaxonomy.js';
-
-const QUICK_CHAT_EMOJIS = ['👍', '🙏', '🔥', '✅', '💰', '📦', '🤝', '😊', '❤️', '🧾'];
+import EmojiPicker from 'emoji-picker-react';
+import VoiceCallControl from '../components/VoiceCallControl.jsx';
+import VoiceNoteRecorder from '../components/VoiceNoteRecorder.jsx';
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -207,6 +209,8 @@ export default function SellerWorkspace({
   const [menuOpen, setMenuOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedProdIds, setSelectedProdIds] = useState([]);
+  const [selectedCartItems, setSelectedCartItems] = useState([]);
+  const [cartPriceEdits, setCartPriceEdits] = useState({});
   const [agreedTotalInput, setAgreedTotalInput] = useState('');
   const [reqPinInput, setReqPinInput] = useState('');
 
@@ -243,6 +247,7 @@ export default function SellerWorkspace({
   }, [navigationTarget]);
 
   const currentThreadId = activeThreadId || shop?.id;
+  const currentBuyerId = String(currentThreadId || '').split('::')[1] || '';
   const shopMessages = chats[currentThreadId] || [];
   const buyerTypingInfo =
     currentThreadId && typingByShop[currentThreadId]?.role === 'buyer'
@@ -609,16 +614,41 @@ export default function SellerWorkspace({
   };
 
   const chatThreadList = (() => {
-    const keys = new Set([shop?.id, ...Object.keys(chats || {})].filter(Boolean));
+    const providerId = (services || []).find(
+      (provider) => provider.ownerAccountId === sellerAccount?.id
+    )?.id;
+    const businessId = providerId || shop?.id;
+    const purchasedBuyerThreads = (orders || [])
+      .filter((order) => order.shopId === shop?.id && order.buyerId)
+      .map((order) => `${shop?.id}::${order.buyerId}`);
+    const bookedBuyerThreads = (serviceBookings || [])
+      .filter((booking) => booking.providerId === providerId && booking.buyerId)
+      .map((booking) => `${providerId}::${booking.buyerId}`);
+    const keys = new Set(
+      [
+        shop?.id,
+        ...Object.keys(chats || {}).filter(
+          (threadId) =>
+            threadId === shop?.id ||
+            (!!businessId && threadId.startsWith(`${businessId}::`))
+        ),
+        ...purchasedBuyerThreads,
+        ...bookedBuyerThreads
+      ].filter(Boolean)
+    );
     return Array.from(keys).map((sid) => {
       const msgs = chats[sid] || [];
       const last = msgs[msgs.length - 1];
       const buyerMsg = [...msgs].reverse().find((m) => m.sender === 'buyer');
+      const booking = (serviceBookings || []).find(
+        (item) => `${item.providerId}::${item.buyerId}` === sid
+      );
       const isTyping = typingByShop[sid]?.role === 'buyer';
       return {
         id: sid,
         title:
           buyerMsg?.senderName ||
+          booking?.buyerName ||
           (sid === shop?.id ? 'Direct Shop Customers' : `Customer Thread ${sid.slice(-4)}`),
         isTyping,
         lastText: isTyping ? 'Buyer is typing...' : last?.text || 'No messages yet',
@@ -1059,7 +1089,7 @@ export default function SellerWorkspace({
             ['inbox', 'Customer Enquiries & Chat'],
             ['orders', `Orders & Dispatch (${orders.length})`],
             ['audit', 'Sales & Stock Audit'],
-            ['wallet', `Seller Wallet (${formatKES(clearedBalance)})`]
+            ['wallet', 'Seller Wallet (disabled)']
           ].map(([id, label]) => (
             <button
               key={id}
@@ -2884,9 +2914,21 @@ export default function SellerWorkspace({
               </div>
 
               <div className="relative flex items-center gap-2">
+                {currentBuyerId && (
+                  <VoiceCallControl
+                    threadId={currentThreadId}
+                    selfId={sellerAccount?.id}
+                    peerId={currentBuyerId}
+                    peerName={
+                      shopMessages.find((message) => message.sender === 'buyer')?.senderName ||
+                      'Buyer'
+                    }
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedCartItems([]);
                     if (selectedProdIds.length === 0 && shop?.products?.length > 0) {
                       setSelectedProdIds([shop.products[0].id]);
                       setAgreedTotalInput(String(shop.products[0].price));
@@ -2910,6 +2952,7 @@ export default function SellerWorkspace({
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
+                        setSelectedCartItems([]);
                         if (selectedProdIds.length === 0 && shop?.products?.length > 0) {
                           setSelectedProdIds([shop.products[0].id]);
                           setAgreedTotalInput(String(shop.products[0].price));
@@ -2950,7 +2993,14 @@ export default function SellerWorkspace({
                     )}
                     <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
                     {m.attachment?.dataUrl &&
-                      (m.attachment.mimeType === 'application/pdf' ? (
+                      (m.attachment.mimeType?.startsWith('audio/') ? (
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={m.attachment.dataUrl}
+                          className="max-w-full"
+                        />
+                      ) : m.attachment.mimeType === 'application/pdf' ? (
                         <a
                           href={m.attachment.dataUrl}
                           download={m.attachment.name || 'receipt.pdf'}
@@ -2969,6 +3019,112 @@ export default function SellerWorkspace({
                           />
                         </a>
                       ))}
+                    {(m.type === 'cart_catalogue' || m.type === 'bargain_offer') &&
+                      Array.isArray(m.items) && (
+                      <div className="mt-2 border-t border-current/20 pt-2 space-y-2">
+                        <div className="font-extrabold">
+                          {m.type === 'bargain_offer'
+                            ? 'Buyer product offer'
+                            : 'Buyer cart and proposed prices'}
+                        </div>
+                        {m.items.map((item, index) => {
+                          const itemKey = item.id || `${item.name}-${index}`;
+                          const suggestedPrice = Number(
+                            cartPriceEdits[m.id]?.[itemKey] ??
+                              item.proposedUnitPrice ??
+                              item.price ??
+                              (Number(item.lineTotal || 0) / Math.max(1, Number(item.qty || 1)))
+                          );
+                          return (
+                            <label
+                              key={itemKey}
+                              className="flex items-center justify-between gap-2 text-[10px]"
+                            >
+                              <span className="min-w-0">
+                                {item.qty}x {item.name} · listed{' '}
+                                {formatKES(
+                                  Number(
+                                    item.listedUnitPrice ??
+                                      item.price ??
+                                      Number(item.lineTotal || 0) /
+                                        Math.max(1, Number(item.qty || 1))
+                                  )
+                                )}
+                              </span>
+                              <span className="flex items-center gap-1 shrink-0">
+                                <span>KES</span>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={suggestedPrice}
+                                  aria-label={`Agreed unit price for ${item.name}`}
+                                  onChange={(event) =>
+                                    setCartPriceEdits((previous) => ({
+                                      ...previous,
+                                      [m.id]: {
+                                        ...(previous[m.id] || {}),
+                                        [itemKey]: event.target.value
+                                      }
+                                    }))
+                                  }
+                                  className="w-24 rounded-md border border-[#4d8c32]/30 bg-white px-2 py-1 text-slate-900"
+                                />
+                              </span>
+                            </label>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const agreedItems = m.items.map((item, index) => {
+                              const itemKey = item.id || `${item.name}-${index}`;
+                              const unitPrice = Number(
+                                cartPriceEdits[m.id]?.[itemKey] ??
+                                  item.proposedUnitPrice ??
+                                  item.price ??
+                                  Number(item.lineTotal || 0) /
+                                    Math.max(1, Number(item.qty || 1))
+                              );
+                              return {
+                                ...item,
+                                agreedUnitPrice: unitPrice,
+                                lineTotal: unitPrice * Number(item.qty || 1)
+                              };
+                            });
+                            if (
+                              agreedItems.some(
+                                (item) =>
+                                  !Number.isFinite(Number(item.agreedUnitPrice)) ||
+                                  Number(item.agreedUnitPrice) <= 0 ||
+                                  !Number.isFinite(Number(item.qty)) ||
+                                  Number(item.qty) <= 0
+                              )
+                            ) {
+                              onTriggerSuccessRedirect?.(
+                                'Enter a valid agreed price and quantity for each cart item.'
+                              );
+                              return;
+                            }
+                            setSelectedCartItems(agreedItems);
+                            setSelectedProdIds(
+                              agreedItems.map((item) => item.id).filter(Boolean)
+                            );
+                            setAgreedTotalInput(
+                              String(
+                                agreedItems.reduce(
+                                  (total, item) => total + Number(item.lineTotal || 0),
+                                  0
+                                )
+                              )
+                            );
+                            setPaymentModalOpen(true);
+                          }}
+                          className="w-full rounded-lg bg-[#4d8c32] px-3 py-2 text-[10px] font-extrabold text-white"
+                        >
+                          Review agreed prices &amp; create payment link
+                        </button>
+                      </div>
+                    )}
                     <div className="flex items-center justify-end gap-1.5 text-[9px] mt-1">
                       <span className="opacity-75">{m.time}</span>
                       {m.sender === 'seller' && (
@@ -3021,17 +3177,15 @@ export default function SellerWorkspace({
               </div>
             )}
             {showReplyEmojis && (
-              <div className="px-3 py-2 bg-white border-t border-[#edf5e6] flex flex-wrap gap-1">
-                {QUICK_CHAT_EMOJIS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => setReplyText((text) => `${text}${emoji}`)}
-                    className="px-2 py-1 rounded-lg hover:bg-[#edf5e6]"
-                  >
-                    {emoji}
-                  </button>
-                ))}
+              <div className="border-t border-[#edf5e6] max-h-[360px] overflow-hidden">
+                <EmojiPicker
+                  width="100%"
+                  height={350}
+                  previewConfig={{ showPreview: false }}
+                  onEmojiClick={(emojiData) =>
+                    setReplyText((text) => `${text}${emojiData.emoji}`)
+                  }
+                />
               </div>
             )}
             <form
@@ -3039,12 +3193,24 @@ export default function SellerWorkspace({
                 e.preventDefault();
                 if ((!replyText.trim() && !replyAttachment) || !currentThreadId) return;
                 onSendChat(currentThreadId, {
-                  type: replyAttachment ? 'attachment' : 'text',
+                  type: replyAttachment
+                    ? 'attachment'
+                    : selectedCartItems.length
+                    ? 'cart_catalogue'
+                    : 'text',
                   text: replyText.trim() || `Shared ${replyAttachment?.name || 'a receipt'}`,
-                  attachment: replyAttachment || undefined
+                  attachment: replyAttachment || undefined,
+                  items: selectedCartItems.length ? selectedCartItems : undefined,
+                  subtotal: selectedCartItems.length
+                    ? selectedCartItems.reduce(
+                        (total, item) => total + Number(item.lineTotal || 0),
+                        0
+                      )
+                    : undefined
                 });
                 setReplyText('');
                 setReplyAttachment(null);
+                setSelectedCartItems([]);
               }}
               className="p-3 border-t border-slate-200 flex flex-wrap gap-2 bg-white shrink-0"
             >
@@ -3075,6 +3241,16 @@ export default function SellerWorkspace({
                   }}
                 />
               </label>
+              <VoiceNoteRecorder
+                onRecorded={(attachment) =>
+                  onSendChat(currentThreadId, {
+                    type: 'voice_note',
+                    text: 'Voice message',
+                    attachment
+                  })
+                }
+                onError={onTriggerSuccessRedirect}
+              />
               <button
                 type="button"
                 onClick={() => setShowReplyOffer((visible) => !visible)}
@@ -3113,6 +3289,22 @@ export default function SellerWorkspace({
                     Close
                   </button>
                 </div>
+                {selectedCartItems.length > 0 && (
+                  <div className="max-h-36 overflow-y-auto border rounded-xl divide-y">
+                    {selectedCartItems.map((item, index) => (
+                      <div
+                        key={`${item.id || item.name}-${index}`}
+                        className="p-2.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="font-bold">{item.qty}x {item.name}</span>
+                        <span className="font-extrabold">
+                          {formatKES(item.lineTotal)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {selectedCartItems.length === 0 && (
                 <div className="max-h-36 overflow-y-auto border rounded-xl divide-y">
                   {(shop?.products || []).map((p) => (
                     <label key={p.id} className="p-2.5 flex items-center justify-between text-xs cursor-pointer">
@@ -3132,6 +3324,7 @@ export default function SellerWorkspace({
                     </label>
                   ))}
                 </div>
+                )}
                 <input
                   type="number"
                   value={agreedTotalInput}
@@ -3149,27 +3342,42 @@ export default function SellerWorkspace({
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    const picked = (shop?.products || [])
-                      .filter((p) => selectedProdIds.includes(p.id))
-                      .map((p) => ({
-                        id: p.id,
-                        name: p.name,
-                        qty: 1,
-                        lineTotal: Number(agreedTotalInput) || p.price
-                      }));
-                    onPushPaymentRequest(
+                  onClick={async () => {
+                    const agreedTotal = Number(agreedTotalInput);
+                    if (!Number.isFinite(agreedTotal) || agreedTotal <= 0) {
+                      onTriggerSuccessRedirect?.('Enter an agreed total greater than zero.');
+                      return;
+                    }
+                    const picked =
+                      selectedCartItems.length > 0
+                        ? selectedCartItems
+                        : (shop?.products || [])
+                            .filter((p) => selectedProdIds.includes(p.id))
+                            .map((p) => ({
+                              id: p.id,
+                              name: p.name,
+                              qty: 1,
+                              lineTotal: Number(p.price || 0)
+                            }));
+                    if (!picked.length) {
+                      onTriggerSuccessRedirect?.('Select at least one product for the payment link.');
+                      return;
+                    }
+                    const sent = await onPushPaymentRequest(
                       currentThreadId,
                       picked,
-                      Number(agreedTotalInput),
+                      agreedTotal,
                       reqPinInput
                     );
+                    if (!sent) return;
                     setReqPinInput('');
+                    setSelectedCartItems([]);
                     setPaymentModalOpen(false);
                   }}
-                  className="w-full py-2.5 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold cursor-pointer"
+                  disabled={!WALLET_ACTIONS_ENABLED}
+                  className="w-full py-2.5 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold cursor-pointer disabled:bg-slate-400 disabled:cursor-not-allowed"
                 >
-                  Send Payment Link to Buyer
+                {WALLET_ACTIONS_ENABLED ? 'Send Payment Link to Buyer' : 'Payment links disabled'}
                 </button>
               </div>
             </div>
@@ -3202,6 +3410,17 @@ export default function SellerWorkspace({
                     <strong>Location:</strong> {ord.deliveryLocation} • <strong>Phone:</strong>{' '}
                     {ord.arrivalPhone}
                   </div>
+                  {Array.isArray(ord.items) && ord.items.length > 0 && (
+                    <div className="text-slate-700">
+                      <strong>Items:</strong>{' '}
+                      {ord.items
+                        .map(
+                          (item) =>
+                            `${item.qty}x ${item.name} (${formatKES(item.lineTotal)})`
+                        )
+                        .join(', ')}
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {(ord.status === 'NEW_PAID_ORDER' ||
@@ -3229,7 +3448,8 @@ export default function SellerWorkspace({
                       Mark Arrived
                     </button>
                   )}
-                  {!ord.isDirectOffEscrow &&
+                  {WALLET_ACTIONS_ENABLED &&
+                    !ord.isDirectOffEscrow &&
                     ['NEW_PAID_ORDER', 'SCHEDULED_FOR_OPENING'].includes(ord.status) && (
                       <button
                         type="button"
@@ -3314,7 +3534,7 @@ export default function SellerWorkspace({
               </form>
             </div>
           )}
-          {refundOrderTarget && (
+          {WALLET_ACTIONS_ENABLED && refundOrderTarget && (
             <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
               <form
                 onSubmit={(e) => {
@@ -3440,12 +3660,18 @@ export default function SellerWorkspace({
       )}
 
       {tab === 'wallet' && (
+        !WALLET_ACTIONS_ENABLED ? (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 text-xs text-amber-950 space-y-2">
+            <h2 className="font-extrabold text-sm">Wallet and payouts are disabled</h2>
+            <p>Seller balances, order releases and withdrawals are unavailable. No M-Pesa payouts will be sent.</p>
+          </div>
+        ) : (
         <div className="space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="bg-white rounded-2xl border p-5 space-y-3">
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
                 <div className="text-xs font-extrabold text-amber-900">
-                  Paid — Not Yet Cleared (Escrow Locked)
+                  Internal Ledger — Order Amounts Not Yet Released
                 </div>
                 <div className="text-xl font-extrabold text-amber-950">
                   {formatKES(lockedBalance)}
@@ -3453,7 +3679,7 @@ export default function SellerWorkspace({
               </div>
               <div className="p-4 rounded-xl bg-[#edf5e6] border border-[#4d8c32]/25">
                 <div className="text-xs font-extrabold text-[#254a1c]">
-                  Cleared &amp; Ready for Withdrawal
+                  Internal Ledger — Released Order Amounts
                 </div>
                 <div className="text-xl font-extrabold text-[#254a1c]">
                   {formatKES(clearedBalance)}
@@ -3473,22 +3699,23 @@ export default function SellerWorkspace({
               </div>
             </div>
             <div className="bg-white rounded-2xl border p-5 space-y-3 h-fit">
-              <h4 className="text-sm font-extrabold">
-                Withdraw Cleared Funds (4-Digit Wallet PIN Required)
-              </h4>
+              <h4 className="text-sm font-extrabold">Simulate seller payout</h4>
               <input
                 type="number"
+                min="1"
+                step="1"
                 value={wdAmt}
-                onChange={(e) => setWdAmt(e.target.value)}
-                placeholder="Amount (KES)"
+                onChange={(event) => setWdAmt(event.target.value)}
+                placeholder="Test payout amount (KES)"
                 className="w-full px-3 py-2 text-xs border rounded-lg font-extrabold"
               />
               <input
                 type="password"
+                inputMode="numeric"
                 maxLength={4}
                 value={wdPin}
-                onChange={(e) => setWdPin(e.target.value.replace(/\D/g, ''))}
-                placeholder="Enter 4-Digit Wallet PIN"
+                onChange={(event) => setWdPin(event.target.value.replace(/\D/g, ''))}
+                placeholder="4-digit wallet PIN"
                 className="w-full px-3 py-2 text-xs border rounded-lg font-mono"
               />
               <button
@@ -3500,13 +3727,16 @@ export default function SellerWorkspace({
                 }}
                 className="w-full py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white text-xs font-extrabold cursor-pointer"
               >
-                Authorize Withdrawal to M-Pesa
+                Simulate payout
               </button>
+              <p className="text-xs text-slate-600">
+                Test ledger adjustment only. No M-Pesa payout is made; this balance is not cash.
+              </p>
             </div>
           </div>
 
           <div className="bg-white rounded-2xl border p-5 space-y-2 text-xs">
-            <h4 className="font-extrabold text-sm">Released Payouts &amp; Withdrawal History</h4>
+            <h4 className="font-extrabold text-sm">Released Order Ledger &amp; History</h4>
             {orders.filter((o) => o.status === 'RELEASED').length === 0 ? (
               <p className="text-slate-500">No released escrow payouts yet.</p>
             ) : (
@@ -3530,6 +3760,7 @@ export default function SellerWorkspace({
             )}
           </div>
         </div>
+        )
       )}
     </main>
   );

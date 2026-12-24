@@ -115,7 +115,7 @@ export function createTransactionRecord({
     shopName,
     amountKes: Math.max(0, Number(amountKes || 0)),
     paymentMethod,
-    mpesaRef: mpesaRef || generateTransactionCode('MP'),
+    mpesaRef,
     status,
     createdAt: new Date().toISOString()
   };

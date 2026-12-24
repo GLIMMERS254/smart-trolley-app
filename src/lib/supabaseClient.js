@@ -121,7 +121,16 @@ export async function fetchCloudAccountsByEmail(email) {
 
 export async function fetchAllCloudState() {
   if (!supabase) return null;
-  const [accRes, shopRes, chatRes, ordRes, txnRes, serviceRes, bookingRes] = await Promise.all([
+  const [
+    accRes,
+    shopRes,
+    chatRes,
+    ordRes,
+    txnRes,
+    serviceRes,
+    bookingRes,
+    chatControlRes
+  ] = await Promise.all([
     supabase
       .from('st_accounts')
       .select('id,email,role,business_type,display_name,phone,location,category,description,avatar,kyc_verified,pin,wallet_pin,wallet_balance,buyer_preferences,created_at')
@@ -134,7 +143,8 @@ export async function fetchAllCloudState() {
     supabase.from('st_orders').select('*').order('created_at', { ascending: false }).limit(100),
     supabase.from('st_transactions').select('*').order('created_at', { ascending: false }).limit(150),
     supabase.from('st_services').select('id,owner_account_id,provider').order('updated_at', { ascending: false }),
-    supabase.from('st_service_bookings').select('booking_code,provider_id,buyer_id,booking').order('created_at', { ascending: false }).limit(500)
+    supabase.from('st_service_bookings').select('booking_code,provider_id,buyer_id,booking').order('created_at', { ascending: false }).limit(500),
+    supabase.from('st_chat_control').select('reset_at').eq('id', true).maybeSingle()
   ]);
 
   if ((serviceRes?.error || bookingRes?.error) && !serviceSchemaWarningShown) {
@@ -174,6 +184,7 @@ export async function fetchAllCloudState() {
     paymentRequests: paymentRequestsByShop,
     orders: (ordRes?.data || []).map(mapDbOrderToApp),
     transactions: (txnRes?.data || []).map(mapDbTransactionToApp),
+    chatResetAt: chatControlRes?.data?.reset_at || '',
     services: (serviceRes?.data || []).map((row) => ({
       ...row.provider,
       id: row.id,
@@ -310,7 +321,7 @@ export async function upsertCloudServiceBooking(booking) {
 
 export async function upsertCloudOrder(ord) {
   if (!supabase || !ord) return;
-  await supabase.from('st_orders').upsert({
+  const { error } = await supabase.from('st_orders').upsert({
     id: ord.id,
     tx_code: ord.txCode || ord.id,
     shop_id: ord.shopId,
@@ -325,8 +336,22 @@ export async function upsertCloudOrder(ord) {
     status: ord.status,
     remaining_seconds: Number(ord.remainingSeconds || 0),
     rating: Number(ord.rating || 0),
+    items: Array.isArray(ord.items) ? ord.items : [],
+    order_data: {
+      deliveryMode: ord.deliveryMode || '',
+      deliveryModeLabel: ord.deliveryModeLabel || '',
+      deliveryNote: ord.deliveryNote || '',
+      deliveryCoordinates: ord.deliveryCoordinates || null,
+      isGiftFromAbroad: Boolean(ord.isGiftFromAbroad),
+      recipientName: ord.recipientName || '',
+      recipientPhone: ord.recipientPhone || '',
+      hidePriceOnReceipt: Boolean(ord.hidePriceOnReceipt),
+      giftMessage: ord.giftMessage || '',
+      createdAt: ord.createdAt || ''
+    },
     updated_at: new Date().toISOString()
   });
+  if (error) console.error('Failed to sync order to cloud:', error.message);
 }
 
 export async function insertCloudTransaction(txn) {
@@ -410,6 +435,7 @@ function mapDbShopToApp(row) {
 
 function mapDbOrderToApp(row) {
   return {
+    ...(row.order_data && typeof row.order_data === 'object' ? row.order_data : {}),
     id: row.id,
     txCode: row.tx_code || row.id,
     shopId: row.shop_id,
@@ -423,7 +449,8 @@ function mapDbOrderToApp(row) {
     sellerNetPayout: Number(row.seller_net_payout || 0),
     status: row.status,
     remainingSeconds: Number(row.remaining_seconds || 0),
-    rating: Number(row.rating || 0)
+    rating: Number(row.rating || 0),
+    items: Array.isArray(row.items) ? row.items : []
   };
 }
 

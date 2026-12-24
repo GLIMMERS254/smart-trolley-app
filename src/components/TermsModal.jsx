@@ -44,15 +44,14 @@ export default function TermsModal({ open, onClose }) {
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1">
               <div className="font-extrabold flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                Option A: Smart Trolley M-Pesa Escrow &amp; Inspection Process
+                Wallet and Payment Actions Disabled
               </div>
               <p>
-                When a payment is explicitly processed as Smart Trolley Escrow, the platform records
-                the order and applies the configured delivery and inspection process, including a{' '}
-                <strong>6-hour inspection window</strong> where applicable. A seller may return an
-                eligible, not-yet-released escrow order to the buyer&apos;s in-app wallet when the
-                seller cannot fulfil it. Disputed or exceptional cases may require administrator
-                review. Keep order, chat, and delivery evidence in the platform.
+                Wallet top-ups, checkout purchases, order refunds, and seller payouts are currently
+                disabled. No wallet balances are accepted as payment, and no M-Pesa prompt or
+                payout is sent. Orders and payment links cannot be completed through the app until
+                Safaricom approval, server-side financial processing, and secured database
+                policies are in place.
               </p>
             </div>
 

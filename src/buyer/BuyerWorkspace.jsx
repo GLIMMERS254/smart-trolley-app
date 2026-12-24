@@ -25,11 +25,17 @@ import {
   Navigation
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
+import { WALLET_ACTIONS_ENABLED } from '../lib/financialMode.js';
 import ServicesDirectory from '../services/ServicesDirectory.jsx';
 import { readChatAttachment } from '../lib/chatAttachments.js';
-import { getProductCategory, getProductSearchText } from '../lib/productTaxonomy.js';
-
-const QUICK_CHAT_EMOJIS = ['👍', '🙏', '🔥', '✅', '💰', '📦', '🤝', '😊', '❤️', '🧾'];
+import {
+  getProductCategory,
+  getProductSearchText,
+  PRODUCT_CATEGORIES
+} from '../lib/productTaxonomy.js';
+import EmojiPicker from 'emoji-picker-react';
+import VoiceCallControl from '../components/VoiceCallControl.jsx';
+import VoiceNoteRecorder from '../components/VoiceNoteRecorder.jsx';
 
 function parseLocationSearchQuery(rawQuery, shops = []) {
   const clean = String(rawQuery || '').trim().toLowerCase();
@@ -144,6 +150,7 @@ export default function BuyerWorkspace({
   onSendChat,
   paymentRequests,
   walletBalance,
+  onTopUpWallet,
   onWithdrawWallet,
   onOpenCheckout,
   onAdvanceOrder,
@@ -175,6 +182,7 @@ export default function BuyerWorkspace({
   );
   const [focusedReelProdId, setFocusedReelProdId] = useState(null);
   const [chatText, setChatText] = useState('');
+  const [cartItemOfferPrices, setCartItemOfferPrices] = useState({});
   const [chatSearch, setChatSearch] = useState('');
   const [chatOfferPrice, setChatOfferPrice] = useState('');
   const [chatAttachment, setChatAttachment] = useState(null);
@@ -195,6 +203,8 @@ export default function BuyerWorkspace({
 
   const [wdAmt, setWdAmt] = useState('');
   const [wdPin, setWdPin] = useState('');
+  const [topupAmt, setTopupAmt] = useState('');
+  const [topupLoading, setTopupLoading] = useState(false);
 
   useEffect(() => {
     if (!navigationTarget) return;
@@ -371,13 +381,7 @@ export default function BuyerWorkspace({
   };
 
   const commodityCategories = useMemo(() => {
-    const allGroups = new Set();
-    (shops || []).forEach((s) => {
-      (s.products || []).forEach((p) => {
-        allGroups.add(resolveBuyerProductGroup(p));
-      });
-    });
-    return ['ALL', ...Array.from(allGroups)];
+    return ['ALL', ...PRODUCT_CATEGORIES];
   }, [shops]);
 
   const parsedSearch = parseLocationSearchQuery(search, shops);
@@ -627,11 +631,38 @@ export default function BuyerWorkspace({
       notify('Please enter the recipient name, phone number, and delivery location.');
       return;
     }
-    const targetShopId = cartItems[0].shopId || currentShop?.id;
+    const distinctShopIds = [...new Set(cartItems.map((item) => item.shopId))];
+    if (distinctShopIds.length !== 1) {
+      notify('Send a bargain cart for one shop at a time so each shop gets only its own items.');
+      return;
+    }
+    const targetShopId = distinctShopIds[0] || currentShop?.id;
     if (!targetShopId) return;
 
     const proposedOffer = Number(offerPriceInput || 0);
-    const itemsListText = cartItems.map((it) => `${it.qty}x ${it.name}`).join(', ');
+    const proposedItems = cartItems.map((item) => {
+      const offeredUnitPrice = Number(cartItemOfferPrices[item.cartKey] || 0);
+      return {
+        cartKey: item.cartKey,
+        id: item.id,
+        name: item.name,
+        qty: item.qty,
+        price: item.price,
+        listedUnitPrice: item.price,
+        proposedUnitPrice: offeredUnitPrice > 0 ? offeredUnitPrice : undefined,
+        lineTotal: item.lineTotal
+      };
+    });
+    const itemsListText = proposedItems
+      .map(
+        (item) =>
+          `${item.qty}x ${item.name}${
+            item.proposedUnitPrice
+              ? ` (offer ${formatKES(item.proposedUnitPrice)} each)`
+              : ''
+          }`
+      )
+      .join(', ');
     const contactPhone = shopForOther ? recipientPhone.trim() : arrivalCallPhone || buyerPhone;
 
     const recipientText = shopForOther
@@ -658,13 +689,14 @@ export default function BuyerWorkspace({
       recipientName: shopForOther ? recipientName.trim() : buyerName,
       recipientPhone: contactPhone,
       recipientLocation: shopForOther ? recipientLocation.trim() : '',
-      items: cartItems.map((it) => ({
-        id: it.id,
-        name: it.name,
-        qty: it.qty,
-        lineTotal: it.lineTotal
-      })),
+      items: proposedItems,
       subtotal: cartSubtotal,
+      proposedItemsSubtotal: proposedItems.reduce(
+        (total, item) =>
+          total +
+          Number(item.proposedUnitPrice ?? item.listedUnitPrice) * Number(item.qty || 1),
+        0
+      ),
       text: offerText
     });
 
@@ -929,7 +961,7 @@ export default function BuyerWorkspace({
               Welcome to Smart Trolley Marketplace!
             </span>{' '}
             <span className="text-[#edf5e6]">
-              Shop for yourself or send to family &amp; friends with 6-hour M-Pesa Escrow.
+              Shop for yourself or send to family &amp; friends. Wallet orders currently update an internal ledger only.
             </span>
           </div>
           <button
@@ -952,8 +984,8 @@ export default function BuyerWorkspace({
             ['reels', '▶ Reels'],
             ['cart', `Cart & Bargain (${totalCartCount})`],
             ['inbox', 'Enquiries & Chat'],
-            ['orders', `My Escrow Orders (${orders.length})`],
-            ['wallet', `Wallet (${formatKES(walletBalance)})`],
+            ['orders', `My Orders (${orders.length})`],
+            ['wallet', 'Wallet (disabled)'],
             ['activity', 'Yearly Recap']
           ].map(([id, label]) => (
             <button
@@ -970,8 +1002,8 @@ export default function BuyerWorkspace({
             </button>
           ))}
         </div>
-        <span className="text-[11px] font-bold text-[#4d8c32] px-2 flex items-center gap-1">
-          <ShieldCheck className="w-3.5 h-3.5" /> 6-Hour Escrow Buyer Protection
+        <span className="text-[11px] font-bold text-amber-700 px-2 flex items-center gap-1">
+          <ShieldCheck className="w-3.5 h-3.5" /> Wallet payments disabled
         </span>
       </div>
 
@@ -1184,7 +1216,7 @@ export default function BuyerWorkspace({
             </div>
 
             {commodityCategories.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#edf5e6]">
+              <div className="flex items-center gap-1.5 pt-2 border-t border-[#edf5e6] overflow-x-auto whitespace-nowrap">
                 <span className="text-[10px] font-extrabold uppercase text-[#4d8c32]/70 mr-1">
                   Categories:
                 </span>
@@ -1193,7 +1225,7 @@ export default function BuyerWorkspace({
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCommodity(cat)}
-                    className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
+                    className={`px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer shrink-0 ${
                       selectedCommodity === cat
                         ? 'bg-[#4d8c32] text-white'
                         : 'bg-[#edf5e6] text-[#254a1c] hover:bg-[#dcebcf]'
@@ -1328,10 +1360,10 @@ export default function BuyerWorkspace({
 
                 <div className="p-3.5 rounded-xl bg-[#edf5e6] border border-[#4d8c32]/25 space-y-1">
                   <div className="text-[10px] font-extrabold uppercase text-[#4d8c32]">
-                    Payment &amp; Escrow
+                    Wallet Ledger Status
                   </div>
                   <div className="font-extrabold text-[#4d8c32]">
-                    6-Hour M-Pesa Escrow Supported
+                    Internal records only — no M-Pesa movement
                   </div>
                 </div>
               </div>
@@ -1395,14 +1427,14 @@ export default function BuyerWorkspace({
             <>
               <div className="divide-y divide-[#edf5e6]">
                 {cartItems.map((it) => (
-                  <div key={it.cartKey} className="py-3 flex items-center justify-between text-xs">
+                  <div key={it.cartKey} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
                       <div className="font-extrabold text-[#254a1c]">{it.name}</div>
                       <div className="text-[#4d8c32]/70">
                         {it.shopName} • {formatKES(it.price)} each
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => onUpdateCart(it.cartKey, -1)}
@@ -1421,6 +1453,22 @@ export default function BuyerWorkspace({
                       <span className="font-extrabold w-24 text-right text-[#4d8c32]">
                         {formatKES(it.lineTotal)}
                       </span>
+                      <label className="flex items-center gap-1 text-[10px] font-bold text-[#254a1c]">
+                        Offer each
+                        <input
+                          type="number"
+                          min="1"
+                          value={cartItemOfferPrices[it.cartKey] || ''}
+                          onChange={(event) =>
+                            setCartItemOfferPrices((previous) => ({
+                              ...previous,
+                              [it.cartKey]: event.target.value
+                            }))
+                          }
+                          placeholder={String(it.price)}
+                          className="w-24 rounded-lg border border-[#4d8c32]/30 px-2 py-1.5"
+                        />
+                      </label>
                     </div>
                   </div>
                 ))}
@@ -1540,13 +1588,19 @@ export default function BuyerWorkspace({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const shopIds = [...new Set(cartItems.map((item) => item.shopId))];
+                      if (shopIds.length !== 1) {
+                        notify('Check out one shop at a time. Send separate orders for each shop.');
+                        return;
+                      }
                       onOpenCheckout({
                         type: 'cart',
-                        shopId: cartItems[0]?.shopId || currentShop?.id,
-                        overrideSubtotal: cartSubtotal
-                      })
-                    }
+                        shopId: shopIds[0],
+                        overrideSubtotal: cartSubtotal,
+                        items: cartItems
+                      });
+                    }}
                     className="flex-1 py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white font-extrabold cursor-pointer"
                   >
                     Proceed to Checkout ({formatKES(cartSubtotal)})
@@ -1666,13 +1720,13 @@ export default function BuyerWorkspace({
                   </div>
                 </div>
               </div>
-              {currentShop?.ownerPhone && (
-                <a
-                  href={`tel:${currentShop.ownerPhone}`}
-                  className="px-3 py-1.5 rounded-full bg-white text-[#4d8c32] hover:bg-[#edf5e6] text-[11px] font-extrabold flex items-center gap-1 shrink-0"
-                >
-                  <PhoneCall className="w-3.5 h-3.5" /> Call
-                </a>
+              {currentShop && buyerId && (
+                <VoiceCallControl
+                  threadId={activeThreadId}
+                  selfId={buyerId}
+                  peerId={currentShop.ownerAccountId}
+                  peerName={currentShop.name}
+                />
               )}
             </div>
 
@@ -1706,7 +1760,14 @@ export default function BuyerWorkspace({
                         )}
                         <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
                         {m.attachment?.dataUrl &&
-                          (m.attachment.mimeType === 'application/pdf' ? (
+                          (m.attachment.mimeType?.startsWith('audio/') ? (
+                            <audio
+                              controls
+                              preload="metadata"
+                              src={m.attachment.dataUrl}
+                              className="max-w-full"
+                            />
+                          ) : m.attachment.mimeType === 'application/pdf' ? (
                             <a
                               href={m.attachment.dataUrl}
                               download={m.attachment.name || 'receipt.pdf'}
@@ -1726,19 +1787,25 @@ export default function BuyerWorkspace({
                             </a>
                           ))}
                         {m.type === 'payment_link' && m.request && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenCheckout({
-                                type: 'request',
-                                shopId: m.request.shopId,
-                                customRequest: m.request
-                              })
-                            }
-                            className="mt-1.5 w-full py-2 px-3 rounded-xl bg-white text-[#4d8c32] hover:bg-[#edf5e6] font-extrabold cursor-pointer border border-[#4d8c32]/25"
-                          >
-                            Pay Agreed Link ({formatKES(m.request.agreedTotal)})
-                          </button>
+                          m.request.status === 'PENDING_CUSTOMER_PAYMENT' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenCheckout({
+                                  type: 'request',
+                                  shopId: m.request.shopId,
+                                  customRequest: m.request
+                                })
+                              }
+                              className="mt-1.5 w-full py-2 px-3 rounded-xl bg-white text-[#4d8c32] hover:bg-[#edf5e6] font-extrabold cursor-pointer border border-[#4d8c32]/25"
+                            >
+                              Pay Agreed Link ({formatKES(m.request.agreedTotal)})
+                            </button>
+                          ) : (
+                            <div className="mt-1.5 w-full py-2 px-3 rounded-xl bg-white/80 text-[#4d8c32] font-extrabold border border-[#4d8c32]/25">
+                              Paid • Order {m.request.orderId || ''}
+                            </div>
+                          )
                         )}
                         <div
                           className={`text-[9px] flex items-center justify-end gap-1 ${
@@ -1772,7 +1839,21 @@ export default function BuyerWorkspace({
                     onSendChat(activeThreadId, {
                       type: 'bargain_offer',
                       offerPrice: Number(chatOfferPrice),
-                      text: `🤝 Buyer offer: ${formatKES(Number(chatOfferPrice))}`
+                      items: enquiringProduct
+                        ? [
+                            {
+                              id: enquiringProduct.product.id,
+                              name: enquiringProduct.product.name,
+                              qty: 1,
+                              listedUnitPrice: Number(enquiringProduct.product.price || 0),
+                              proposedUnitPrice: Number(chatOfferPrice),
+                              lineTotal: Number(chatOfferPrice)
+                            }
+                          ]
+                        : undefined,
+                      text: `🤝 Buyer offer${
+                        enquiringProduct ? ` for ${enquiringProduct.product.name}` : ''
+                      }: ${formatKES(Number(chatOfferPrice))}`
                     });
                     setChatOfferPrice('');
                     setShowOfferInput(false);
@@ -1784,17 +1865,15 @@ export default function BuyerWorkspace({
               </div>
             )}
             {showChatEmojis && (
-              <div className="px-3 py-2 bg-white border-t border-[#edf5e6] flex flex-wrap gap-1">
-                {QUICK_CHAT_EMOJIS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => setChatText((text) => `${text}${emoji}`)}
-                    className="px-2 py-1 rounded-lg hover:bg-[#edf5e6]"
-                  >
-                    {emoji}
-                  </button>
-                ))}
+              <div className="border-t border-[#edf5e6] max-h-[360px] overflow-hidden">
+                <EmojiPicker
+                  width="100%"
+                  height={350}
+                  previewConfig={{ showPreview: false }}
+                  onEmojiClick={(emojiData) =>
+                    setChatText((text) => `${text}${emojiData.emoji}`)
+                  }
+                />
               </div>
             )}
 
@@ -1804,9 +1883,28 @@ export default function BuyerWorkspace({
                 e.preventDefault();
                 if ((!chatText.trim() && !chatAttachment) || !currentShop) return;
                 onSendChat(activeThreadId, {
-                  type: chatAttachment ? 'attachment' : 'text',
+                  type: chatAttachment
+                    ? 'attachment'
+                    : enquiringProduct
+                    ? 'cart_catalogue'
+                    : 'text',
                   text: chatText.trim() || `Shared ${chatAttachment?.name || 'a receipt'}`,
-                  attachment: chatAttachment || undefined
+                  attachment: chatAttachment || undefined,
+                  items: enquiringProduct
+                    ? [
+                        {
+                          id: enquiringProduct.product.id,
+                          name: enquiringProduct.product.name,
+                          qty: 1,
+                          price: Number(enquiringProduct.product.price || 0),
+                          listedUnitPrice: Number(enquiringProduct.product.price || 0),
+                          lineTotal: Number(enquiringProduct.product.price || 0)
+                        }
+                      ]
+                    : undefined,
+                  subtotal: enquiringProduct
+                    ? Number(enquiringProduct.product.price || 0)
+                    : undefined
                 });
                 setChatText('');
                 setChatAttachment(null);
@@ -1841,6 +1939,16 @@ export default function BuyerWorkspace({
                   }}
                 />
               </label>
+              <VoiceNoteRecorder
+                onRecorded={(attachment) =>
+                  onSendChat(activeThreadId, {
+                    type: 'voice_note',
+                    text: 'Voice message',
+                    attachment
+                  })
+                }
+                onError={notify}
+              />
               <button
                 type="button"
                 onClick={() => setShowOfferInput((visible) => !visible)}
@@ -1879,6 +1987,7 @@ export default function BuyerWorkspace({
           ) : (
             orders.map((ord) => {
               const canConfirmReceipt =
+                WALLET_ACTIONS_ENABLED &&
                 !ord.isDirectOffEscrow &&
                 ['NEW_PAID_ORDER', 'SCHEDULED_FOR_OPENING', 'IN_TRANSIT', 'INSPECTION_WINDOW'].includes(
                   ord.status
@@ -1901,6 +2010,17 @@ export default function BuyerWorkspace({
                         )}
                       </div>
                       <div className="text-[#4d8c32]/80 mt-0.5">{ord.paymentMethod}</div>
+                      {Array.isArray(ord.items) && ord.items.length > 0 && (
+                        <div className="text-[#254a1c] mt-1">
+                          <strong>Items:</strong>{' '}
+                          {ord.items
+                            .map(
+                              (item) =>
+                                `${item.qty}x ${item.name} (${formatKES(item.lineTotal)})`
+                            )
+                            .join(', ')}
+                        </div>
+                      )}
                       {ord.isGiftFromAbroad && (
                         <div className="mt-1 p-2 rounded-xl bg-[#edf5e6] border border-[#4d8c32]/25 text-[#254a1c] text-[11px] space-y-0.5">
                           <div>
@@ -1999,40 +2119,91 @@ export default function BuyerWorkspace({
 
       {/* TAB 5: BUYER WALLET */}
       {tab === 'wallet' && (
+        !WALLET_ACTIONS_ENABLED ? (
+        <div className="max-w-md bg-amber-50 rounded-2xl border border-amber-200 p-5 space-y-2 text-xs text-amber-950">
+          <h2 className="font-extrabold text-sm">Wallet actions are disabled</h2>
+          <p>Top-ups, purchases, refunds and withdrawals are unavailable. No M-Pesa transactions will be sent.</p>
+        </div>
+        ) : (
         <div className="max-w-md bg-white rounded-2xl border border-[#254a1c]/15 p-5 space-y-3 text-xs">
           <div className="p-4 rounded-xl bg-[#4d8c32] text-white">
-            <div className="font-bold text-[#edf5e6]">Buyer Escrow Refund &amp; Top-Up Wallet</div>
+            <div className="font-bold text-[#edf5e6]">Buyer Test Wallet</div>
             <div className="text-2xl font-extrabold mt-1">
               {formatKES(walletBalance)}
             </div>
+            <div className="mt-1 text-[10px] font-bold uppercase">
+              Simulation only — not real money
+            </div>
           </div>
-          <input
-            type="number"
-            value={wdAmt}
-            onChange={(e) => setWdAmt(e.target.value)}
-            placeholder="Withdraw Amount (KES)"
-            className="w-full px-3 py-2 border border-[#4d8c32]/35 rounded-xl font-extrabold"
-          />
-          <input
-            type="password"
-            maxLength={4}
-            value={wdPin}
-            onChange={(e) => setWdPin(e.target.value.replace(/\D/g, ''))}
-            placeholder="Enter 4-Digit Wallet PIN"
-            className="w-full px-3 py-2 border border-[#4d8c32]/35 rounded-xl font-mono"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              onWithdrawWallet(Number(wdAmt), wdPin);
-              setWdAmt('');
-              setWdPin('');
-            }}
-            className="w-full py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white font-extrabold cursor-pointer"
-          >
-            Withdraw to M-Pesa
-          </button>
+          <div className="border border-[#4d8c32]/20 rounded-xl p-3 space-y-2.5">
+            <h3 className="font-extrabold text-sm text-[#254a1c]">Add test balance</h3>
+            <input
+              type="number"
+              min="10"
+              max="100000"
+              step="1"
+              value={topupAmt}
+              onChange={(event) => setTopupAmt(event.target.value)}
+              placeholder="Amount (KES 10–100,000)"
+              className="w-full px-3 py-2 border border-[#4d8c32]/35 rounded-xl font-extrabold"
+            />
+            <button
+              type="button"
+              disabled={topupLoading || !onTopUpWallet}
+              onClick={async () => {
+                setTopupLoading(true);
+                try {
+                  const started = await onTopUpWallet(Number(topupAmt));
+                  if (started) setTopupAmt('');
+                } finally {
+                  setTopupLoading(false);
+                }
+              }}
+              className="w-full py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] disabled:bg-slate-400 text-white font-extrabold cursor-pointer"
+            >
+              {topupLoading ? 'Adding test balance…' : 'Add test balance'}
+            </button>
+            <p className="text-[10px] text-slate-600">
+              Adds a simulated balance for testing only. No M-Pesa prompt is sent and no money is received.
+            </p>
+          </div>
+          <div className="border-t border-slate-200 pt-3 space-y-3">
+            <h3 className="font-extrabold text-sm text-[#254a1c]">Simulate wallet withdrawal</h3>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={wdAmt}
+              onChange={(event) => setWdAmt(event.target.value)}
+              placeholder="Test withdrawal amount (KES)"
+              className="w-full px-3 py-2 border border-[#4d8c32]/35 rounded-xl font-extrabold"
+            />
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              value={wdPin}
+              onChange={(event) => setWdPin(event.target.value.replace(/\D/g, ''))}
+              placeholder="4-digit wallet PIN"
+              className="w-full px-3 py-2 border border-[#4d8c32]/35 rounded-xl font-mono"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                onWithdrawWallet(Number(wdAmt), wdPin);
+                setWdAmt('');
+                setWdPin('');
+              }}
+              className="w-full py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white font-extrabold cursor-pointer"
+            >
+              Simulate withdrawal
+            </button>
+            <p className="text-[10px] text-slate-600">
+              Test ledger adjustment only. No M-Pesa payout is made; this balance is not cash.
+            </p>
+          </div>
         </div>
+        )
       )}
 
       {tab === 'activity' && (
