@@ -78,6 +78,7 @@ export default function App() {
 
   const [shops, setShops] = useState([]);
   const [services, setServices] = useState([]);
+  const [serviceBookings, setServiceBookings] = useState([]);
   const [cart, setCart] = useState({});
   const [chats, setChats] = useState({});
   const [paymentRequests, setPaymentRequests] = useState({});
@@ -170,6 +171,7 @@ export default function App() {
       if (d.activeEmail) setActiveEmail(d.activeEmail);
       if (Array.isArray(d.shops)) setShops(d.shops);
       if (Array.isArray(d.services)) setServices(d.services);
+      if (Array.isArray(d.serviceBookings)) setServiceBookings(d.serviceBookings);
       if (d.cart) setCart(d.cart);
       if (d.chats) {
         setChats(d.chats);
@@ -459,6 +461,7 @@ export default function App() {
           activeEmail,
           shops,
           services,
+          serviceBookings,
           cart,
           chats,
           paymentRequests,
@@ -480,6 +483,7 @@ export default function App() {
     activeEmail,
     shops,
     services,
+    serviceBookings,
     cart,
     chats,
     paymentRequests,
@@ -1206,6 +1210,23 @@ export default function App() {
         <SellerWorkspace
           shop={ownedSellerShop}
           sellerAccount={currentAccount}
+          services={services}
+          serviceBookings={serviceBookings}
+          onSaveServiceProvider={(provider) => {
+            setServices((prev) => {
+              const exists = (prev || []).some((item) => item.id === provider.id);
+              return exists
+                ? prev.map((item) => (item.id === provider.id ? provider : item))
+                : [...(prev || []), provider];
+            });
+          }}
+          onUpdateServiceBooking={(bookingCode, status) => {
+            setServiceBookings((prev) =>
+              (prev || []).map((booking) =>
+                booking.bookingCode === bookingCode ? { ...booking, status } : booking
+              )
+            );
+          }}
           onSaveShop={handleSaveShop}
           onAddProduct={handleAddProduct}
           onUpdateProduct={handleUpdateProduct}
@@ -1299,6 +1320,10 @@ export default function App() {
             notify(`Withdrew ${formatKES(amount)}! Ref: ${wdTxn.txCode}`);
           }}
           onOpenCheckout={(payload) => setCheckoutModal(payload)}
+          onConfirmServiceBooking={(booking) => {
+            setServiceBookings((prev) => [...(prev || []).filter((item) => item.bookingCode !== booking.bookingCode), booking]);
+            notify(`Booking ${booking.bookingCode} sent to ${booking.providerName}.`);
+          }}
           onAdvanceOrder={handleAdvanceOrder}
           onRateShop={(ordId, rating) => {
             setOrders((prev) =>
