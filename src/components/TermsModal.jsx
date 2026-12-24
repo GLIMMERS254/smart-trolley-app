@@ -29,10 +29,11 @@ export default function TermsModal({ open, onClose }) {
               1. Marketplace Platform Role
             </h3>
             <p>
-              Smart Trolley Kenya operates an online marketplace and technology platform connecting
-              independent Kenyan merchants (&ldquo;Sellers&rdquo;) with shoppers (&ldquo;Buyers&rdquo;).
-              Unless explicitly stated, Smart Trolley does not own, manufacture, or warehouse the
-              items listed by independent shops.
+              Smart Trolley Kenya is a marketplace connecting independent shops, service providers
+              (&ldquo;Providers&rdquo;), and customers (&ldquo;Buyers&rdquo;). Sellers and Providers
+              control their own listings, availability, pricing, fulfilment, and service quality.
+              Smart Trolley does not own or warehouse listed products and is not the provider of
+              third-party services.
             </p>
           </section>
 
@@ -43,14 +44,15 @@ export default function TermsModal({ open, onClose }) {
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1">
               <div className="font-extrabold flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                Option A: Smart Trolley 6-Hour M-Pesa Escrow (Full Buyer Protection)
+                Option A: Smart Trolley M-Pesa Escrow &amp; Inspection Process
               </div>
               <p>
-                Funds paid into Smart Trolley Escrow are held securely until physical delivery and a{' '}
-                <strong>6-hour inspection window</strong> are completed. If a Seller fails to
-                dispatch, sends a counterfeit/damaged item, or the Seller&apos;s chosen rider fails
-                to deliver, Smart Trolley freezes payout and refunds the Buyer&apos;s wallet upon
-                reviewing chat and dispatch records.
+                When a payment is explicitly processed as Smart Trolley Escrow, the platform records
+                the order and applies the configured delivery and inspection process, including a{' '}
+                <strong>6-hour inspection window</strong> where applicable. A seller may return an
+                eligible, not-yet-released escrow order to the buyer&apos;s in-app wallet when the
+                seller cannot fulfil it. Disputed or exceptional cases may require administrator
+                review. Keep order, chat, and delivery evidence in the platform.
               </p>
             </div>
 
@@ -65,8 +67,9 @@ export default function TermsModal({ open, onClose }) {
                   Any payment made directly to a Seller outside Smart Trolley Escrow is a private
                   transaction between Buyer and Seller.
                 </strong>{' '}
-                Smart Trolley does not hold those funds, cannot reverse direct M-Pesa transfers,
-                and is not liable for refunds, non-delivery, or disputes on off-escrow payments.
+                Smart Trolley cannot reverse direct M-Pesa transfers or credit an escrow refund for
+                a payment the platform did not receive. Buyers must request any direct-payment
+                refund from the receiving Seller or payment provider.
               </p>
             </div>
           </section>
@@ -97,14 +100,78 @@ export default function TermsModal({ open, onClose }) {
 
           <section className="space-y-1">
             <h3 className="font-extrabold text-slate-950 text-sm">
-              4. Anti-Fraud &amp; Account Integrity
+              4. Service Listings, Bookings &amp; Changes
             </h3>
             <p>
-              All price agreements, delivery mode choices, and arrival phone numbers must be
-              confirmed inside Smart Trolley Chat or Checkout. Any Buyer or Seller attempting
-              fraud—including false non-delivery claims after confirmed handoff or dispatching
-              empty/fake parcels—will be permanently banned and reported to Kenyan authorities with
-              full KYC and transaction logs.
+              A booking request is not a confirmed appointment until the Provider accepts it in the
+              platform or directly confirms it. Buyers must check the date, quantity, duration,
+              location, cancellation terms, and final price before submitting a request. Providers
+              must keep availability and offering details current and promptly tell Buyers about
+              changes, unavailable slots, expired products, or cancellations. Any service payment
+              protection applies only when the payment is explicitly processed through Smart
+              Trolley Escrow.
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h3 className="font-extrabold text-slate-950 text-sm">
+              5. Refunds, Wallet Credits &amp; Electronic Receipts
+            </h3>
+            <p>
+              A Seller can refund an eligible, unpaid-out escrow order when they cannot supply the
+              item, including when it is unavailable or expired. The full recorded buyer-paid total
+              is credited to the Buyer&apos;s Smart Trolley in-app wallet and a refund reference is
+              recorded in the order and chat. This is an in-app wallet credit, not a reversal to
+              M-Pesa, a bank account, or a card. Direct/off-escrow payments and already-released
+              orders are not eligible for this seller refund action.
+            </p>
+            <p>
+              Electronic order receipts generated in chat summarize the platform order record.
+              Unless explicitly issued by an authorized payment processor, they are not tax invoices,
+              proof of settlement by a bank/M-Pesa provider, or a guarantee of payment-provider
+              funds. Uploaded receipts and attachments may contain personal or payment information;
+              share only what is needed for the transaction.
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h3 className="font-extrabold text-slate-950 text-sm">
+              6. Messaging, Account Security &amp; Conduct
+            </h3>
+            <p>
+              Chat, offers, payment links, uploaded images/PDF receipts, and read indicators are
+              transaction records and may be used to resolve disputes. Do not send PINs, passwords,
+              full card details, or other credentials in chat. Keep offers and final agreements in
+              the conversation. Users must not impersonate others, send unlawful or abusive content,
+              manipulate receipts, or make fraudulent delivery/refund claims. Accounts may be
+              restricted after review of credible abuse reports.
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h3 className="font-extrabold text-slate-950 text-sm">
+              7. Availability, Privacy &amp; Liability
+            </h3>
+            <p>
+              Listings, messages, and bookings depend on device connectivity and configured cloud
+              services; temporary delays or outages can occur. Users are responsible for accurate
+              contact and delivery details and should avoid sharing unnecessary personal data.
+              Smart Trolley does not guarantee third-party inventory, provider availability, delivery
+              times, or outcomes. Nothing in these terms removes rights that cannot be excluded
+              under applicable Kenyan law.
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h3 className="font-extrabold text-slate-950 text-sm">
+              8. Delivery Records &amp; Disputes
+            </h3>
+            <p>
+              Record rider details and handoff status accurately. Buyers should inspect goods within
+              the applicable inspection period and report problems promptly through the order or
+              chat. Sellers must not mark an order fulfilled or issue a receipt that misrepresents
+              its status. Smart Trolley may review platform records and request additional
+              information before handling a dispute or wallet adjustment.
             </p>
           </section>
         </div>

@@ -20,6 +20,8 @@ import {
   fetchAllCloudState,
   upsertCloudAccount,
   upsertCloudShop,
+  upsertCloudServiceProvider,
+  upsertCloudServiceBooking,
   insertCloudChat,
   upsertCloudOrder,
   insertCloudTransaction
@@ -110,6 +112,7 @@ export default function App() {
   const seenMessageIdsRef = useRef(new Set());
   const initialChatSyncDoneRef = useRef(false);
   const realtimeChannelRef = useRef(null);
+  const processedRefundsRef = useRef(new Set());
 
   const buildPrivateThreadKey = (shopId, buyerId) => {
     const cleanShop = String(shopId || '').trim();
@@ -303,6 +306,20 @@ export default function App() {
             return Array.from(mergedMap.values());
           });
         }
+        if (cloud.services?.length > 0) {
+          setServices((prev) => {
+            const merged = new Map((prev || []).map((provider) => [provider.id, provider]));
+            cloud.services.forEach((provider) => merged.set(provider.id, provider));
+            return Array.from(merged.values());
+          });
+        }
+        if (cloud.serviceBookings?.length > 0) {
+          setServiceBookings((prev) => {
+            const merged = new Map((prev || []).map((booking) => [booking.bookingCode, booking]));
+            cloud.serviceBookings.forEach((booking) => merged.set(booking.bookingCode, booking));
+            return Array.from(merged.values());
+          });
+        }
 
         if (Object.keys(cloud.chats).length > 0) {
           setChats((prev) => {
@@ -373,6 +390,8 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_accounts' }, syncFromCloud)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_shops' }, syncFromCloud)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_chats' }, syncFromCloud)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'st_services' }, syncFromCloud)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'st_service_bookings' }, syncFromCloud)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'st_orders' }, syncFromCloud)
       .on(
         'postgres_changes',
@@ -706,7 +725,83 @@ export default function App() {
     insertCloudChat(threadKey, msgObj);
   };
 
-  const handleAdvanceOrder = (orderId, nextStatus, riderDispatchInfo = null) => {
+  const handleAdvanceOrder = (orderId, nextStatus, details = null) => {
+    if (nextStatus === 'REFUNDED_TO_WALLET') {
+      const order = orders.find((item) => item.id === orderId);
+      if (!order) {
+        notify('Refund failed: order could not be found.');
+        return;
+      }
+      if (!isAdminWeb && (!isShopWeb || order.shopId !== ownedSellerShop?.id)) {
+        notify('Only this order’s seller or a Smart Trolley admin can issue a refund.');
+        return;
+      }
+      if (order.isDirectOffEscrow) {
+        notify('Direct-to-seller payments are outside escrow and cannot be refunded to the app wallet.');
+        return;
+      }
+      const sellerCanRefund = ['NEW_PAID_ORDER', 'SCHEDULED_FOR_OPENING'].includes(order.status);
+      const adminCanRefund = !['RELEASED', 'REFUNDED_TO_WALLET'].includes(order.status);
+      if (order.status === 'REFUNDED_TO_WALLET' || (isShopWeb && !sellerCanRefund) || (isAdminWeb && !adminCanRefund)) {
+        notify('This order is not eligible for another refund.');
+        return;
+      }
+      if (processedRefundsRef.current.has(orderId)) {
+        notify('A refund has already been processed for this order.');
+        return;
+      }
+      const buyerAccount =
+        accounts.find((account) => account.id === order.buyerId) ||
+        accounts.find(
+          (account) =>
+            account.role === 'customer' &&
+            String(account.displayName || '').toLowerCase() ===
+              String(order.buyerName || '').toLowerCase()
+        );
+      if (!buyerAccount) {
+        notify('Refund failed: the buyer wallet account could not be found.');
+        return;
+      }
+
+      processedRefundsRef.current.add(orderId);
+      const refundAmount = Number(order.buyerPaidTotal || 0);
+      const updatedBuyer = {
+        ...buyerAccount,
+        walletBalance: Number(buyerAccount.walletBalance || 0) + refundAmount
+      };
+      setAccounts((prev) =>
+        prev.map((account) => (account.id === updatedBuyer.id ? updatedBuyer : account))
+      );
+      void upsertCloudAccount(updatedBuyer);
+      setSellerLocked((balance) => Math.max(0, balance - Number(order.sellerNetPayout || 0)));
+      const refundTxn = recordTransaction({
+        type: 'REFUND_TO_WALLET',
+        orderId: order.id,
+        accountId: updatedBuyer.id,
+        accountName: updatedBuyer.displayName || order.buyerName,
+        shopId: order.shopId,
+        shopName: order.shopName,
+        amountKes: refundAmount,
+        paymentMethod: 'Escrow refund to Smart Trolley wallet'
+      });
+      const updatedOrder = {
+        ...order,
+        status: 'REFUNDED_TO_WALLET',
+        refundTransactionCode: refundTxn.txCode,
+        refundReason: String(details?.reason || 'Seller could not fulfil the order').trim(),
+        remainingSeconds: 0
+      };
+      setOrders((prev) => prev.map((item) => (item.id === orderId ? updatedOrder : item)));
+      upsertCloudOrder(updatedOrder);
+      const privateThread = buildPrivateThreadKey(order.shopId, updatedBuyer.id);
+      handleSendChat(privateThread, isShopWeb || isAdminWeb ? 'seller' : 'buyer', {
+        type: 'order_cancelled_notice',
+        text: `Order ${order.id} refunded ${formatKES(refundAmount)} to the buyer’s Smart Trolley wallet. Ref: ${refundTxn.txCode}. Reason: ${updatedOrder.refundReason}`
+      });
+      notify(`Refunded ${formatKES(refundAmount)} to ${updatedBuyer.displayName}’s wallet. Ref: ${refundTxn.txCode}`);
+      return;
+    }
+
     setOrders((prev) =>
       prev.map((o) => {
         if (o.id !== orderId) return o;
@@ -722,32 +817,14 @@ export default function App() {
             paymentMethod: 'Buyer Confirmed Receipt'
           });
           notify(`Funds Released to ${o.shopName}! Ref: ${relTxn.txCode}`);
-        } else if (nextStatus === 'REFUNDED_TO_WALLET' && !o.isDirectOffEscrow) {
-          setSellerLocked((b) => Math.max(0, b - o.sellerNetPayout));
-          setBuyerWallet((b) => b + o.buyerPaidTotal);
-          const refTxn = recordTransaction({
-            type: 'REFUND_TO_WALLET',
-            orderId: o.id,
-            accountId: o.buyerId,
-            accountName: o.buyerName,
-            shopId: o.shopId,
-            shopName: o.shopName,
-            amountKes: o.buyerPaidTotal,
-            paymentMethod: 'Order Refund'
-          });
-          const privateThread = buildPrivateThreadKey(o.shopId, o.buyerId);
-          handleSendChat(privateThread, isShopWeb ? 'seller' : 'buyer', {
-            type: 'order_cancelled_notice',
-            text: `Order ${o.id} Cancelled & Refunded (${formatKES(o.buyerPaidTotal)}) • Ref: ${refTxn.txCode}`
-          });
-          notify(`Order Cancelled & Refunded! Ref: ${refTxn.txCode}`);
         } else {
           notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
         }
         const updatedOrd = {
           ...o,
           status: nextStatus,
-          riderDispatchInfo: riderDispatchInfo || o.riderDispatchInfo || null,
+          riderDispatchInfo:
+            nextStatus === 'IN_TRANSIT' ? details || o.riderDispatchInfo || null : o.riderDispatchInfo || null,
           remainingSeconds: nextStatus === 'INSPECTION_WINDOW' ? 6 * 3600 : 0
         };
         upsertCloudOrder(updatedOrd);
@@ -965,13 +1042,13 @@ export default function App() {
   };
 
   const appFooter = (
-    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-[#255213] border-t border-[#3b7a1f]/20 bg-white/95 backdrop-blur-sm flex flex-wrap items-center justify-center gap-3">
+    <footer className="fixed bottom-0 left-0 right-0 z-40 py-2 px-4 text-center text-[11px] font-semibold text-[#254a1c] border-t border-[#4d8c32]/20 bg-white/95 backdrop-blur-sm flex flex-wrap items-center justify-center gap-3">
       <span>@right reserved Raymond Mutua</span>
       <span>•</span>
       <button
         type="button"
         onClick={() => setTermsModalOpen(true)}
-        className="text-[#3b7a1f] hover:underline font-extrabold cursor-pointer"
+        className="text-[#4d8c32] hover:underline font-extrabold cursor-pointer"
       >
         Terms &amp; Conditions
       </button>
@@ -1070,17 +1147,17 @@ export default function App() {
 
   if (isSellerSessionExpired) {
     return (
-      <div className="min-h-screen bg-[#f4f9f1] flex flex-col pb-10">
+      <div className="min-h-screen bg-[#f5f8f1] flex flex-col pb-10">
         <div className="flex-1 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#3b7a1f]/30 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
-            <h2 className="text-lg font-extrabold text-[#255213]">Seller 24-Hour PIN Check</h2>
+          <div className="bg-white rounded-2xl border border-[#4d8c32]/30 shadow-sm max-w-md w-full p-6 space-y-4 text-center">
+            <h2 className="text-lg font-extrabold text-[#254a1c]">Seller 24-Hour PIN Check</h2>
             <input
               type="password"
               maxLength={4}
               value={sellerSessionPinInput}
               onChange={(e) => setSellerSessionPinInput(e.target.value.replace(/\D/g, ''))}
               placeholder="••••"
-              className="w-full px-4 py-3 text-center text-lg border border-[#3b7a1f]/30 rounded-xl font-mono font-extrabold tracking-[0.5em]"
+              className="w-full px-4 py-3 text-center text-lg border border-[#4d8c32]/30 rounded-xl font-mono font-extrabold tracking-[0.5em]"
             />
             <div className="flex gap-2">
               <button
@@ -1107,7 +1184,7 @@ export default function App() {
                   setSellerSessionPinInput('');
                   notify('Session unlocked!');
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold cursor-pointer"
               >
                 Unlock
               </button>
@@ -1127,9 +1204,10 @@ export default function App() {
             String(currentAccount.displayName || '').toLowerCase()
       )
     : [];
+  const activeBuyerWallet = Number(currentAccount?.walletBalance ?? buyerWallet);
 
   return (
-    <div className="min-h-screen bg-[#f4f9f1] text-slate-900 flex flex-col pb-10">
+    <div className="min-h-screen bg-[#f5f8f1] text-slate-900 flex flex-col pb-10">
       <InstallAppBanner />
 
       <Navbar
@@ -1160,18 +1238,18 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') handleOpenAlertDestination(liveAlertPopup);
           }}
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1rem)] max-w-md bg-[#255213] text-white border-2 border-white/70 rounded-2xl shadow-2xl px-4 py-3 cursor-pointer"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-1rem)] max-w-md bg-[#254a1c] text-white border-2 border-white/70 rounded-2xl shadow-2xl px-4 py-3 cursor-pointer"
         >
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-full bg-white text-[#3b7a1f] font-extrabold text-xs flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-full bg-white text-[#4d8c32] font-extrabold text-xs flex items-center justify-center shrink-0">
               {(liveAlertPopup.senderLabel || 'ST').slice(0, 2).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-extrabold text-[#e8f4e2] truncate">
+                <span className="font-extrabold text-[#edf5e6] truncate">
                   {liveAlertPopup.title}
                 </span>
-                <span className="text-[10px] text-[#e8f4e2]">{liveAlertPopup.time}</span>
+                <span className="text-[10px] text-[#edf5e6]">{liveAlertPopup.time}</span>
               </div>
               <p className="text-white line-clamp-2 mt-0.5">{liveAlertPopup.body}</p>
             </div>
@@ -1181,7 +1259,7 @@ export default function App() {
                 e.stopPropagation();
                 setLiveAlertPopup(null);
               }}
-              className="p-1 text-[#e8f4e2] hover:text-white cursor-pointer"
+              className="p-1 text-[#edf5e6] hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1191,17 +1269,17 @@ export default function App() {
 
       {completionBanner && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border border-[#3b7a1f]/30 space-y-3">
-            <div className="w-16 h-16 rounded-full bg-[#e8f4e2] text-[#3b7a1f] mx-auto flex items-center justify-center">
+          <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border border-[#4d8c32]/30 space-y-3">
+            <div className="w-16 h-16 rounded-full bg-[#edf5e6] text-[#4d8c32] mx-auto flex items-center justify-center">
               <CheckCircle2 className="w-10 h-10" />
             </div>
-            <div className="text-base font-extrabold text-[#255213]">{completionBanner}</div>
+            <div className="text-base font-extrabold text-[#254a1c]">{completionBanner}</div>
           </div>
         </div>
       )}
 
       {toast && (
-        <div className="fixed bottom-12 right-4 z-50 bg-[#255213] text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg">
+        <div className="fixed bottom-12 right-4 z-50 bg-[#254a1c] text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg">
           {toast}
         </div>
       )}
@@ -1219,13 +1297,21 @@ export default function App() {
                 ? prev.map((item) => (item.id === provider.id ? provider : item))
                 : [...(prev || []), provider];
             });
+            void upsertCloudServiceProvider(provider);
           }}
           onUpdateServiceBooking={(bookingCode, status) => {
+            const booking = serviceBookings.find((item) => item.bookingCode === bookingCode);
+            if (!booking) {
+              notify('Booking update failed: booking could not be found.');
+              return;
+            }
+            const updatedBooking = { ...booking, status, updatedAt: new Date().toISOString() };
             setServiceBookings((prev) =>
-              (prev || []).map((booking) =>
-                booking.bookingCode === bookingCode ? { ...booking, status } : booking
+              (prev || []).map((item) =>
+                item.bookingCode === bookingCode ? updatedBooking : item
               )
             );
+            void upsertCloudServiceBooking(updatedBooking);
           }}
           onSaveShop={handleSaveShop}
           onAddProduct={handleAddProduct}
@@ -1241,7 +1327,7 @@ export default function App() {
           onMarkChatRead={(sid) => handleMarkChatRead(sid, 'seller')}
           onSendChat={(sid, msg) => handleSendChat(sid, 'seller', msg)}
           onPushPaymentRequest={handlePushRequest}
-          orders={orders}
+          orders={orders.filter((order) => order.shopId === ownedSellerShop?.id)}
           onAdvanceOrder={handleAdvanceOrder}
           auditLogs={auditLogs}
           lockedBalance={sellerLocked}
@@ -1297,7 +1383,7 @@ export default function App() {
           onMarkChatRead={(sid) => handleMarkChatRead(sid, 'buyer')}
           onSendChat={(sid, msg) => handleSendChat(sid, 'buyer', msg)}
           paymentRequests={paymentRequests}
-          walletBalance={buyerWallet}
+          walletBalance={activeBuyerWallet}
           onWithdrawWallet={async (amount, pin) => {
             if (!currentAccount) return;
             const ok = await verifyPin(pin, currentAccount.walletPin, currentAccount.email);
@@ -1305,11 +1391,18 @@ export default function App() {
               notify('Invalid 4-Digit Wallet PIN.');
               return;
             }
-            if (amount <= 0 || amount > buyerWallet) {
+            if (amount <= 0 || amount > activeBuyerWallet) {
               notify('Insufficient wallet balance.');
               return;
             }
-            setBuyerWallet((b) => b - amount);
+            const updatedAccount = {
+              ...currentAccount,
+              walletBalance: activeBuyerWallet - amount
+            };
+            setAccounts((prev) =>
+              prev.map((account) => (account.id === currentAccount.id ? updatedAccount : account))
+            );
+            void upsertCloudAccount(updatedAccount);
             const wdTxn = recordTransaction({
               type: 'BUYER_WITHDRAWAL',
               accountId: currentAccount.id,
@@ -1321,7 +1414,12 @@ export default function App() {
           }}
           onOpenCheckout={(payload) => setCheckoutModal(payload)}
           onConfirmServiceBooking={(booking) => {
-            setServiceBookings((prev) => [...(prev || []).filter((item) => item.bookingCode !== booking.bookingCode), booking]);
+            const savedBooking = { ...booking, createdAt: new Date().toISOString() };
+            setServiceBookings((prev) => [
+              ...(prev || []).filter((item) => item.bookingCode !== savedBooking.bookingCode),
+              savedBooking
+            ]);
+            void upsertCloudServiceBooking(savedBooking);
             notify(`Booking ${booking.bookingCode} sent to ${booking.providerName}.`);
           }}
           onAdvanceOrder={handleAdvanceOrder}
@@ -1366,7 +1464,7 @@ export default function App() {
         buyerName={currentAccount?.displayName || ''}
         buyerPhone={currentAccount?.phone || ''}
         buyerEmail={currentAccount?.email || ''}
-        walletBalance={buyerWallet}
+        walletBalance={activeBuyerWallet}
         platformFeePercent={platformSettings.feePercent}
         onClose={() => setCheckoutModal(null)}
         onConfirmOrder={() => setCheckoutModal(null)}

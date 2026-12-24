@@ -15,7 +15,7 @@ export default function PortalRoleSwitcher({
   onOpenNotifications
 }) {
   return (
-    <div className="bg-white border-b border-[#3b7a1f]/20 px-3 sm:px-6 py-2.5">
+    <div className="bg-white border-b border-[#4d8c32]/20 px-3 sm:px-6 py-2.5">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           {ROLES.map(({ id, label, Icon }) => {
@@ -27,8 +27,8 @@ export default function PortalRoleSwitcher({
                 onClick={() => onSwitchRole && onSwitchRole(id)}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition ${
                   active
-                    ? 'bg-[#3b7a1f] text-white shadow-2xs'
-                    : 'bg-[#f4f9f1] text-[#255213] hover:bg-[#e8f4e2]'
+                    ? 'bg-[#4d8c32] text-white shadow-2xs'
+                    : 'bg-[#f5f8f1] text-[#254a1c] hover:bg-[#edf5e6]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -40,7 +40,7 @@ export default function PortalRoleSwitcher({
 
         <div className="flex items-center gap-2.5 text-xs">
           {identity && (
-            <span className="hidden sm:inline text-[11px] font-bold text-[#255213] bg-[#e8f4e2] px-2.5 py-1 rounded-full">
+            <span className="hidden sm:inline text-[11px] font-bold text-[#254a1c] bg-[#edf5e6] px-2.5 py-1 rounded-full">
               {identity}
             </span>
           )}
@@ -48,7 +48,7 @@ export default function PortalRoleSwitcher({
             <button
               type="button"
               onClick={onOpenNotifications}
-              className="px-3 py-1.5 rounded-xl bg-[#255213] hover:bg-[#2f6318] text-white text-[11px] font-extrabold cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-[#254a1c] hover:bg-[#356e24] text-white text-[11px] font-extrabold cursor-pointer"
             >
               Notifications ({unreadNotifications})
             </button>

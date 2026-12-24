@@ -46,10 +46,12 @@ export default function ServicesDirectory({
   const [itemDuration, setItemDuration] = useState('');
   const [itemDesc, setItemDesc] = useState('');
   const [itemImage, setItemImage] = useState('');
+  const canCreateListing = typeof onCreateProviderListing === 'function';
 
   const filteredProviders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (providers || []).filter((p) => {
+      if (p.active === false) return false;
       if (selectedCat !== 'ALL' && p.providerType !== selectedCat) return false;
       if (!q) return true;
       const inBiz =
@@ -128,18 +130,20 @@ export default function ServicesDirectory({
             Reserve hotel rooms, restaurant menus, salon styles &amp; local services safely with Smart Trolley Escrow.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddProviderForm((v) => !v)}
-          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          List Your Service / Hotel (KES 2,500/mo)
-        </button>
+        {canCreateListing && (
+          <button
+            type="button"
+            onClick={() => setShowAddProviderForm((v) => !v)}
+            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            List Your Service / Hotel (KES 2,500/mo)
+          </button>
+        )}
       </div>
 
       {/* Provider Upload Form */}
-      {showAddProviderForm && (
+      {canCreateListing && showAddProviderForm && (
         <form
           onSubmit={handleSubmitListing}
           className="bg-white rounded-2xl border border-emerald-200 p-4 sm:p-5 space-y-3 text-xs shadow-sm"
@@ -274,7 +278,9 @@ export default function ServicesDirectory({
       {/* Providers Grid */}
       {filteredProviders.length === 0 ? (
         <div className="bg-white rounded-2xl border p-10 text-center text-xs text-slate-500">
-          No service providers or hotels listed yet. Tap <strong>List Your Service / Hotel</strong> above to add the first one!
+          {search.trim() || selectedCat !== 'ALL'
+            ? 'No active providers match this search or category.'
+            : 'No service providers are listed yet. Providers can publish services from the seller portal.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

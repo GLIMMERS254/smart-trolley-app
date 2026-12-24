@@ -12,7 +12,7 @@ export default function BrandLogo({ size = 'md', className = '' }) {
 
   return (
     <div
-      className={`inline-flex items-center justify-center rounded-full bg-white border-2 border-[#3b7a1f]/40 shadow-sm overflow-hidden shrink-0 ${dimensions} ${className}`}
+      className={`inline-flex items-center justify-center rounded-full bg-white border-2 border-[#4d8c32]/40 shadow-sm overflow-hidden shrink-0 ${dimensions} ${className}`}
     >
       <img
         src="/logo.png"

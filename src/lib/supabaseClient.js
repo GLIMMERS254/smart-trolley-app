@@ -121,7 +121,7 @@ export async function fetchCloudAccountsByEmail(email) {
 
 export async function fetchAllCloudState() {
   if (!supabase) return null;
-  const [accRes, shopRes, chatRes, ordRes, txnRes] = await Promise.all([
+  const [accRes, shopRes, chatRes, ordRes, txnRes, serviceRes, bookingRes] = await Promise.all([
     supabase
       .from('st_accounts')
       .select('id,email,role,display_name,phone,location,category,description,avatar,kyc_verified,pin,wallet_pin,wallet_balance,created_at')
@@ -132,8 +132,18 @@ export async function fetchAllCloudState() {
       .order('updated_at', { ascending: false }),
     supabase.from('st_chats').select('*').order('created_at', { ascending: true }).limit(200),
     supabase.from('st_orders').select('*').order('created_at', { ascending: false }).limit(100),
-    supabase.from('st_transactions').select('*').order('created_at', { ascending: false }).limit(150)
+    supabase.from('st_transactions').select('*').order('created_at', { ascending: false }).limit(150),
+    supabase.from('st_services').select('id,owner_account_id,provider').order('updated_at', { ascending: false }),
+    supabase.from('st_service_bookings').select('booking_code,provider_id,buyer_id,booking').order('created_at', { ascending: false }).limit(500)
   ]);
+
+  if ((serviceRes?.error || bookingRes?.error) && !serviceSchemaWarningShown) {
+    console.error(
+      'Service portal cloud sync failed. Apply supabase/service_portal_migration.sql:',
+      serviceRes?.error?.message || bookingRes?.error?.message
+    );
+    serviceSchemaWarningShown = true;
+  }
 
   const chatsByShop = {};
   const paymentRequestsByShop = {};
@@ -148,7 +158,8 @@ export async function fetchAllCloudState() {
       items: row.items || undefined,
       subtotal: row.subtotal ? Number(row.subtotal) : undefined,
       request: row.request || undefined,
-      time: row.time_label || ''
+      time: row.time_label || '',
+      ...(row.message_data && typeof row.message_data === 'object' ? row.message_data : {})
     };
     chatsByShop[row.shop_id].push(msg);
     if (row.request) {
@@ -162,9 +173,22 @@ export async function fetchAllCloudState() {
     chats: chatsByShop,
     paymentRequests: paymentRequestsByShop,
     orders: (ordRes?.data || []).map(mapDbOrderToApp),
-    transactions: (txnRes?.data || []).map(mapDbTransactionToApp)
+    transactions: (txnRes?.data || []).map(mapDbTransactionToApp),
+    services: (serviceRes?.data || []).map((row) => ({
+      ...row.provider,
+      id: row.id,
+      ownerAccountId: row.owner_account_id
+    })),
+    serviceBookings: (bookingRes?.data || []).map((row) => ({
+      ...row.booking,
+      bookingCode: row.booking_code,
+      providerId: row.provider_id,
+      buyerId: row.buyer_id || ''
+    }))
   };
 }
+
+let serviceSchemaWarningShown = false;
 
 // Automatically hashes PINs before saving to Supabase
 export async function upsertCloudAccount(acc) {
@@ -236,7 +260,7 @@ export async function upsertCloudShop(shop) {
 
 export async function insertCloudChat(shopId, msg) {
   if (!supabase || !shopId || !msg) return;
-  await supabase.from('st_chats').upsert({
+  const { error } = await supabase.from('st_chats').upsert({
     id: msg.id,
     shop_id: shopId,
     sender: msg.sender,
@@ -246,8 +270,34 @@ export async function insertCloudChat(shopId, msg) {
     items: msg.items || null,
     subtotal: msg.subtotal ?? null,
     request: msg.request || null,
+    message_data: msg,
     time_label: msg.time || ''
   });
+  if (error) console.error('Failed to sync chat message to cloud:', error.message);
+}
+
+export async function upsertCloudServiceProvider(provider) {
+  if (!supabase || !provider?.id || !provider?.ownerAccountId) return;
+  const { error } = await supabase.from('st_services').upsert({
+    id: provider.id,
+    owner_account_id: provider.ownerAccountId,
+    provider,
+    updated_at: new Date().toISOString()
+  });
+  if (error) console.error('Failed to sync service provider to cloud:', error.message);
+}
+
+export async function upsertCloudServiceBooking(booking) {
+  if (!supabase || !booking?.bookingCode || !booking?.providerId) return;
+  const { error } = await supabase.from('st_service_bookings').upsert({
+    booking_code: booking.bookingCode,
+    provider_id: booking.providerId,
+    buyer_id: booking.buyerId || '',
+    booking,
+    created_at: booking.createdAt || new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  });
+  if (error) console.error('Failed to sync service booking to cloud:', error.message);
 }
 
 export async function upsertCloudOrder(ord) {

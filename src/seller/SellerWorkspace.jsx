@@ -23,9 +23,15 @@ import {
   Scissors,
   Wrench,
   CalendarDays,
-  BriefcaseBusiness
+  BriefcaseBusiness,
+  Paperclip,
+  Smile,
+  Receipt
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
+import { readChatAttachment } from '../lib/chatAttachments.js';
+
+const QUICK_CHAT_EMOJIS = ['👍', '🙏', '🔥', '✅', '💰', '📦', '🤝', '😊', '❤️', '🧾'];
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -236,6 +242,12 @@ export default function SellerWorkspace({
 
   const [activeThreadId, setActiveThreadId] = useState(shop?.id || '');
   const [replyText, setReplyText] = useState('');
+  const [replyOfferPrice, setReplyOfferPrice] = useState('');
+  const [replyAttachment, setReplyAttachment] = useState(null);
+  const [showReplyEmojis, setShowReplyEmojis] = useState(false);
+  const [showReplyOffer, setShowReplyOffer] = useState(false);
+  const [refundOrderTarget, setRefundOrderTarget] = useState(null);
+  const [refundReason, setRefundReason] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedProdIds, setSelectedProdIds] = useState([]);
@@ -958,7 +970,7 @@ export default function SellerWorkspace({
     if (tier === 'medium' || (n > 5 && n < 25)) {
       return { tier: 'medium', label: 'Medium Stock', cls: 'text-amber-700 font-extrabold' };
     }
-    return { tier: 'large', label: 'Large Stock', cls: 'text-[#3b7a1f] font-extrabold' };
+    return { tier: 'large', label: 'Large Stock', cls: 'text-[#4d8c32] font-extrabold' };
   };
 
   const handleSetTier = (prodId, tier) => {
@@ -975,6 +987,42 @@ export default function SellerWorkspace({
   const activeDiscountedCount = (shop?.products || []).filter(
     (p) => Number(p.originalPrice || 0) > Number(p.price || 0)
   ).length;
+
+  const sendElectronicReceipt = (order) => {
+    if (!order.buyerId || !shop?.id) {
+      onTriggerSuccessRedirect?.('Cannot send receipt: this order has no linked buyer chat.');
+      return;
+    }
+    const receiptId = order.txCode || order.id;
+    const itemLines = (order.items || []).map(
+      (item) => `${Number(item.qty || 1)} x ${item.name} — ${formatKES(item.lineTotal || item.price || 0)}`
+    );
+    const receiptText = [
+      'SMART TROLLEY • ELECTRONIC ORDER RECEIPT',
+      `Receipt / Order: ${receiptId}`,
+      `Seller: ${order.shopName || shop.name}`,
+      `Buyer: ${order.buyerName || 'Customer'}`,
+      ...(itemLines.length ? itemLines : ['Order items are available in the order details.']),
+      `Order total: ${formatKES(order.buyerPaidTotal)}`,
+      `Payment method: ${order.paymentMethod || 'Not specified'}`,
+      `Order status: ${String(order.status || '').replace(/_/g, ' ')}`,
+      `Issued: ${new Date().toLocaleString()}`,
+      'Order record only; not a tax invoice or independent payment-provider confirmation.'
+    ].join('\n');
+    onSendChat(`${shop.id}::${order.buyerId}`, {
+      type: 'receipt',
+      receiptId,
+      receiptData: {
+        orderId: order.id,
+        buyerName: order.buyerName || 'Customer',
+        amount: Number(order.buyerPaidTotal || 0),
+        paymentMethod: order.paymentMethod || '',
+        issuedAt: new Date().toISOString()
+      },
+      text: receiptText
+    });
+    onTriggerSuccessRedirect?.(`Electronic order receipt ${receiptId} sent to the buyer.`);
+  };
 
   const ownedProvider = (services || []).find(
     (provider) => provider.ownerAccountId === sellerAccount?.id
@@ -1061,14 +1109,14 @@ export default function SellerWorkspace({
               type="button"
               onClick={() => setTab(id)}
               className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${
-                tab === id ? 'bg-[#3b7a1f] text-white' : 'text-slate-600 hover:bg-slate-100'
+                tab === id ? 'bg-[#4d8c32] text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               {label}
             </button>
           ))}
         </div>
-        <span className="text-[11px] font-bold text-[#3b7a1f] px-2">
+        <span className="text-[11px] font-bold text-[#4d8c32] px-2">
           First 30 Days Free Trial Active
         </span>
       </div>
@@ -1248,7 +1296,7 @@ export default function SellerWorkspace({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-slate-950 truncate">{p.name}</span>
-                      <span className="text-[10px] font-extrabold text-[#3b7a1f] shrink-0">
+                      <span className="text-[10px] font-extrabold text-[#4d8c32] shrink-0">
                         {formatKES(p.price)}
                       </span>
                     </div>
@@ -1276,7 +1324,7 @@ export default function SellerWorkspace({
                       setModalVideoUrl(p.videoUrl || '');
                       setModalVideoCaption(p.videoCaption || '');
                     }}
-                    className="w-full py-2 rounded-xl bg-slate-900 hover:bg-[#2f6318] text-emerald-300 hover:text-white text-xs font-extrabold cursor-pointer transition"
+                    className="w-full py-2 rounded-xl bg-slate-900 hover:bg-[#356e24] text-emerald-300 hover:text-white text-xs font-extrabold cursor-pointer transition"
                   >
                     {p.videoUrl ? 'Edit / Replace Video Reel' : '+ Upload Video Reel'}
                   </button>
@@ -1310,7 +1358,7 @@ export default function SellerWorkspace({
                         {name || 'Unnamed Shop'}
                       </h2>
                       {sellerAccount?.kycVerified ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#3b7a1f]">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#4d8c32]">
                           <FileCheck2 className="w-3 h-3" /> Verified Shop
                         </span>
                       ) : (
@@ -1504,7 +1552,7 @@ export default function SellerWorkspace({
                     onClick={() => setScheduleMode('open_forever')}
                     className={`py-2 px-2.5 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
                       scheduleMode === 'open_forever'
-                        ? 'bg-[#3b7a1f] text-white border-[#3b7a1f]'
+                        ? 'bg-[#4d8c32] text-white border-[#4d8c32]'
                         : 'bg-white text-slate-700'
                     }`}
                   >
@@ -1515,7 +1563,7 @@ export default function SellerWorkspace({
                     onClick={() => setScheduleMode('scheduled_hours')}
                     className={`py-2 px-2.5 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
                       scheduleMode === 'scheduled_hours'
-                        ? 'bg-[#3b7a1f] text-white border-[#3b7a1f]'
+                        ? 'bg-[#4d8c32] text-white border-[#4d8c32]'
                         : 'bg-white text-slate-700'
                     }`}
                   >
@@ -1593,7 +1641,7 @@ export default function SellerWorkspace({
                     className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold flex items-center gap-1 cursor-pointer ${
                       isRecordingDeliveryVoice
                         ? 'bg-rose-600 text-white animate-pulse'
-                        : 'bg-[#3b7a1f] text-white'
+                        : 'bg-[#4d8c32] text-white'
                     }`}
                   >
                     <Mic className="w-3 h-3" />
@@ -1640,7 +1688,7 @@ export default function SellerWorkspace({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold cursor-pointer"
                 >
                   Save Profile Changes
                 </button>
@@ -1690,7 +1738,7 @@ export default function SellerWorkspace({
               onClick={() => setStudioSection('add')}
               className={`p-3.5 rounded-2xl border text-left flex items-center justify-between cursor-pointer transition ${
                 studioSection === 'add'
-                  ? 'bg-[#2f6318] text-white border-[#2f6318] shadow-sm'
+                  ? 'bg-[#356e24] text-white border-[#356e24] shadow-sm'
                   : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50'
               }`}
             >
@@ -1698,8 +1746,8 @@ export default function SellerWorkspace({
                 <div
                   className={`w-9 h-9 rounded-xl flex items-center justify-center ${
                     studioSection === 'add'
-                      ? 'bg-white text-[#255213]'
-                      : 'bg-[#e8f4e2] text-[#3b7a1f]'
+                      ? 'bg-white text-[#254a1c]'
+                      : 'bg-[#edf5e6] text-[#4d8c32]'
                   }`}
                 >
                   <PlusCircle className="w-4 h-4" />
@@ -1875,7 +1923,7 @@ export default function SellerWorkspace({
                       type="button"
                       onClick={() => setEntryMode('photo')}
                       className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                        entryMode === 'photo' ? 'bg-[#3b7a1f] text-white' : 'text-slate-600'
+                        entryMode === 'photo' ? 'bg-[#4d8c32] text-white' : 'text-slate-600'
                       }`}
                     >
                       AI Photo Detect
@@ -1884,7 +1932,7 @@ export default function SellerWorkspace({
                       type="button"
                       onClick={() => setEntryMode('voice')}
                       className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                        entryMode === 'voice' ? 'bg-[#3b7a1f] text-white' : 'text-slate-600'
+                        entryMode === 'voice' ? 'bg-[#4d8c32] text-white' : 'text-slate-600'
                       }`}
                     >
                       Voice Note
@@ -1901,10 +1949,10 @@ export default function SellerWorkspace({
                   </div>
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#e8f4e2] border-2 border-[#3b7a1f]/35 space-y-2.5">
+                <div className="p-4 rounded-xl bg-[#edf5e6] border-2 border-[#4d8c32]/35 space-y-2.5">
                   <div className="flex items-start gap-2.5">
-                    <ScanLine className="w-5 h-5 text-[#3b7a1f] shrink-0 mt-0.5" />
-                    <div className="text-xs font-extrabold text-[#255213]">
+                    <ScanLine className="w-5 h-5 text-[#4d8c32] shrink-0 mt-0.5" />
+                    <div className="text-xs font-extrabold text-[#254a1c]">
                       AI Photo Product Detector
                     </div>
                   </div>
@@ -1937,7 +1985,7 @@ export default function SellerWorkspace({
                       type="button"
                       disabled={isScanningPhoto}
                       onClick={() => prodGalRef.current?.click()}
-                      className="px-3.5 py-2 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="px-3.5 py-2 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
                       {isScanningPhoto ? 'Reading...' : 'Upload Photo'}
@@ -1951,7 +1999,7 @@ export default function SellerWorkspace({
                     )}
                   </div>
                   {photoScanBanner && (
-                    <div className="text-[11px] font-extrabold text-[#255213] bg-white px-3 py-2 rounded-xl border border-emerald-400">
+                    <div className="text-[11px] font-extrabold text-[#254a1c] bg-white px-3 py-2 rounded-xl border border-emerald-400">
                       {photoScanBanner}
                     </div>
                   )}
@@ -1969,7 +2017,7 @@ export default function SellerWorkspace({
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer ${
                           isRecordingVoice
                             ? 'bg-rose-600 text-white animate-pulse'
-                            : 'bg-[#3b7a1f] text-white'
+                            : 'bg-[#4d8c32] text-white'
                         }`}
                       >
                         {isRecordingVoice ? (
@@ -2043,13 +2091,13 @@ export default function SellerWorkspace({
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
-                      <Layers className="w-3.5 h-3.5 text-[#3b7a1f]" />
+                      <Layers className="w-3.5 h-3.5 text-[#4d8c32]" />
                       Pack Sizes &amp; Prices
                     </span>
                     <button
                       type="button"
                       onClick={addVariantRow}
-                      className="px-2.5 py-1 rounded-lg bg-[#3b7a1f] text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[#4d8c32] text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="w-3 h-3" /> Add Size
                     </button>
@@ -2072,7 +2120,7 @@ export default function SellerWorkspace({
                         value={v.price}
                         onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
                         placeholder="KES *"
-                        className="w-24 px-2 py-1.5 text-xs border-2 border-emerald-400 rounded-lg font-extrabold text-[#3b7a1f]"
+                        className="w-24 px-2 py-1.5 text-xs border-2 border-emerald-400 rounded-lg font-extrabold text-[#4d8c32]"
                       />
                       <button
                         type="button"
@@ -2190,7 +2238,7 @@ export default function SellerWorkspace({
 
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-xs font-extrabold cursor-pointer"
+                  className="w-full py-3 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white text-xs font-extrabold cursor-pointer"
                 >
                   Confirm &amp; Publish Product to Catalogue
                 </button>
@@ -2208,7 +2256,7 @@ export default function SellerWorkspace({
                   <button
                     type="button"
                     onClick={() => setStudioSection('add')}
-                    className="px-3.5 py-2 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Product
                   </button>
@@ -2255,7 +2303,7 @@ export default function SellerWorkspace({
                           onClick={() => setSellerInventoryCategoryFilter(catName)}
                           className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold cursor-pointer ${
                             sellerInventoryCategoryFilter === catName
-                              ? 'bg-[#3b7a1f] text-white'
+                              ? 'bg-[#4d8c32] text-white'
                               : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                           }`}
                         >
@@ -2273,7 +2321,7 @@ export default function SellerWorkspace({
                   <button
                     type="button"
                     onClick={() => setStudioSection('add')}
-                    className="px-4 py-2 rounded-xl bg-[#3b7a1f] text-white font-extrabold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[#4d8c32] text-white font-extrabold cursor-pointer"
                   >
                     + Add Your First Product Now
                   </button>
@@ -2335,7 +2383,7 @@ export default function SellerWorkspace({
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-[11px] text-[#3b7a1f] font-bold flex flex-wrap items-center gap-2 mt-0.5">
+                                  <div className="text-[11px] text-[#4d8c32] font-bold flex flex-wrap items-center gap-2 mt-0.5">
                                     {hasDiscount && (
                                       <span className="line-through text-slate-400">
                                         {formatKES(p.originalPrice)}
@@ -2352,7 +2400,7 @@ export default function SellerWorkspace({
 
                             <div className="flex flex-wrap gap-1">
                               {[
-                                ['large', 'Large Stock', 'bg-[#3b7a1f] text-white border-[#3b7a1f]', 'border-[#3b7a1f]/35 bg-[#e8f4e2] text-[#255213]'],
+                                ['large', 'Large Stock', 'bg-[#4d8c32] text-white border-[#4d8c32]', 'border-[#4d8c32]/35 bg-[#edf5e6] text-[#254a1c]'],
                                 ['medium', 'Medium Stock', 'bg-amber-500 text-slate-950 border-amber-500', 'border-amber-300 bg-amber-50 text-amber-900'],
                                 ['low', 'Low Stock', 'bg-orange-600 text-white border-orange-600', 'border-orange-300 bg-orange-50 text-orange-900'],
                                 ['out', 'Out of Stock', 'bg-rose-700 text-white border-rose-700', 'border-rose-300 bg-rose-50 text-rose-900']
@@ -2387,7 +2435,7 @@ export default function SellerWorkspace({
                                 <button
                                   type="button"
                                   onClick={() => openPriceDiscountModal(p)}
-                                  className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-[#3b7a1f] text-sky-900 hover:text-white border border-sky-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
+                                  className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-[#4d8c32] text-sky-900 hover:text-white border border-sky-200 text-[10px] font-extrabold flex items-center gap-1 cursor-pointer"
                                 >
                                   <Tag className="w-3 h-3" /> Price / Discount
                                 </button>
@@ -2398,7 +2446,7 @@ export default function SellerWorkspace({
                                     setModalVideoUrl(p.videoUrl || '');
                                     setModalVideoCaption(p.videoCaption || '');
                                   }}
-                                  className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-[#2f6318] text-emerald-300 hover:text-white border border-slate-700 text-[10px] font-extrabold cursor-pointer"
+                                  className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-[#356e24] text-emerald-300 hover:text-white border border-slate-700 text-[10px] font-extrabold cursor-pointer"
                                 >
                                   {p.videoUrl ? 'Edit Video' : '+ Video'}
                                 </button>
@@ -2529,7 +2577,7 @@ export default function SellerWorkspace({
                       }}
                       className="px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer"
                     >
-                      <CheckSquare className="w-3.5 h-3.5 text-[#3b7a1f]" />
+                      <CheckSquare className="w-3.5 h-3.5 text-[#4d8c32]" />
                       {bulkSelectedProdIds.length === shop.products.length
                         ? 'Unselect All'
                         : `Select All (${shop.products.length})`}
@@ -2551,7 +2599,7 @@ export default function SellerWorkspace({
                           />
                           <div>
                             <div className="font-extrabold text-slate-950">{p.name}</div>
-                            <div className="text-[11px] font-bold text-[#3b7a1f]">
+                            <div className="text-[11px] font-bold text-[#4d8c32]">
                               {hasDiscount && (
                                 <span className="line-through text-slate-400 mr-1.5">
                                   {formatKES(p.originalPrice)}
@@ -2564,7 +2612,7 @@ export default function SellerWorkspace({
                         <button
                           type="button"
                           onClick={() => openPriceDiscountModal(p)}
-                          className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-[#3b7a1f] text-sky-900 hover:text-white border border-sky-200 text-[11px] font-extrabold cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-[#4d8c32] text-sky-900 hover:text-white border border-sky-200 text-[11px] font-extrabold cursor-pointer"
                         >
                           Edit Single Price / %
                         </button>
@@ -2621,7 +2669,7 @@ export default function SellerWorkspace({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-[#3b7a1f] mb-1">
+                    <label className="block text-[10px] font-bold text-[#4d8c32] mb-1">
                       New Price *
                     </label>
                     <input
@@ -2640,7 +2688,7 @@ export default function SellerWorkspace({
                       key={pct}
                       type="button"
                       onClick={() => handleEditPctChange(String(pct))}
-                      className="px-2.5 py-1 rounded-lg bg-[#e8f4e2] hover:bg-[#2f6318] text-[#255213] hover:text-white border border-[#3b7a1f]/25 text-[10px] font-extrabold cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[#edf5e6] hover:bg-[#356e24] text-[#254a1c] hover:text-white border border-[#4d8c32]/25 text-[10px] font-extrabold cursor-pointer"
                     >
                       -{pct}%
                     </button>
@@ -2662,7 +2710,7 @@ export default function SellerWorkspace({
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white font-extrabold cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white font-extrabold cursor-pointer"
                 >
                   Save Updated Price &amp; Discount Live
                 </button>
@@ -2732,11 +2780,11 @@ export default function SellerWorkspace({
                   value={extraSizePrice}
                   onChange={(e) => setExtraSizePrice(e.target.value)}
                   placeholder="Price (KES) *"
-                  className="w-full px-3 py-2 border rounded-xl font-extrabold text-[#3b7a1f]"
+                  className="w-full px-3 py-2 border rounded-xl font-extrabold text-[#4d8c32]"
                 />
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white font-extrabold cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white font-extrabold cursor-pointer"
                 >
                   Save Size
                 </button>
@@ -2779,7 +2827,7 @@ export default function SellerWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="px-3 py-2 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white font-extrabold cursor-pointer">
+                  <label className="px-3 py-2 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white font-extrabold cursor-pointer">
                     {modalVideoUrl ? 'Replace Video' : 'Upload / Record Video'}
                     <input
                       type="file"
@@ -2827,9 +2875,9 @@ export default function SellerWorkspace({
       )}
 
       {tab === 'inbox' && (
-        <div className="bg-white rounded-2xl border border-[#3b7a1f]/25 grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden relative shadow-sm">
+        <div className="bg-white rounded-2xl border border-[#4d8c32]/25 grid grid-cols-1 md:grid-cols-12 min-h-[520px] max-h-[78vh] overflow-hidden relative shadow-sm">
           <div className="md:col-span-4 border-r border-slate-200 bg-white flex flex-col max-h-44 md:max-h-none min-h-0">
-            <div className="p-3 bg-[#3b7a1f] text-white text-xs font-extrabold shrink-0">
+            <div className="p-3 bg-[#4d8c32] text-white text-xs font-extrabold shrink-0">
               Buyer Enquiries &amp; Chats ({chatThreadList.length})
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 min-h-0">
@@ -2842,7 +2890,7 @@ export default function SellerWorkspace({
                     onClick={() => setActiveThreadId(t.id)}
                     className={`w-full p-3 text-left transition cursor-pointer ${
                       active
-                        ? 'bg-[#e8f4e2] border-l-4 border-emerald-600'
+                        ? 'bg-[#edf5e6] border-l-4 border-emerald-600'
                         : 'hover:bg-slate-50'
                     }`}
                   >
@@ -2854,7 +2902,7 @@ export default function SellerWorkspace({
                     </div>
                     <p
                       className={`text-[11px] truncate mt-0.5 ${
-                        t.isTyping ? 'text-[#3b7a1f] font-extrabold italic' : 'text-slate-600'
+                        t.isTyping ? 'text-[#4d8c32] font-extrabold italic' : 'text-slate-600'
                       }`}
                     >
                       {t.lastText}
@@ -2866,7 +2914,7 @@ export default function SellerWorkspace({
           </div>
 
           <div className="md:col-span-8 flex flex-col min-h-[420px] max-h-[78vh] overflow-hidden">
-            <div className="p-3 bg-[#3b7a1f] text-white flex items-center justify-between shrink-0">
+            <div className="p-3 bg-[#4d8c32] text-white flex items-center justify-between shrink-0">
               <div>
                 <div className="text-xs font-extrabold">{shop?.name || 'Your Shop'}</div>
                 {buyerTypingInfo && (
@@ -2886,14 +2934,14 @@ export default function SellerWorkspace({
                     }
                     setPaymentModalOpen(true);
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-white text-[#3b7a1f] hover:bg-[#e8f4e2] text-[11px] font-extrabold cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-white text-[#4d8c32] hover:bg-[#edf5e6] text-[11px] font-extrabold cursor-pointer"
                 >
                   + Send Payment Link
                 </button>
                 <button
                   type="button"
                   onClick={() => setMenuOpen((o) => !o)}
-                  className="p-2 rounded-xl bg-[#2f6318] hover:bg-[#255213] text-white cursor-pointer"
+                  className="p-2 rounded-xl bg-[#356e24] hover:bg-[#254a1c] text-white cursor-pointer"
                 >
                   <MoreVertical className="w-4 h-4" />
                 </button>
@@ -2909,7 +2957,7 @@ export default function SellerWorkspace({
                         }
                         setPaymentModalOpen(true);
                       }}
-                      className="w-full px-4 py-2.5 text-left text-xs font-extrabold text-[#3b7a1f] hover:bg-[#e8f4e2] cursor-pointer"
+                      className="w-full px-4 py-2.5 text-left text-xs font-extrabold text-[#4d8c32] hover:bg-[#edf5e6] cursor-pointer"
                     >
                       Process Payment of Product / Cart →
                     </button>
@@ -2936,7 +2984,32 @@ export default function SellerWorkspace({
                     <div className="text-[10px] font-extrabold opacity-80 mb-0.5">
                       {m.senderName || (m.sender === 'seller' ? shop?.name : 'Buyer')}
                     </div>
+                    {m.type === 'receipt' && (
+                      <div className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-100 flex items-center gap-1">
+                        <Receipt className="w-3.5 h-3.5" /> Electronic order receipt • {m.receiptId || 'Order'}
+                      </div>
+                    )}
                     <div className="leading-relaxed whitespace-pre-wrap">{m.text}</div>
+                    {m.attachment?.dataUrl &&
+                      (m.attachment.mimeType === 'application/pdf' ? (
+                        <a
+                          href={m.attachment.dataUrl}
+                          download={m.attachment.name || 'receipt.pdf'}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`block underline font-bold ${m.sender === 'seller' ? 'text-white' : 'text-[#4d8c32]'}`}
+                        >
+                          Open uploaded receipt: {m.attachment.name || 'receipt.pdf'}
+                        </a>
+                      ) : (
+                        <a href={m.attachment.dataUrl} target="_blank" rel="noreferrer">
+                          <img
+                            src={m.attachment.dataUrl}
+                            alt={m.attachment.name || 'Chat attachment'}
+                            className="max-h-64 max-w-full rounded-xl object-contain"
+                          />
+                        </a>
+                      ))}
                     <div className="flex items-center justify-end gap-1.5 text-[9px] mt-1">
                       <span className="opacity-75">{m.time}</span>
                       {m.sender === 'seller' && (
@@ -2954,33 +3027,114 @@ export default function SellerWorkspace({
                 ))
               )}
               {buyerTypingInfo && (
-                <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-[#3b7a1f]/25 text-xs text-[#3b7a1f] font-bold italic">
+                <div className="max-w-[65%] p-2.5 rounded-2xl bg-white border border-[#4d8c32]/25 text-xs text-[#4d8c32] font-bold italic">
                   {buyerTypingInfo.senderName} is typing...
                 </div>
               )}
             </div>
 
+            {showReplyOffer && (
+              <div className="px-3 py-2 bg-[#edf5e6] border-t border-[#4d8c32]/20 flex gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  value={replyOfferPrice}
+                  onChange={(e) => setReplyOfferPrice(e.target.value)}
+                  placeholder="Your offer in KES"
+                  className="flex-1 px-3 py-2 text-xs border border-[#4d8c32]/25 rounded-xl"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentThreadId || Number(replyOfferPrice) <= 0) return;
+                    onSendChat(currentThreadId, {
+                      type: 'bargain_offer',
+                      offerPrice: Number(replyOfferPrice),
+                      text: `🤝 Seller offer: ${formatKES(Number(replyOfferPrice))}`
+                    });
+                    setReplyOfferPrice('');
+                    setShowReplyOffer(false);
+                  }}
+                  className="px-3 py-2 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold"
+                >
+                  Send offer
+                </button>
+              </div>
+            )}
+            {showReplyEmojis && (
+              <div className="px-3 py-2 bg-white border-t border-[#edf5e6] flex flex-wrap gap-1">
+                {QUICK_CHAT_EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => setReplyText((text) => `${text}${emoji}`)}
+                    className="px-2 py-1 rounded-lg hover:bg-[#edf5e6]"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            )}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!replyText.trim() || !currentThreadId) return;
-                onSendChat(currentThreadId, replyText.trim());
+                if ((!replyText.trim() && !replyAttachment) || !currentThreadId) return;
+                onSendChat(currentThreadId, {
+                  type: replyAttachment ? 'attachment' : 'text',
+                  text: replyText.trim() || `Shared ${replyAttachment?.name || 'a receipt'}`,
+                  attachment: replyAttachment || undefined
+                });
                 setReplyText('');
+                setReplyAttachment(null);
               }}
-              className="p-3 border-t border-slate-200 flex gap-2 bg-white shrink-0"
+              className="p-3 border-t border-slate-200 flex flex-wrap gap-2 bg-white shrink-0"
             >
+              <button
+                type="button"
+                onClick={() => setShowReplyEmojis((visible) => !visible)}
+                className="w-9 h-9 rounded-full bg-[#edf5e6] text-[#254a1c] flex items-center justify-center"
+                title="Insert emoji"
+              >
+                <Smile className="w-4 h-4" />
+              </button>
+              <label
+                className="w-9 h-9 rounded-full bg-[#edf5e6] text-[#254a1c] flex items-center justify-center cursor-pointer"
+                title="Attach receipt or image (4 MB max; PDF 512 KB max)"
+              >
+                <Paperclip className="w-4 h-4" />
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    void readChatAttachment(file)
+                      .then(setReplyAttachment)
+                      .catch((error) => onTriggerSuccessRedirect?.(error.message));
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowReplyOffer((visible) => !visible)}
+                className="px-3 py-2 rounded-full bg-[#edf5e6] text-[#254a1c] text-[10px] font-extrabold"
+              >
+                Offer
+              </button>
               <input
                 value={replyText}
                 onChange={(e) => {
                   setReplyText(e.target.value);
                   if (onNotifyTyping && currentThreadId) onNotifyTyping(currentThreadId);
                 }}
-                placeholder="Type a reply..."
+                placeholder={replyAttachment?.name || 'Message, emoji, or attach a receipt...'}
                 className="flex-1 px-3.5 py-2.5 text-xs border border-slate-300 focus:border-emerald-600 outline-none rounded-xl bg-white text-slate-900"
               />
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-[#2f6318] text-white text-xs font-extrabold cursor-pointer shrink-0"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-[#356e24] text-white text-xs font-extrabold cursor-pointer shrink-0"
               >
                 Send
               </button>
@@ -3054,7 +3208,7 @@ export default function SellerWorkspace({
                     setReqPinInput('');
                     setPaymentModalOpen(false);
                   }}
-                  className="w-full py-2.5 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold cursor-pointer"
                 >
                   Send Payment Link to Buyer
                 </button>
@@ -3102,7 +3256,7 @@ export default function SellerWorkspace({
                         setRiderPhoneInput('');
                         setRiderPlateInput('');
                       }}
-                      className="px-4 py-2 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                     >
                       <Truck className="w-3.5 h-3.5" /> Dispatch
                     </button>
@@ -3111,11 +3265,31 @@ export default function SellerWorkspace({
                     <button
                       type="button"
                       onClick={() => onAdvanceOrder(ord.id, 'ARRIVED_AWAITING_RECEIPT')}
-                      className="px-4 py-2 rounded-xl bg-[#3b7a1f] text-white text-xs font-extrabold cursor-pointer"
+                      className="px-4 py-2 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold cursor-pointer"
                     >
                       Mark Arrived
                     </button>
                   )}
+                  {!ord.isDirectOffEscrow &&
+                    ['NEW_PAID_ORDER', 'SCHEDULED_FOR_OPENING'].includes(ord.status) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRefundOrderTarget(ord);
+                          setRefundReason('');
+                        }}
+                        className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-xs font-extrabold"
+                      >
+                        Refund buyer (unavailable / expired)
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => sendElectronicReceipt(ord)}
+                    className="px-3 py-2 rounded-xl bg-[#edf5e6] text-[#254a1c] border border-[#4d8c32]/25 text-xs font-extrabold flex items-center gap-1"
+                  >
+                    <Receipt className="w-3.5 h-3.5" /> Send e-receipt
+                  </button>
                   <span className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-extrabold">
                     {ord.status.replace(/_/g, ' ')}
                   </span>
@@ -3174,9 +3348,57 @@ export default function SellerWorkspace({
                 />
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-[#3b7a1f] text-white font-extrabold cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-[#4d8c32] text-white font-extrabold cursor-pointer"
                 >
                   Confirm Dispatch
+                </button>
+              </form>
+            </div>
+          )}
+          {refundOrderTarget && (
+            <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!refundReason.trim()) return;
+                  onAdvanceOrder(refundOrderTarget.id, 'REFUNDED_TO_WALLET', {
+                    reason: refundReason.trim()
+                  });
+                  setRefundOrderTarget(null);
+                }}
+                className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 text-xs"
+              >
+                <div className="flex items-start justify-between gap-3 border-b pb-2.5">
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-950">Refund escrow order</h4>
+                    <p className="text-slate-600 mt-1">
+                      {refundOrderTarget.id} • {formatKES(refundOrderTarget.buyerPaidTotal)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRefundOrderTarget(null)}
+                    className="font-bold text-slate-500"
+                  >
+                    Close
+                  </button>
+                </div>
+                <p className="text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-3">
+                  The full escrow amount will be credited to the buyer’s in-app wallet and the order
+                  will be marked refunded. This does not reverse a direct M-Pesa payment.
+                </p>
+                <textarea
+                  required
+                  value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)}
+                  placeholder="Reason (for example: item unavailable or expired) *"
+                  className="w-full px-3 py-2.5 border rounded-xl min-h-20"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-rose-700 text-white font-extrabold"
+                >
+                  Confirm refund to buyer wallet
                 </button>
               </form>
             </div>
@@ -3196,11 +3418,11 @@ export default function SellerWorkspace({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="p-3.5 rounded-xl bg-[#e8f4e2] border border-[#3b7a1f]/25">
-              <div className="text-[10px] font-extrabold uppercase text-[#3b7a1f]">
+            <div className="p-3.5 rounded-xl bg-[#edf5e6] border border-[#4d8c32]/25">
+              <div className="text-[10px] font-extrabold uppercase text-[#4d8c32]">
                 Total Units Sold
               </div>
-              <div className="text-xl font-extrabold text-[#255213] mt-0.5">
+              <div className="text-xl font-extrabold text-[#254a1c] mt-0.5">
                 {auditLogs
                   .filter((l) => Number(l.qtyDelta || 0) < 0)
                   .reduce((sum, l) => sum + Math.abs(Number(l.qtyDelta || 0)), 0)}{' '}
@@ -3243,10 +3465,10 @@ export default function SellerWorkspace({
                   <div
                     className={`font-extrabold ${
                       l.qtyDelta > 0
-                        ? 'text-[#3b7a1f]'
+                        ? 'text-[#4d8c32]'
                         : l.qtyDelta < 0
                         ? 'text-amber-700'
-                        : 'text-[#3b7a1f]'
+                        : 'text-[#4d8c32]'
                     }`}
                   >
                     {l.qtyDelta > 0 ? `+${l.qtyDelta} units` : `${l.qtyDelta} units`}
@@ -3270,11 +3492,11 @@ export default function SellerWorkspace({
                   {formatKES(lockedBalance)}
                 </div>
               </div>
-              <div className="p-4 rounded-xl bg-[#e8f4e2] border border-[#3b7a1f]/25">
-                <div className="text-xs font-extrabold text-[#255213]">
+              <div className="p-4 rounded-xl bg-[#edf5e6] border border-[#4d8c32]/25">
+                <div className="text-xs font-extrabold text-[#254a1c]">
                   Cleared &amp; Ready for Withdrawal
                 </div>
-                <div className="text-xl font-extrabold text-[#255213]">
+                <div className="text-xl font-extrabold text-[#254a1c]">
                   {formatKES(clearedBalance)}
                 </div>
               </div>
@@ -3317,7 +3539,7 @@ export default function SellerWorkspace({
                   setWdAmt('');
                   setWdPin('');
                 }}
-                className="w-full py-2.5 rounded-xl bg-[#3b7a1f] hover:bg-[#2f6318] text-white text-xs font-extrabold cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-[#4d8c32] hover:bg-[#356e24] text-white text-xs font-extrabold cursor-pointer"
               >
                 Authorize Withdrawal to M-Pesa
               </button>
@@ -3340,7 +3562,7 @@ export default function SellerWorkspace({
                           {ord.buyerName} • Ref: {ord.txCode || ord.id}
                         </span>
                       </div>
-                      <span className="font-extrabold text-[#3b7a1f]">
+                      <span className="font-extrabold text-[#4d8c32]">
                         +{formatKES(ord.sellerNetPayout)} Released
                       </span>
                     </div>

@@ -72,6 +72,26 @@ CREATE TABLE IF NOT EXISTS public.st_chats (
 
 CREATE INDEX IF NOT EXISTS idx_st_chats_shop_id ON public.st_chats (shop_id, created_at);
 
+-- 3a. Service Provider Profiles & Customer Bookings
+CREATE TABLE IF NOT EXISTS public.st_services (
+  id TEXT PRIMARY KEY,
+  owner_account_id TEXT NOT NULL REFERENCES public.st_accounts(id) ON DELETE CASCADE,
+  provider JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.st_service_bookings (
+  booking_code TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL REFERENCES public.st_services(id) ON DELETE CASCADE,
+  buyer_id TEXT DEFAULT '',
+  booking JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_st_services_owner ON public.st_services (owner_account_id);
+CREATE INDEX IF NOT EXISTS idx_st_service_bookings_provider ON public.st_service_bookings (provider_id, created_at DESC);
+
 -- 4. Escrow Orders Table (Includes unique Transaction Code)
 CREATE TABLE IF NOT EXISTS public.st_orders (
   id TEXT PRIMARY KEY,
@@ -116,6 +136,8 @@ CREATE INDEX IF NOT EXISTS idx_st_transactions_account ON public.st_transactions
 ALTER TABLE public.st_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.st_shops ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.st_chats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.st_services ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.st_service_bookings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.st_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.st_transactions ENABLE ROW LEVEL SECURITY;
 
@@ -131,6 +153,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_chats_all') THEN
     CREATE POLICY st_chats_all ON public.st_chats FOR ALL USING (true) WITH CHECK (true);
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_services_all') THEN
+    CREATE POLICY st_services_all ON public.st_services FOR ALL USING (true) WITH CHECK (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_service_bookings_all') THEN
+    CREATE POLICY st_service_bookings_all ON public.st_service_bookings FOR ALL USING (true) WITH CHECK (true);
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_orders_all') THEN
     CREATE POLICY st_orders_all ON public.st_orders FOR ALL USING (true) WITH CHECK (true);
   END IF;
@@ -144,5 +172,11 @@ ALTER PUBLICATION supabase_realtime ADD TABLE
   public.st_accounts,
   public.st_shops,
   public.st_chats,
+  public.st_services,
+  public.st_service_bookings,
   public.st_orders,
   public.st_transactions;
+
+-- Full message payloads retain receipt images, offer metadata, and read state.
+ALTER TABLE public.st_chats
+  ADD COLUMN IF NOT EXISTS message_data JSONB DEFAULT '{}'::jsonb;
