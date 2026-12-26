@@ -799,6 +799,7 @@ export default function App() {
     }
 
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const sentAt = new Date().toISOString();
     const msgId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const senderPhone = currentAccount?.phone || '';
 
@@ -819,7 +820,8 @@ export default function App() {
       shopName: targetShopObj?.name || targetProvider?.name || '',
       delivered: true,
       read: false,
-      time
+      time,
+      sentAt
     };
 
     const msgObj =

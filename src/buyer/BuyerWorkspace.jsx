@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { formatKES, formatCountdown } from '../lib/formatters.js';
 import { WALLET_ACTIONS_ENABLED } from '../lib/financialMode.js';
+import { getChatActivityTime, sortChatThreadsByRecent } from '../lib/chatOrdering.js';
 import ServicesDirectory from '../services/ServicesDirectory.jsx';
 import { readChatAttachment } from '../lib/chatAttachments.js';
 import {
@@ -259,7 +260,7 @@ export default function BuyerWorkspace({
 
   const buyerChatThreads = useMemo(() => {
     const q = chatSearch.trim().toLowerCase();
-    return shops
+    const threads = shops
       .map((s) => {
         const threadId = `${s.id}::${buyerId || 'guest'}`;
         const msgs =
@@ -282,6 +283,7 @@ export default function BuyerWorkspace({
           hasPendingLink,
           unreadCount,
           isTyping,
+          lastActivityAt: getChatActivityTime(last),
           lastText: isTyping
             ? 'typing...'
             : last?.text || 'Tap to enquire & bargain with this shop',
@@ -295,6 +297,7 @@ export default function BuyerWorkspace({
           (t.area || '').toLowerCase().includes(q) ||
           t.lastText.toLowerCase().includes(q)
       );
+    return sortChatThreadsByRecent(threads);
   }, [shops, chats, paymentRequests, typingByShop, chatSearch, buyerId]);
 
   const cartItems = [];

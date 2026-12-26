@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { formatKES } from '../lib/formatters.js';
 import { WALLET_ACTIONS_ENABLED } from '../lib/financialMode.js';
+import { getChatActivityTime, sortChatThreadsByRecent } from '../lib/chatOrdering.js';
 import { readChatAttachment } from '../lib/chatAttachments.js';
 import { getProductCategory } from '../lib/productTaxonomy.js';
 import EmojiPicker from 'emoji-picker-react';
@@ -636,7 +637,7 @@ export default function SellerWorkspace({
         ...bookedBuyerThreads
       ].filter(Boolean)
     );
-    return Array.from(keys).map((sid) => {
+    const threads = Array.from(keys).map((sid) => {
       const msgs = chats[sid] || [];
       const last = msgs[msgs.length - 1];
       const buyerMsg = [...msgs].reverse().find((m) => m.sender === 'buyer');
@@ -653,9 +654,11 @@ export default function SellerWorkspace({
         isTyping,
         lastText: isTyping ? 'Buyer is typing...' : last?.text || 'No messages yet',
         lastTime: last?.time || '',
+        lastActivityAt: getChatActivityTime(last),
         count: msgs.length
       };
     });
+    return sortChatThreadsByRecent(threads);
   })();
 
   const handlePinRealShopLocation = () => {

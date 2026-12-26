@@ -169,6 +169,7 @@ export async function fetchAllCloudState() {
       subtotal: row.subtotal ? Number(row.subtotal) : undefined,
       request: row.request || undefined,
       time: row.time_label || '',
+      sentAt: row.created_at || '',
       ...(row.message_data && typeof row.message_data === 'object' ? row.message_data : {})
     };
     chatsByShop[row.shop_id].push(msg);
@@ -289,7 +290,8 @@ export async function insertCloudChat(shopId, msg) {
     subtotal: msg.subtotal ?? null,
     request: msg.request || null,
     message_data: msg,
-    time_label: msg.time || ''
+    time_label: msg.time || '',
+    created_at: msg.sentAt || new Date().toISOString()
   });
   if (error) console.error('Failed to sync chat message to cloud:', error.message);
 }
