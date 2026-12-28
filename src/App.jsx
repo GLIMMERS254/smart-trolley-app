@@ -24,9 +24,11 @@ import {
   fetchAllCloudState,
   upsertCloudAccount,
   upsertCloudShop,
+  updateCloudShopProducts,
   upsertCloudServiceProvider,
   upsertCloudServiceBooking,
   insertCloudChat,
+  upsertCloudChat,
   upsertCloudOrder,
   insertCloudTransaction
 } from './lib/supabaseClient.js';
@@ -88,6 +90,10 @@ export default function App() {
 
   const [shops, setShops] = useState([]);
   const [services, setServices] = useState([]);
+  const shopsRef = useRef(shops);
+  const servicesRef = useRef(services);
+  shopsRef.current = shops;
+  servicesRef.current = services;
   const [serviceBookings, setServiceBookings] = useState([]);
   const [cart, setCart] = useState({});
   const [chats, setChats] = useState({});
@@ -120,6 +126,9 @@ export default function App() {
   const [chatNavigationTarget, setChatNavigationTarget] = useState(null);
   const seenMessageIdsRef = useRef(new Set());
   const initialChatSyncDoneRef = useRef(false);
+  const seenOrderIdsRef = useRef(new Set());
+  const initialOrderSyncDoneRef = useRef(false);
+  const orderSyncAccountRef = useRef('');
   const realtimeChannelRef = useRef(null);
   const processedRefundsRef = useRef(new Set());
 
@@ -265,12 +274,14 @@ export default function App() {
     setUnreadChatCount((c) => c + 1);
     setLiveAlertPopup({
       id: latest.id,
+      type: latest.type || '',
       shopId: resolvedShopId,
       targetTab,
       senderLabel,
       title: alertTitle,
       body: cleanBody,
-      time: latest.time || 'now'
+      time: latest.time || 'now',
+      orderId: latest.orderId || ''
     });
     playNotificationTone(notificationTone, myRole, `${alertTitle}. ${cleanBody}`);
     triggerSystemNotification(
@@ -291,6 +302,13 @@ export default function App() {
       setChatNavigationTarget({ tab: openTab, shopId, nonce: Date.now() });
     }
   }, []);
+
+  useEffect(() => {
+    if (orderSyncAccountRef.current === currentAccountId) return;
+    orderSyncAccountRef.current = currentAccountId;
+    seenOrderIdsRef.current.clear();
+    initialOrderSyncDoneRef.current = false;
+  }, [currentAccountId]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -320,13 +338,7 @@ export default function App() {
           setShops((prev) => {
             const mergedMap = new Map(prev.map((s) => [s.id, s]));
             cloud.shops.forEach((cs) => {
-              const localShop = mergedMap.get(cs.id);
-              mergedMap.set(
-                cs.id,
-                WALLET_SIMULATION_MODE && localShop
-                  ? { ...cs, products: localShop.products }
-                  : cs
-              );
+              mergedMap.set(cs.id, cs);
             });
             return Array.from(mergedMap.values());
           });
@@ -379,7 +391,8 @@ export default function App() {
                   ...cm,
                   shopId: sid,
                   delivered: true,
-                  read: Boolean(localItem?.read || cm.read)
+                  read: Boolean(localItem?.read || cm.read),
+                  readAt: localItem?.readAt || cm.readAt || ''
                 };
               });
             });
@@ -423,12 +436,37 @@ export default function App() {
         }
         if (cloud.orders.length > 0) {
           setOrders((prev) => {
-            const merged = new Map(cloud.orders.map((order) => [order.id, order]));
-            if (WALLET_SIMULATION_MODE) {
-              prev.forEach((order) => merged.set(order.id, order));
-            }
+            const merged = new Map(prev.map((order) => [order.id, order]));
+            cloud.orders.forEach((order) => merged.set(order.id, order));
             return Array.from(merged.values());
           });
+        }
+        const myShop = cloud.shops.find((shop) => shop.ownerAccountId === currentAccountId);
+        const sellerOrders = isShopWeb && myShop
+          ? cloud.orders.filter((order) => order.shopId === myShop.id)
+          : [];
+        if (!initialOrderSyncDoneRef.current) {
+          sellerOrders.forEach((order) => seenOrderIdsRef.current.add(order.id));
+          initialOrderSyncDoneRef.current = true;
+        } else {
+          const newOrders = sellerOrders.filter((order) => !seenOrderIdsRef.current.has(order.id));
+          newOrders.forEach((order) => seenOrderIdsRef.current.add(order.id));
+          const latestOrder = newOrders[newOrders.length - 1];
+          if (latestOrder) {
+            triggerIncomingAlert(
+              {
+                id: `order-${latestOrder.id}`,
+                type: 'order_paid_notice',
+                orderId: latestOrder.id,
+                shopId: latestOrder.shopId,
+                senderName: latestOrder.buyerName,
+                text: `${latestOrder.isTestSimulation ? 'TEST ONLY — no real payment. ' : ''}New order ${latestOrder.id}. Open Orders to view delivery details and issue a receipt.`,
+                time: latestOrder.createdAt || 'now'
+              },
+              latestOrder.shopName,
+              latestOrder.shopId
+            );
+          }
         }
         if (cloud.transactions?.length > 0) {
           setTransactions((prev) => {
@@ -508,6 +546,7 @@ export default function App() {
       .on('broadcast', { event: 'messages_read' }, ({ payload }) => {
         if (!payload?.shopId || !payload?.readerRole) return;
         const { shopId, readerRole } = payload;
+        const readAt = payload.readAt || new Date().toISOString();
         setChats((prev) => {
           const list = prev[shopId] || [];
           if (list.length === 0) return prev;
@@ -515,12 +554,46 @@ export default function App() {
           const updated = list.map((m) => {
             if (m.sender !== readerRole && !m.read) {
               changed = true;
-              return { ...m, delivered: true, read: true };
+              const readMessage = { ...m, delivered: true, read: true, readAt };
+              void upsertCloudChat(shopId, readMessage);
+              return readMessage;
             }
             return m;
           });
           return changed ? { ...prev, [shopId]: updated } : prev;
         });
+      })
+      .on('broadcast', { event: 'message_deleted' }, ({ payload }) => {
+        if (!payload?.shopId || !payload?.messageId) return;
+        const [businessId, buyerId = ''] = String(payload.shopId).split('::');
+        if (isShopWeb) {
+          const ownsShop = shopsRef.current.some(
+            (shop) => shop.id === businessId && shop.ownerAccountId === currentAccountId
+          );
+          const ownsProvider = servicesRef.current.some(
+            (provider) => provider.id === businessId && provider.ownerAccountId === currentAccountId
+          );
+          if (!ownsShop && !ownsProvider) return;
+        } else if (buyerId !== currentAccountId) {
+          return;
+        }
+        setChats((previous) => ({
+          ...previous,
+          [payload.shopId]: (previous[payload.shopId] || []).map((message) =>
+            message.id === payload.messageId
+              ? {
+                  ...message,
+                  type: 'deleted',
+                  isDeletedForEveryone: true,
+                  text: 'This message was deleted',
+                  attachment: null,
+                  items: null,
+                  request: null,
+                  subtotal: null
+                }
+              : message
+          )
+        }));
       })
       .subscribe();
 
@@ -869,6 +942,44 @@ export default function App() {
     return true;
   };
 
+  const handleSendOrderReceiptFromAlert = (orderId) => {
+    const order = orders.find((item) => item.id === orderId);
+    if (!order?.buyerId || !ownedSellerShop || order.shopId !== ownedSellerShop.id) {
+      notify('Receipt unavailable: this order is not linked to your shop and a buyer account.');
+      return;
+    }
+    const itemLines = (order.items || []).map(
+      (item) => `${Number(item.qty || 1)} x ${item.name} — ${formatKES(item.lineTotal || item.price || 0)}`
+    );
+    const receiptId = order.txCode || order.id;
+    handleSendChat(`${order.shopId}::${order.buyerId}`, 'seller', {
+      type: 'receipt',
+      receiptId,
+      receiptData: {
+        orderId: order.id,
+        buyerName: order.buyerName || 'Customer',
+        amount: Number(order.buyerPaidTotal || 0),
+        paymentMethod: order.paymentMethod || '',
+        issuedAt: new Date().toISOString()
+      },
+      text: [
+        'SMART TROLLEY • ELECTRONIC ORDER RECEIPT',
+        `Receipt / Order: ${receiptId}`,
+        `Seller: ${order.shopName || ownedSellerShop.name}`,
+        `Buyer: ${order.buyerName || 'Customer'}`,
+        ...(itemLines.length ? itemLines : ['Order items are available in the order details.']),
+        `Order total: ${formatKES(order.buyerPaidTotal)}`,
+        `Payment method: ${order.paymentMethod || 'Not specified'}`,
+        `Order status: ${String(order.status || '').replace(/_/g, ' ')}`,
+        ...(order.isTestSimulation ? ['TEST ONLY — no real payment was made.'] : []),
+        `Issued: ${new Date().toLocaleString()}`,
+        'Order record only; not a tax invoice or independent payment-provider confirmation.'
+      ].join('\n')
+    });
+    setLiveAlertPopup(null);
+    notify(`Electronic receipt ${receiptId} sent to the buyer.`);
+  };
+
   const handleAdvanceOrder = (orderId, nextStatus, details = null) => {
     if (
       !WALLET_ACTIONS_ENABLED &&
@@ -943,7 +1054,7 @@ export default function App() {
         remainingSeconds: 0
       };
       setOrders((prev) => prev.map((item) => (item.id === orderId ? updatedOrder : item)));
-      if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(updatedOrder);
+      void upsertCloudOrder(updatedOrder);
       const privateThread = buildPrivateThreadKey(order.shopId, updatedBuyer.id);
       handleSendChat(privateThread, isShopWeb || isAdminWeb ? 'seller' : 'buyer', {
         type: 'order_cancelled_notice',
@@ -1016,7 +1127,7 @@ export default function App() {
             nextStatus === 'IN_TRANSIT' ? details || o.riderDispatchInfo || null : o.riderDispatchInfo || null,
           remainingSeconds: nextStatus === 'INSPECTION_WINDOW' ? 6 * 3600 : 0
         };
-        if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(updatedOrd);
+        void upsertCloudOrder(updatedOrd);
         return updatedOrd;
       })
     );
@@ -1175,6 +1286,7 @@ export default function App() {
 
     setUnreadChatCount(0);
     setLiveAlertPopup(null);
+    const readAt = new Date().toISOString();
 
     setChats((prev) => {
       const list = prev[targetKey] || [];
@@ -1182,7 +1294,9 @@ export default function App() {
       const updated = list.map((m) => {
         if (m.sender !== readerRole && !m.read) {
           changed = true;
-          return { ...m, delivered: true, read: true };
+          const readMessage = { ...m, delivered: true, read: true, readAt };
+          void upsertCloudChat(targetKey, readMessage);
+          return readMessage;
         }
         return m;
       });
@@ -1193,9 +1307,69 @@ export default function App() {
       realtimeChannelRef.current.send({
         type: 'broadcast',
         event: 'messages_read',
-        payload: { shopId: targetKey, readerRole }
+        payload: { shopId: targetKey, readerRole, readAt }
       });
     }
+  };
+
+  const handleDeleteChatMessage = async (threadId, messageId, senderRole) => {
+    if (!currentAccount || senderRole !== (isShopWeb ? 'seller' : 'buyer')) {
+      notify('Only the message author can delete it for everyone.');
+      return false;
+    }
+    const businessId = String(threadId).split('::')[0];
+    const buyerId = String(threadId).split('::')[1] || '';
+    const ownedProvider = services.find(
+      (provider) => provider.ownerAccountId === currentAccount.id
+    );
+    const ownsConversation = isShopWeb
+      ? businessId === ownedSellerShop?.id || businessId === ownedProvider?.id
+      : buyerId === currentAccount.id;
+    if (!ownsConversation) {
+      notify('This conversation does not belong to your account.');
+      return false;
+    }
+    const message = (chats[threadId] || []).find((item) => item.id === messageId);
+    if (!message || message.sender !== senderRole || message.isDeletedForEveryone) {
+      notify('This message is no longer available to delete.');
+      return false;
+    }
+    const readAtMs = message.readAt ? new Date(message.readAt).getTime() : NaN;
+    if (message.read && (!Number.isFinite(readAtMs) || Date.now() - readAtMs >= 10 * 60 * 1000)) {
+      notify('Messages can only be deleted for everyone within 10 minutes of being read.');
+      return false;
+    }
+    const updatedMessage = {
+      id: message.id,
+      shopId: threadId,
+      sender: message.sender,
+      senderName: message.senderName || '',
+      senderPhone: message.senderPhone || '',
+      time: message.time || '',
+      sentAt: message.sentAt || '',
+      read: Boolean(message.read),
+      readAt: message.readAt || '',
+      type: 'deleted',
+      isDeletedForEveryone: true,
+      text: 'This message was deleted',
+      deletedAt: new Date().toISOString()
+    };
+    if (isSupabaseConfigured && !(await upsertCloudChat(threadId, updatedMessage))) {
+      notify('Could not delete the message for everyone. Check Supabase chat-write access.');
+      return false;
+    }
+    setChats((previous) => ({
+      ...previous,
+      [threadId]: (previous[threadId] || []).map((item) =>
+        item.id === messageId ? updatedMessage : item
+      )
+    }));
+    realtimeChannelRef.current?.send({
+      type: 'broadcast',
+      event: 'message_deleted',
+      payload: { shopId: threadId, messageId }
+    });
+    return true;
   };
 
   const handlePushRequest = async (threadOrShopId, selectedItems, agreedTotal, sellerPinInput) => {
@@ -1653,7 +1827,9 @@ export default function App() {
         buyerName: currentAccount.displayName,
         deliveryLocation: checkoutDetails.location,
         arrivalPhone: checkoutDetails.phone,
-        paymentMethod: checkoutDetails.paymentLabel,
+        paymentMethod: WALLET_SIMULATION_MODE
+          ? 'TEST WALLET SIMULATION — NO REAL PAYMENT'
+          : checkoutDetails.paymentLabel,
         isTestSimulation: WALLET_SIMULATION_MODE,
         buyerPaidTotal,
         sellerNetPayout,
@@ -1673,7 +1849,12 @@ export default function App() {
         createdAt: new Date().toISOString()
       };
       setOrders((previous) => [order, ...previous]);
-      if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(order);
+      const orderSynced = await upsertCloudOrder(order);
+      if (isSupabaseConfigured && !orderSynced) {
+        notify(
+          'TEST purchase was simulated locally, but seller sync failed. Check Supabase order-write access; no real payment was made.'
+        );
+      }
       setSellerLocked((previous) => previous + sellerNetPayout);
 
       const updatedShop = {
@@ -1693,7 +1874,12 @@ export default function App() {
       setShops((previous) =>
         previous.map((item) => (item.id === shop.id ? updatedShop : item))
       );
-      if (!WALLET_SIMULATION_MODE) void upsertCloudShop(updatedShop);
+      const inventorySynced = await updateCloudShopProducts(updatedShop.id, updatedShop.products);
+      if (isSupabaseConfigured && !inventorySynced) {
+        notify(
+          'TEST purchase was simulated locally, but online stock sync failed. No real payment was made.'
+        );
+      }
 
       const cartKeys = items.map((item) => [item.cartKey || item.id, item.qty]);
       setCart((previous) => {
@@ -1797,6 +1983,20 @@ export default function App() {
                 <span className="text-[10px] text-[#edf5e6]">{liveAlertPopup.time}</span>
               </div>
               <p className="text-white line-clamp-2 mt-0.5">{liveAlertPopup.body}</p>
+              {isShopWeb &&
+                liveAlertPopup.type === 'order_paid_notice' &&
+                liveAlertPopup.orderId && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleSendOrderReceiptFromAlert(liveAlertPopup.orderId);
+                    }}
+                    className="mt-2 rounded-lg bg-white px-3 py-1.5 text-[10px] font-extrabold text-[#254a1c]"
+                  >
+                    Send electronic receipt
+                  </button>
+                )}
             </div>
             <button
               type="button"
@@ -1898,6 +2098,9 @@ export default function App() {
           onNotifyTyping={(sid) => handleNotifyTyping(sid, 'seller')}
           onMarkChatRead={(sid) => handleMarkChatRead(sid, 'seller')}
           onSendChat={(sid, msg) => handleSendChat(sid, 'seller', msg)}
+          onDeleteChatMessage={(sid, messageId) =>
+            handleDeleteChatMessage(sid, messageId, 'seller')
+          }
           onPushPaymentRequest={handlePushRequest}
           orders={orders.filter((order) => order.shopId === ownedSellerShop?.id)}
           onAdvanceOrder={handleAdvanceOrder}
@@ -1985,6 +2188,9 @@ export default function App() {
           onNotifyTyping={(sid) => handleNotifyTyping(sid, 'buyer')}
           onMarkChatRead={(sid) => handleMarkChatRead(sid, 'buyer')}
           onSendChat={(sid, msg) => handleSendChat(sid, 'buyer', msg)}
+          onDeleteChatMessage={(sid, messageId) =>
+            handleDeleteChatMessage(sid, messageId, 'buyer')
+          }
           paymentRequests={paymentRequests}
           walletBalance={activeBuyerWallet}
           onTopUpWallet={handleWalletTopUp}
@@ -2046,7 +2252,7 @@ export default function App() {
               prev.map((o) => {
                 if (o.id !== ordId) return o;
                 const updated = { ...o, rating };
-                if (!WALLET_SIMULATION_MODE) void upsertCloudOrder(updated);
+                void upsertCloudOrder(updated);
                 return updated;
               })
             );

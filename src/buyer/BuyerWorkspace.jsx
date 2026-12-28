@@ -149,6 +149,7 @@ export default function BuyerWorkspace({
   onNotifyTyping,
   onMarkChatRead,
   onSendChat,
+  onDeleteChatMessage,
   paymentRequests,
   walletBalance,
   onTopUpWallet,
@@ -1010,6 +1011,33 @@ export default function BuyerWorkspace({
         </span>
       </div>
 
+      {currentShop && buyerId && (
+        <div className="flex justify-end rounded-xl bg-[#4d8c32] px-3 py-2">
+          <VoiceCallControl
+            threadId={activeThreadId}
+            selfId={buyerId}
+            peerId={currentShop.ownerAccountId}
+            peerName={currentShop.name}
+            selfName={buyerName || 'Buyer'}
+          />
+        </div>
+      )}
+      <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
+        {(shops || [])
+          .filter((shop) => shop.id !== currentShop?.id && shop.ownerAccountId)
+          .map((shop) => (
+            <VoiceCallControl
+              key={shop.id}
+              threadId={`${shop.id}::${buyerId}`}
+              selfId={buyerId}
+              peerId={shop.ownerAccountId}
+              peerName={shop.name}
+              selfName={buyerName || 'Buyer'}
+              listenOnly
+            />
+          ))}
+      </div>
+
       {/* TIKTOK-STYLE PRODUCT VIDEO REELS FEED */}
       {tab === 'services' && (
         <ServicesDirectory
@@ -1723,14 +1751,6 @@ export default function BuyerWorkspace({
                   </div>
                 </div>
               </div>
-              {currentShop && buyerId && (
-                <VoiceCallControl
-                  threadId={activeThreadId}
-                  selfId={buyerId}
-                  peerId={currentShop.ownerAccountId}
-                  peerName={currentShop.name}
-                />
-              )}
             </div>
 
             {/* Messages Area */}
@@ -1817,6 +1837,20 @@ export default function BuyerWorkspace({
                         >
                           <span>{m.time}</span>
                           {isMine && <CheckCheck className="w-3 h-3" />}
+                          {isMine &&
+                            m.type !== 'deleted' &&
+                            (!m.read ||
+                              (m.readAt &&
+                                Date.now() - new Date(m.readAt).getTime() < 10 * 60 * 1000)) && (
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteChatMessage?.(activeThreadId, m.id)}
+                                className="ml-1 underline font-bold"
+                                title="Delete for everyone"
+                              >
+                                Delete
+                              </button>
+                            )}
                         </div>
                       </div>
                     </div>

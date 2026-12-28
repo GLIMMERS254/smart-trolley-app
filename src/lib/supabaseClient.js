@@ -246,8 +246,8 @@ export async function upsertCloudAccount(acc) {
 }
 
 export async function upsertCloudShop(shop) {
-  if (!supabase || !shop) return;
-  await supabase.from('st_shops').upsert({
+  if (!supabase || !shop) return false;
+  const { error } = await supabase.from('st_shops').upsert({
     id: shop.id,
     owner_account_id: shop.ownerAccountId,
     name: shop.name,
@@ -275,10 +275,30 @@ export async function upsertCloudShop(shop) {
     products: shop.products || [],
     updated_at: new Date().toISOString()
   });
+  if (error) {
+    console.error('Failed to sync shop to cloud:', error.message);
+    return false;
+  }
+  return true;
+}
+
+export async function updateCloudShopProducts(shopId, products) {
+  if (!supabase || !shopId || !Array.isArray(products)) return false;
+  const { data, error } = await supabase
+    .from('st_shops')
+    .update({ products, updated_at: new Date().toISOString() })
+    .eq('id', shopId)
+    .select('id')
+    .maybeSingle();
+  if (error) {
+    console.error('Failed to sync product inventory to cloud:', error.message);
+    return false;
+  }
+  return Boolean(data?.id);
 }
 
 export async function insertCloudChat(shopId, msg) {
-  if (!supabase || !shopId || !msg) return;
+  if (!supabase || !shopId || !msg) return false;
   const { error } = await supabase.from('st_chats').upsert({
     id: msg.id,
     shop_id: shopId,
@@ -293,8 +313,14 @@ export async function insertCloudChat(shopId, msg) {
     time_label: msg.time || '',
     created_at: msg.sentAt || new Date().toISOString()
   });
-  if (error) console.error('Failed to sync chat message to cloud:', error.message);
+  if (error) {
+    console.error('Failed to sync chat message to cloud:', error.message);
+    return false;
+  }
+  return true;
 }
+
+export const upsertCloudChat = insertCloudChat;
 
 export async function upsertCloudServiceProvider(provider) {
   if (!supabase || !provider?.id || !provider?.ownerAccountId) return;
@@ -321,7 +347,7 @@ export async function upsertCloudServiceBooking(booking) {
 }
 
 export async function upsertCloudOrder(ord) {
-  if (!supabase || !ord) return;
+  if (!supabase || !ord) return false;
   const { error } = await supabase.from('st_orders').upsert({
     id: ord.id,
     tx_code: ord.txCode || ord.id,
@@ -348,11 +374,16 @@ export async function upsertCloudOrder(ord) {
       recipientPhone: ord.recipientPhone || '',
       hidePriceOnReceipt: Boolean(ord.hidePriceOnReceipt),
       giftMessage: ord.giftMessage || '',
-      createdAt: ord.createdAt || ''
+      createdAt: ord.createdAt || '',
+      isTestSimulation: Boolean(ord.isTestSimulation)
     },
     updated_at: new Date().toISOString()
   });
-  if (error) console.error('Failed to sync order to cloud:', error.message);
+  if (error) {
+    console.error('Failed to sync order to cloud:', error.message);
+    return false;
+  }
+  return true;
 }
 
 export async function insertCloudTransaction(txn) {

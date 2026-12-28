@@ -107,6 +107,7 @@ export default function SellerWorkspace({
   onNotifyTyping,
   onMarkChatRead,
   onSendChat,
+  onDeleteChatMessage,
   onPushPaymentRequest,
   orders,
   onAdvanceOrder,
@@ -410,7 +411,8 @@ export default function SellerWorkspace({
       Number(editOriginalPrice || editingPriceProd?.originalPrice || editingPriceProd?.price || 0)
     );
     if (pct > 0 && baseOrig > 0) {
-      const calculatedNewPrice = Math.max(1, Math.round(baseOrig * (1 - pct / 100)));
+      const calculatedNewPrice =
+        Math.max(1, Math.round(baseOrig * (1 - pct / 100) * 100) / 100);
       setEditOriginalPrice(String(baseOrig));
       setEditBasePrice(String(calculatedNewPrice));
       if (editTiersList.length > 0) {
@@ -420,12 +422,12 @@ export default function SellerWorkspace({
             return {
               ...t,
               originalPrice: String(tierOrig),
-              price: String(Math.max(1, Math.round(tierOrig * (1 - pct / 100))))
+              price: String(Math.max(1, Math.round(tierOrig * (1 - pct / 100) * 100) / 100))
             };
           })
         );
       }
-    } else if (!pctRaw && baseOrig > 0) {
+    } else if (baseOrig > 0) {
       setEditBasePrice(String(baseOrig));
       if (editTiersList.length > 0) {
         setEditTiersList((prev) =>
@@ -438,14 +440,37 @@ export default function SellerWorkspace({
     }
   };
 
+  const handleEditBasePriceChange = (priceRaw) => {
+    setEditBasePrice(priceRaw);
+    const original = Number(editOriginalPrice || 0);
+    const price = Number(priceRaw || 0);
+    setEditDiscountPct(original > price && original > 0
+      ? String(Math.round(((original - price) / original) * 10000) / 100)
+      : '');
+    if (editTiersList.length > 0) {
+      setEditTiersList((previous) =>
+        previous.map((tier, index) =>
+          index === 0 ? { ...tier, price: priceRaw } : tier
+        )
+      );
+    }
+  };
+
+  const handleEditOriginalPriceChange = (originalRaw) => {
+    setEditOriginalPrice(originalRaw);
+    const original = Number(originalRaw || 0);
+    const price = Number(editBasePrice || 0);
+    setEditDiscountPct(original > price && original > 0
+      ? String(Math.round(((original - price) / original) * 10000) / 100)
+      : '');
+  };
+
   const handleSavePriceDiscount = (e) => {
     e.preventDefault();
     if (!editingPriceProd || !onUpdateProduct) return;
 
     const newBase = Math.max(1, Number(editBasePrice || editingPriceProd.price || 0));
     const origNum = Number(editOriginalPrice || 0);
-    const hasValidDiscount = origNum > newBase;
-
     const updatedTiers = editTiersList.map((t, idx) => {
       const tPrice =
         idx === 0 && editTiersList.length <= 1 ? newBase : Math.max(1, Number(t.price || 0));
@@ -458,8 +483,9 @@ export default function SellerWorkspace({
     });
 
     const effectiveFirstPrice = updatedTiers[0]?.price || newBase;
+    const hasValidDiscount = origNum > effectiveFirstPrice;
     const computedPct = hasValidDiscount
-      ? Math.round(((origNum - effectiveFirstPrice) / origNum) * 100)
+      ? Math.round(((origNum - effectiveFirstPrice) / origNum) * 10000) / 100
       : 0;
     const finalBadge = computedPct > 0 ? `SAVE ${computedPct}%` : '';
 
@@ -1109,6 +1135,38 @@ export default function SellerWorkspace({
         <span className="text-[11px] font-bold text-[#4d8c32] px-2">
           First 30 Days Free Trial Active
         </span>
+      </div>
+
+      {shop && sellerAccount && (
+        <div className="flex justify-end rounded-xl bg-[#4d8c32] px-3 py-2">
+          <VoiceCallControl
+            threadId={currentThreadId}
+            selfId={sellerAccount.id}
+            peerId={currentBuyerId}
+            peerName={
+              chatThreadList.find((thread) => thread.id === currentThreadId)?.title || 'Buyer'
+            }
+            selfName={sellerAccount.displayName || shop.name}
+          />
+        </div>
+      )}
+      <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
+        {shop && sellerAccount && chatThreadList
+          .filter((thread) => thread.id.includes('::') && thread.id !== currentThreadId)
+          .map((thread) => {
+            const buyerId = thread.id.split('::')[1];
+            return (
+              <VoiceCallControl
+                key={thread.id}
+                threadId={thread.id}
+                selfId={sellerAccount.id}
+                peerId={buyerId}
+                peerName={thread.title}
+                selfName={sellerAccount.displayName || shop.name}
+                listenOnly
+              />
+            );
+          })}
       </div>
 
       {tab === 'services' && (
@@ -2642,8 +2700,10 @@ export default function SellerWorkspace({
                     </label>
                     <input
                       type="number"
+                      min="0"
+                      step="0.01"
                       value={editOriginalPrice}
-                      onChange={(e) => setEditOriginalPrice(e.target.value)}
+                      onChange={(e) => handleEditOriginalPriceChange(e.target.value)}
                       className="w-full px-2.5 py-2 border rounded-xl font-bold"
                     />
                   </div>
@@ -2655,6 +2715,7 @@ export default function SellerWorkspace({
                       type="number"
                       min="0"
                       max="95"
+                      step="0.01"
                       value={editDiscountPct}
                       onChange={(e) => handleEditPctChange(e.target.value)}
                       className="w-full px-2.5 py-2 border border-amber-400 rounded-xl font-extrabold"
@@ -2667,8 +2728,10 @@ export default function SellerWorkspace({
                     <input
                       required
                       type="number"
+                      min="0"
+                      step="0.01"
                       value={editBasePrice}
-                      onChange={(e) => setEditBasePrice(e.target.value)}
+                      onChange={(e) => handleEditBasePriceChange(e.target.value)}
                       className="w-full px-2.5 py-2 border-2 border-emerald-500 rounded-xl font-extrabold"
                     />
                   </div>
@@ -2917,17 +2980,6 @@ export default function SellerWorkspace({
               </div>
 
               <div className="relative flex items-center gap-2">
-                {currentBuyerId && (
-                  <VoiceCallControl
-                    threadId={currentThreadId}
-                    selfId={sellerAccount?.id}
-                    peerId={currentBuyerId}
-                    peerName={
-                      shopMessages.find((message) => message.sender === 'buyer')?.senderName ||
-                      'Buyer'
-                    }
-                  />
-                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -3140,6 +3192,20 @@ export default function SellerWorkspace({
                           {m.read && <span>Read</span>}
                         </span>
                       )}
+                      {m.sender === 'seller' &&
+                        m.type !== 'deleted' &&
+                        (!m.read ||
+                          (m.readAt &&
+                            Date.now() - new Date(m.readAt).getTime() < 10 * 60 * 1000)) && (
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteChatMessage?.(currentThreadId, m.id)}
+                            className="ml-1 underline font-bold"
+                            title="Delete for everyone"
+                          >
+                            Delete
+                          </button>
+                        )}
                     </div>
                   </div>
                 ))
@@ -3418,6 +3484,26 @@ export default function SellerWorkspace({
                     <strong>Location:</strong> {ord.deliveryLocation} • <strong>Phone:</strong>{' '}
                     {ord.arrivalPhone}
                   </div>
+                  {ord.deliveryNote && (
+                    <div className="text-slate-700">
+                      <strong>Delivery instructions:</strong> {ord.deliveryNote}
+                    </div>
+                  )}
+                  {Number.isFinite(
+                    Number(ord.deliveryCoordinates?.latitude ?? ord.deliveryCoordinates?.lat)
+                  ) &&
+                    Number.isFinite(
+                      Number(ord.deliveryCoordinates?.longitude ?? ord.deliveryCoordinates?.lng)
+                    ) && (
+                      <a
+                        href={`https://www.google.com/maps?q=${ord.deliveryCoordinates.latitude ?? ord.deliveryCoordinates.lat},${ord.deliveryCoordinates.longitude ?? ord.deliveryCoordinates.lng}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex text-[#356e24] font-bold underline"
+                      >
+                        Open delivery pin in Maps
+                      </a>
+                    )}
                   {Array.isArray(ord.items) && ord.items.length > 0 && (
                     <div className="text-slate-700">
                       <strong>Items:</strong>{' '}

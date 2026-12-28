@@ -10,7 +10,9 @@ export default function VoiceCallControl({
   threadId,
   selfId,
   peerId,
-  peerName = 'Contact'
+  peerName = 'Contact',
+  selfName = '',
+  listenOnly = false
 }) {
   const [callState, setCallState] = useState('idle');
   const [muted, setMuted] = useState(false);
@@ -125,7 +127,7 @@ export default function VoiceCallControl({
         callId,
         fromId: selfId,
         toId: peerId,
-        fromName: 'Smart Trolley contact',
+        fromName: selfName || 'Smart Trolley contact',
         offer: connection.localDescription
       });
     } catch (error) {
@@ -202,11 +204,15 @@ export default function VoiceCallControl({
           pendingInviteRef.current = payload;
           setIncomingCall(payload);
           setCallState('incoming');
-          setStatus(`Incoming voice call from ${peerName}`);
+          setStatus(`Incoming voice call from ${payload.fromName || peerName}`);
           return;
         }
         const activeCall = activeCallRef.current;
-        if (!activeCall || payload.callId !== activeCall.callId) return;
+        if (
+          !activeCall ||
+          payload.callId !== activeCall.callId ||
+          payload.fromId !== activeCall.peerId
+        ) return;
 
         if (payload.type === 'answer' && peerConnectionRef.current) {
           await peerConnectionRef.current.setRemoteDescription(
@@ -283,17 +289,19 @@ export default function VoiceCallControl({
           </button>
         </>
       ) : (
-        <button
-          type="button"
-          onClick={() => void startCall()}
-          disabled={!peerId || !supabase}
-          aria-label={`Voice call ${peerName}`}
-          title={supabase ? `Voice call ${peerName}` : 'Voice call requires Supabase realtime'}
-          className="px-3 py-1.5 rounded-full bg-white text-[#4d8c32] text-[10px] font-extrabold flex items-center gap-1 disabled:opacity-50"
-        >
-          <Phone className="w-3.5 h-3.5" />
-          Voice call
-        </button>
+        listenOnly ? null : (
+          <button
+            type="button"
+            onClick={() => void startCall()}
+            disabled={!peerId || !supabase}
+            aria-label={`Voice call ${peerName}`}
+            title={supabase ? `Voice call ${peerName}` : 'Voice call requires Supabase realtime'}
+            className="px-3 py-1.5 rounded-full bg-white text-[#4d8c32] text-[10px] font-extrabold flex items-center gap-1 disabled:opacity-50"
+          >
+            <Phone className="w-3.5 h-3.5" />
+            Voice call
+          </button>
+        )
       )}
       {status && callState === 'idle' && (
         <span
