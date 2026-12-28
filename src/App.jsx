@@ -84,6 +84,7 @@ export default function App() {
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [completionBanner, setCompletionBanner] = useState('');
+  const completionReturnRef = useRef(null);
 
   const [shops, setShops] = useState([]);
   const [services, setServices] = useState([]);
@@ -591,11 +592,23 @@ export default function App() {
   };
 
   const triggerSuccessRedirect = (label, returnHomeFn) => {
+    completionReturnRef.current = returnHomeFn;
     setCompletionBanner(label || 'Completed Successfully');
-    setTimeout(() => {
-      setCompletionBanner('');
-      if (typeof returnHomeFn === 'function') returnHomeFn();
-    }, 3000);
+  };
+
+  const dismissSuccess = (goBack = false) => {
+    setCompletionBanner('');
+    const returnAction = completionReturnRef.current;
+    completionReturnRef.current = null;
+    if (!goBack) return;
+    if (typeof returnAction === 'function') {
+      returnAction();
+      return;
+    }
+    setChatNavigationTarget({
+      tab: isShopWeb ? 'studio' : 'market',
+      nonce: Date.now()
+    });
   };
 
   useEffect(() => {
@@ -941,7 +954,37 @@ export default function App() {
           ? `TEST ONLY: simulated refund ${formatKES(refundAmount)} to ${updatedBuyer.displayName}. No money moved. Ref: ${refundTxn.txCode}`
           : `Refunded ${formatKES(refundAmount)} to ${updatedBuyer.displayName}’s wallet. Ref: ${refundTxn.txCode}`
       );
+      triggerSuccessRedirect(
+        WALLET_SIMULATION_MODE
+          ? `TEST ONLY: refund simulation successful for ${formatKES(refundAmount)}. No money moved.`
+          : `Refund successful for ${formatKES(refundAmount)}.`
+      );
       return;
+    }
+
+    const updatedOrderTarget = orders.find((order) => order.id === orderId);
+    if (!updatedOrderTarget) {
+      notify('Order update failed: order could not be found.');
+      return;
+    }
+
+    if (nextStatus === 'IN_TRANSIT' && details && updatedOrderTarget.buyerId) {
+      const dispatchMessage = [
+        `Delivery dispatched for order ${updatedOrderTarget.id}.`,
+        `Rider: ${details.riderName || 'Not provided'}`,
+        `Rider phone: ${details.riderPhone || 'Not provided'}`,
+        `Vehicle / plate: ${details.riderPlate || 'Not provided'}`
+      ].join('\n');
+      handleSendChat(
+        buildPrivateThreadKey(updatedOrderTarget.shopId, updatedOrderTarget.buyerId),
+        'seller',
+        { type: 'rider_dispatch_notice', orderId, text: dispatchMessage }
+      );
+      triggerSuccessRedirect(
+        `Dispatch successful. The buyer has been notified in chat for order ${orderId}.`
+      );
+    } else {
+      triggerSuccessRedirect(`Order update successful: ${nextStatus.replace(/_/g, ' ')}.`);
     }
 
     setOrders((prev) =>
@@ -963,7 +1006,7 @@ export default function App() {
               ? `TEST ONLY: simulated release of ${formatKES(o.sellerNetPayout)} to ${o.shopName}. No money moved. Ref: ${relTxn.txCode}`
               : `Funds Released to ${o.shopName}! Ref: ${relTxn.txCode}`
           );
-        } else {
+        } else if (nextStatus !== 'IN_TRANSIT') {
           notify(`Order updated to ${nextStatus.replace(/_/g, ' ')}.`);
         }
         const updatedOrd = {
@@ -1430,8 +1473,8 @@ export default function App() {
       amountKes: simulatedAmount,
       paymentMethod: 'TEST SIMULATION — no M-Pesa payment'
     });
-    notify(
-      `TEST ONLY: added ${formatKES(simulatedAmount)} to the simulated wallet. Ref: ${testTopUp.txCode}. No money moved.`
+    triggerSuccessRedirect(
+      `TEST ONLY: adding ${formatKES(simulatedAmount)} to your test wallet was successful. Ref: ${testTopUp.txCode}. No real money moved.`
     );
     return true;
   };
@@ -1696,10 +1739,10 @@ export default function App() {
         )} from your Smart Trolley Wallet.`
       });
       setCheckoutModal(null);
-      notify(
+      triggerSuccessRedirect(
         WALLET_SIMULATION_MODE
-          ? `TEST ONLY: order ${orderId} simulated for ${formatKES(buyerPaidTotal)}. No money moved.`
-          : `Order ${orderId} placed. ${formatKES(buyerPaidTotal)} paid from your wallet.`
+          ? `TEST ONLY: purchase simulation successful. Order ${orderId} for ${formatKES(buyerPaidTotal)}. No real money moved.`
+          : `Purchase successful. Order ${orderId}; ${formatKES(buyerPaidTotal)} paid from your wallet.`
       );
       return true;
     } finally {
@@ -1771,11 +1814,28 @@ export default function App() {
 
       {completionBanner && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border border-[#4d8c32]/30 space-y-3">
+          <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl border border-[#4d8c32]/30 space-y-4">
             <div className="w-16 h-16 rounded-full bg-[#edf5e6] text-[#4d8c32] mx-auto flex items-center justify-center">
               <CheckCircle2 className="w-10 h-10" />
             </div>
-            <div className="text-base font-extrabold text-[#254a1c]">{completionBanner}</div>
+            <div className="text-xl font-extrabold text-[#254a1c]">Successful</div>
+            <div className="text-sm font-bold text-slate-700 whitespace-pre-line">{completionBanner}</div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => dismissSuccess(true)}
+                className="px-4 py-2 rounded-xl bg-[#4d8c32] text-white text-xs font-extrabold"
+              >
+                Go back
+              </button>
+              <button
+                type="button"
+                onClick={() => dismissSuccess(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold"
+              >
+                Stay here
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1868,7 +1928,9 @@ export default function App() {
               amountKes: amount,
               paymentMethod: 'TEST SIMULATION — no M-Pesa payout'
             });
-            notify(`TEST ONLY: simulated payout of ${formatKES(amount)}. No M-Pesa transfer was sent. Ref: ${wdTxn.txCode}`);
+            triggerSuccessRedirect(
+              `TEST ONLY: simulated payout of ${formatKES(amount)} was successful. No M-Pesa transfer was sent. Ref: ${wdTxn.txCode}`
+            );
           }}
           onTriggerSuccessRedirect={triggerSuccessRedirect}
         />
@@ -1956,7 +2018,9 @@ export default function App() {
               amountKes: amount,
               paymentMethod: 'TEST SIMULATION — no M-Pesa payout'
             });
-            notify(`TEST ONLY: simulated wallet withdrawal of ${formatKES(amount)}. No payout was sent. Ref: ${wdTxn.txCode}`);
+            triggerSuccessRedirect(
+              `TEST ONLY: simulated withdrawal of ${formatKES(amount)} was successful. No payout was sent. Ref: ${wdTxn.txCode}`
+            );
           }}
           onOpenCheckout={(payload) => {
             if (!WALLET_ACTIONS_ENABLED) {
@@ -1972,7 +2036,9 @@ export default function App() {
               savedBooking
             ]);
             void upsertCloudServiceBooking(savedBooking);
-            notify(`Booking ${booking.bookingCode} sent to ${booking.providerName}.`);
+            triggerSuccessRedirect(
+              `Booking successful. ${booking.bookingCode} was sent to ${booking.providerName}.`
+            );
           }}
           onAdvanceOrder={handleAdvanceOrder}
           onRateShop={(ordId, rating) => {
@@ -1984,7 +2050,7 @@ export default function App() {
                 return updated;
               })
             );
-            notify('Thanks for rating this shop!');
+            triggerSuccessRedirect('Your shop rating was submitted successfully. Thank you!');
           }}
           notify={notify}
         />

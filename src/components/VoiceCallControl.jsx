@@ -59,7 +59,10 @@ export default function VoiceCallControl({
 
   const createPeerConnection = useCallback((callId, recipientId) => {
     const connection = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' }
+      ]
     });
     peerConnectionRef.current = connection;
     connection.onicecandidate = ({ candidate }) => {
@@ -293,7 +296,13 @@ export default function VoiceCallControl({
         </button>
       )}
       {status && callState === 'idle' && (
-        <span className="sr-only" role="status">{status}</span>
+        <span
+          className="text-[10px] font-semibold text-white"
+          role="status"
+          aria-live="polite"
+        >
+          {status}
+        </span>
       )}
     </div>
   );

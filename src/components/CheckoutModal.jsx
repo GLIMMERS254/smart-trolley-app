@@ -51,6 +51,7 @@ export default function CheckoutModal({
   const [deliveryMode, setDeliveryMode] = useState('SELLER_DISPATCH');
   const [walletPinInput, setWalletPinInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [isPinningLocation, setIsPinningLocation] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -316,22 +317,58 @@ export default function CheckoutModal({
                 />
                 <button
                   type="button"
+                  disabled={isPinningLocation}
                   onClick={() => {
                     if (!navigator.geolocation) {
                       setErrorMsg('Location pinning is not supported by this browser.');
                       return;
                     }
+                    setIsPinningLocation(true);
                     navigator.geolocation.getCurrentPosition(
-                      ({ coords }) => {
-                        const pinned = {
-                          latitude: coords.latitude,
-                          longitude: coords.longitude
-                        };
-                        setDeliveryCoordinates(pinned);
-                        setLocation(
-                          `Pinned location (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)})`
-                        );
-                        setErrorMsg('');
+                      async ({ coords }) => {
+                        try {
+                          const pinned = {
+                            latitude: coords.latitude,
+                            longitude: coords.longitude
+                          };
+                          setDeliveryCoordinates(pinned);
+                          const response = await fetch(
+                            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${coords.latitude}&lon=${coords.longitude}`
+                          );
+                          if (!response.ok) {
+                            throw new Error('Address lookup failed.');
+                          }
+                          const result = await response.json();
+                          const address = result?.address || {};
+                          const area =
+                            address.neighbourhood ||
+                            address.suburb ||
+                            address.village ||
+                            address.hamlet ||
+                            address.residential ||
+                            address.road;
+                          const town =
+                            address.city ||
+                            address.town ||
+                            address.county ||
+                            address.state;
+                          const readableLocation = [...new Set([area, town].filter(Boolean))]
+                            .slice(0, 2)
+                            .join(', ');
+                          setLocation(
+                            readableLocation ||
+                              result?.display_name?.split(',').slice(0, 3).join(', ') ||
+                              'Pinned delivery location'
+                          );
+                          setErrorMsg('');
+                        } catch {
+                          setLocation('Pinned delivery location');
+                          setErrorMsg(
+                            'Your map pin is saved, but we could not find its street address. Add a nearby estate or landmark.'
+                          );
+                        } finally {
+                          setIsPinningLocation(false);
+                        }
                       },
                       (error) => {
                         setErrorMsg(
@@ -339,14 +376,15 @@ export default function CheckoutModal({
                             ? 'Allow location access in your browser to pin this delivery address.'
                             : 'Could not get your location. Enter the estate or town manually.'
                         );
+                        setIsPinningLocation(false);
                       },
                       { enableHighAccuracy: true, timeout: 10000 }
                     );
                   }}
-                  className="mt-1 px-2.5 py-1.5 rounded-lg bg-[#edf5e6] text-[#254a1c] border border-[#4d8c32]/30 text-[10px] font-extrabold"
+                  className="mt-1 px-2.5 py-1.5 rounded-lg bg-[#edf5e6] text-[#254a1c] border border-[#4d8c32]/30 text-[10px] font-extrabold disabled:opacity-60"
                 >
                   <MapPin className="inline w-3 h-3 mr-1" />
-                  Pin current location
+                  {isPinningLocation ? 'Finding address…' : 'Pin current location'}
                 </button>
                 {deliveryCoordinates && (
                   <a
