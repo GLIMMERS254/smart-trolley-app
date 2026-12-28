@@ -128,6 +128,8 @@ export default function App() {
   const initialChatSyncDoneRef = useRef(false);
   const seenOrderIdsRef = useRef(new Set());
   const initialOrderSyncDoneRef = useRef(false);
+  const seenReceiptIdsRef = useRef(new Set());
+  const initialReceiptSyncDoneRef = useRef(false);
   const orderSyncAccountRef = useRef('');
   const realtimeChannelRef = useRef(null);
   const processedRefundsRef = useRef(new Set());
@@ -245,18 +247,22 @@ export default function App() {
       latest.type === 'order_paid_notice' ||
       latest.type === 'order_cancelled_notice' ||
       latest.type === 'rider_dispatch_notice';
-    const targetTab = isOrderNotice ? 'orders' : 'inbox';
+    const targetTab = isOrderNotice || latest.type === 'receipt_notice' ? 'orders' : 'inbox';
 
     const alertTitle = isShopWeb
       ? latest.type === 'order_paid_notice'
         ? `Order Paid — ${senderLabel}`
         : latest.type === 'order_cancelled_notice'
         ? `Order Cancelled — ${senderLabel}`
+        : latest.type === 'receipt_notice'
+        ? `Receipt Ready — ${senderLabel}`
         : latest.type === 'media_attachment'
         ? `Photo from ${senderLabel}`
         : `Message from ${senderLabel}`
       : latest.type === 'order_cancelled_notice'
       ? `Order Cancelled — ${senderLabel}`
+      : latest.type === 'receipt_notice'
+      ? `Receipt Ready — ${senderLabel}`
       : latest.type === 'payment_link'
       ? `Discount / Payment Link from ${senderLabel}`
       : latest.type === 'rider_dispatch_notice'
@@ -308,6 +314,8 @@ export default function App() {
     orderSyncAccountRef.current = currentAccountId;
     seenOrderIdsRef.current.clear();
     initialOrderSyncDoneRef.current = false;
+    seenReceiptIdsRef.current.clear();
+    initialReceiptSyncDoneRef.current = false;
   }, [currentAccountId]);
 
   useEffect(() => {
@@ -465,6 +473,35 @@ export default function App() {
               },
               latestOrder.shopName,
               latestOrder.shopId
+            );
+          }
+        }
+        const buyerOrders = !isShopWeb && currentAccountId
+          ? cloud.orders.filter((order) => order.buyerId === currentAccountId)
+          : [];
+        const issuedReceipts = buyerOrders.filter((order) => order.receiptIssuedAt && order.receiptId);
+        if (!initialReceiptSyncDoneRef.current) {
+          issuedReceipts.forEach((order) => seenReceiptIdsRef.current.add(order.id));
+          initialReceiptSyncDoneRef.current = true;
+        } else {
+          const newlyIssuedReceipts = issuedReceipts.filter(
+            (order) => !seenReceiptIdsRef.current.has(order.id)
+          );
+          newlyIssuedReceipts.forEach((order) => seenReceiptIdsRef.current.add(order.id));
+          const latestReceipt = newlyIssuedReceipts[newlyIssuedReceipts.length - 1];
+          if (latestReceipt) {
+            triggerIncomingAlert(
+              {
+                id: `receipt-${latestReceipt.id}`,
+                type: 'receipt_notice',
+                orderId: latestReceipt.id,
+                shopId: latestReceipt.shopId,
+                senderName: latestReceipt.shopName,
+                text: `Your electronic receipt ${latestReceipt.receiptId} is ready. Open Orders to view the order and receipt details.`,
+                time: latestReceipt.receiptIssuedAt
+              },
+              latestReceipt.shopName,
+              latestReceipt.shopId
             );
           }
         }
@@ -942,42 +979,40 @@ export default function App() {
     return true;
   };
 
-  const handleSendOrderReceiptFromAlert = (orderId) => {
+  const handleIssueOrderReceipt = async (orderId) => {
     const order = orders.find((item) => item.id === orderId);
-    if (!order?.buyerId || !ownedSellerShop || order.shopId !== ownedSellerShop.id) {
+    if (
+      !order?.buyerId ||
+      !ownedSellerShop ||
+      order.shopId !== ownedSellerShop.id
+    ) {
       notify('Receipt unavailable: this order is not linked to your shop and a buyer account.');
-      return;
+      return false;
     }
-    const itemLines = (order.items || []).map(
-      (item) => `${Number(item.qty || 1)} x ${item.name} — ${formatKES(item.lineTotal || item.price || 0)}`
+    if (order.receiptIssuedAt && order.receiptId) {
+      notify(`Receipt ${order.receiptId} has already been issued.`);
+      return false;
+    }
+    const updatedOrder = {
+      ...order,
+      receiptId: order.txCode || order.id,
+      receiptIssuedAt: new Date().toISOString()
+    };
+    const synced = await upsertCloudOrder(updatedOrder);
+    if (isSupabaseConfigured && !synced) {
+      notify('Receipt was not issued because the order could not be updated in Supabase.');
+      return false;
+    }
+    setOrders((previous) =>
+      previous.map((item) => item.id === orderId ? updatedOrder : item)
     );
-    const receiptId = order.txCode || order.id;
-    handleSendChat(`${order.shopId}::${order.buyerId}`, 'seller', {
-      type: 'receipt',
-      receiptId,
-      receiptData: {
-        orderId: order.id,
-        buyerName: order.buyerName || 'Customer',
-        amount: Number(order.buyerPaidTotal || 0),
-        paymentMethod: order.paymentMethod || '',
-        issuedAt: new Date().toISOString()
-      },
-      text: [
-        'SMART TROLLEY • ELECTRONIC ORDER RECEIPT',
-        `Receipt / Order: ${receiptId}`,
-        `Seller: ${order.shopName || ownedSellerShop.name}`,
-        `Buyer: ${order.buyerName || 'Customer'}`,
-        ...(itemLines.length ? itemLines : ['Order items are available in the order details.']),
-        `Order total: ${formatKES(order.buyerPaidTotal)}`,
-        `Payment method: ${order.paymentMethod || 'Not specified'}`,
-        `Order status: ${String(order.status || '').replace(/_/g, ' ')}`,
-        ...(order.isTestSimulation ? ['TEST ONLY — no real payment was made.'] : []),
-        `Issued: ${new Date().toLocaleString()}`,
-        'Order record only; not a tax invoice or independent payment-provider confirmation.'
-      ].join('\n')
-    });
     setLiveAlertPopup(null);
-    notify(`Electronic receipt ${receiptId} sent to the buyer.`);
+    notify(
+      isSupabaseConfigured
+        ? `Receipt ${updatedOrder.receiptId} issued. The buyer will see it in Orders and receive a notification.`
+        : `Receipt ${updatedOrder.receiptId} saved locally; the buyer cannot receive it on another device without Supabase.`
+    );
+    return true;
   };
 
   const handleAdvanceOrder = (orderId, nextStatus, details = null) => {
@@ -1990,11 +2025,11 @@ export default function App() {
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation();
-                      handleSendOrderReceiptFromAlert(liveAlertPopup.orderId);
+                      void handleIssueOrderReceipt(liveAlertPopup.orderId);
                     }}
                     className="mt-2 rounded-lg bg-white px-3 py-1.5 text-[10px] font-extrabold text-[#254a1c]"
                   >
-                    Send electronic receipt
+                    Issue electronic receipt
                   </button>
                 )}
             </div>
@@ -2101,6 +2136,7 @@ export default function App() {
           onDeleteChatMessage={(sid, messageId) =>
             handleDeleteChatMessage(sid, messageId, 'seller')
           }
+          onIssueOrderReceipt={handleIssueOrderReceipt}
           onPushPaymentRequest={handlePushRequest}
           orders={orders.filter((order) => order.shopId === ownedSellerShop?.id)}
           onAdvanceOrder={handleAdvanceOrder}

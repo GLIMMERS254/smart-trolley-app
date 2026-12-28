@@ -108,6 +108,7 @@ export default function SellerWorkspace({
   onMarkChatRead,
   onSendChat,
   onDeleteChatMessage,
+  onIssueOrderReceipt,
   onPushPaymentRequest,
   orders,
   onAdvanceOrder,
@@ -1005,39 +1006,11 @@ export default function SellerWorkspace({
   ).length;
 
   const sendElectronicReceipt = (order) => {
-    if (!order.buyerId || !shop?.id) {
-      onTriggerSuccessRedirect?.('Cannot send receipt: this order has no linked buyer chat.');
+    if (!order.buyerId || !onIssueOrderReceipt) {
+      onTriggerSuccessRedirect?.('Cannot issue receipt: this order is not linked to a buyer account.');
       return;
     }
-    const receiptId = order.txCode || order.id;
-    const itemLines = (order.items || []).map(
-      (item) => `${Number(item.qty || 1)} x ${item.name} — ${formatKES(item.lineTotal || item.price || 0)}`
-    );
-    const receiptText = [
-      'SMART TROLLEY • ELECTRONIC ORDER RECEIPT',
-      `Receipt / Order: ${receiptId}`,
-      `Seller: ${order.shopName || shop.name}`,
-      `Buyer: ${order.buyerName || 'Customer'}`,
-      ...(itemLines.length ? itemLines : ['Order items are available in the order details.']),
-      `Order total: ${formatKES(order.buyerPaidTotal)}`,
-      `Payment method: ${order.paymentMethod || 'Not specified'}`,
-      `Order status: ${String(order.status || '').replace(/_/g, ' ')}`,
-      `Issued: ${new Date().toLocaleString()}`,
-      'Order record only; not a tax invoice or independent payment-provider confirmation.'
-    ].join('\n');
-    onSendChat(`${shop.id}::${order.buyerId}`, {
-      type: 'receipt',
-      receiptId,
-      receiptData: {
-        orderId: order.id,
-        buyerName: order.buyerName || 'Customer',
-        amount: Number(order.buyerPaidTotal || 0),
-        paymentMethod: order.paymentMethod || '',
-        issuedAt: new Date().toISOString()
-      },
-      text: receiptText
-    });
-    onTriggerSuccessRedirect?.(`Electronic order receipt ${receiptId} sent to the buyer.`);
+    void onIssueOrderReceipt(order.id);
   };
 
   const ownedProvider = (services || []).find(
@@ -3559,9 +3532,11 @@ export default function SellerWorkspace({
                   <button
                     type="button"
                     onClick={() => sendElectronicReceipt(ord)}
+                    disabled={Boolean(ord.receiptIssuedAt)}
                     className="px-3 py-2 rounded-xl bg-[#edf5e6] text-[#254a1c] border border-[#4d8c32]/25 text-xs font-extrabold flex items-center gap-1"
                   >
-                    <Receipt className="w-3.5 h-3.5" /> Send e-receipt
+                    <Receipt className="w-3.5 h-3.5" />{' '}
+                    {ord.receiptIssuedAt ? 'Receipt issued' : 'Issue e-receipt'}
                   </button>
                   <span className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-extrabold">
                     {ord.status.replace(/_/g, ' ')}

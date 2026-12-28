@@ -2090,6 +2090,31 @@ export default function BuyerWorkspace({
                           <strong>Instructions:</strong> {ord.deliveryNote}
                         </div>
                       )}
+                      {ord.receiptIssuedAt && (
+                        <details className="mt-2 rounded-xl border border-[#4d8c32]/30 bg-[#edf5e6] p-3">
+                          <summary className="cursor-pointer font-extrabold text-[#254a1c]">
+                            Electronic receipt ready • {ord.receiptId || ord.id}
+                          </summary>
+                          <div className="mt-2 space-y-1 text-[11px] text-[#254a1c]">
+                            <div><strong>Seller:</strong> {ord.shopName}</div>
+                            <div><strong>Order:</strong> {ord.id}</div>
+                            <div><strong>Total:</strong> {formatKES(ord.buyerPaidTotal)}</div>
+                            <div><strong>Payment record:</strong> {ord.paymentMethod || 'Not specified'}</div>
+                            {ord.isTestSimulation && (
+                              <div className="font-extrabold text-amber-900">
+                                TEST ONLY — no real payment was made.
+                              </div>
+                            )}
+                            <div>
+                              <strong>Issued:</strong>{' '}
+                              {new Date(ord.receiptIssuedAt).toLocaleString()}
+                            </div>
+                            <div className="italic">
+                              Order record only; not a tax invoice or independent payment-provider confirmation.
+                            </div>
+                          </div>
+                        </details>
+                      )}
                     </div>
 
                     <span className="px-3 py-1.5 rounded-xl bg-[#edf5e6] text-[#4d8c32] border border-[#4d8c32]/25 font-extrabold">

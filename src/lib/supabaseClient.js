@@ -375,6 +375,8 @@ export async function upsertCloudOrder(ord) {
       hidePriceOnReceipt: Boolean(ord.hidePriceOnReceipt),
       giftMessage: ord.giftMessage || '',
       createdAt: ord.createdAt || '',
+      receiptId: ord.receiptId || '',
+      receiptIssuedAt: ord.receiptIssuedAt || '',
       isTestSimulation: Boolean(ord.isTestSimulation)
     },
     updated_at: new Date().toISOString()
