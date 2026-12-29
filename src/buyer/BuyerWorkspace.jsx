@@ -349,15 +349,27 @@ export default function BuyerWorkspace({
   );
 
   const getCustomerStockLabel = (product) => {
-    const tier = product.stockTier;
-    const qty = Number(product.stock ?? 0);
-    if (tier === 'out' || qty <= 0) {
+    const hasQuantity =
+      product.stock !== null &&
+      product.stock !== undefined &&
+      Number.isFinite(Number(product.stock));
+    const qty = hasQuantity ? Number(product.stock) : null;
+    const tier = hasQuantity
+      ? qty <= 0
+        ? 'out'
+        : qty <= 5
+        ? 'low'
+        : qty < 25
+        ? 'medium'
+        : 'large'
+      : product.stockTier;
+    if (tier === 'out' || (hasQuantity && qty <= 0)) {
       return { text: 'Out of Stock', cls: 'text-rose-600 font-extrabold', out: true };
     }
-    if (tier === 'low' || (qty > 0 && qty <= 5)) {
+    if (tier === 'low') {
       return { text: 'Low Stock — Few Left', cls: 'text-orange-700 font-extrabold', out: false };
     }
-    if (tier === 'medium' || (qty > 5 && qty < 25)) {
+    if (tier === 'medium') {
       return { text: 'Medium Stock', cls: 'text-amber-700 font-extrabold', out: false };
     }
     return { text: 'In Stock', cls: 'text-[#4d8c32] font-extrabold', out: false };

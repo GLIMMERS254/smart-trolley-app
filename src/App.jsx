@@ -1262,7 +1262,7 @@ export default function App() {
     notify('Product removed.');
   };
 
-  const handleAdjustStock = (prodId, delta) => {
+  const handleAdjustStock = async (prodId, delta) => {
     if (!ownedSellerShop) return;
     const prod = ownedSellerShop.products.find((p) => p.id === prodId);
     if (!prod) return;
@@ -1276,21 +1276,31 @@ export default function App() {
       )
     };
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    upsertCloudShop(updatedShop);
+    const synced = await updateCloudShopProducts(updatedShop.id, updatedShop.products);
+    if (isSupabaseConfigured && !synced) {
+      notify('Stock changed on this device, but cloud sync failed. Buyers on other devices may still see the old stock.');
+      return;
+    }
     notify('Stock updated!');
   };
 
-  const handleSetExactStock = (prodId, exactQty, stockTier) => {
+  const handleSetExactStock = async (prodId, exactQty) => {
     if (!ownedSellerShop) return;
     const target = Math.max(0, Math.floor(Number(exactQty)));
+    const tier =
+      target <= 0 ? 'out' : target <= 5 ? 'low' : target < 25 ? 'medium' : 'large';
     const updatedShop = {
       ...ownedSellerShop,
       products: ownedSellerShop.products.map((p) =>
-        p.id === prodId ? { ...p, stock: target, stockTier: stockTier || p.stockTier } : p
+        p.id === prodId ? { ...p, stock: target, stockTier: tier } : p
       )
     };
     setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    upsertCloudShop(updatedShop);
+    const synced = await updateCloudShopProducts(updatedShop.id, updatedShop.products);
+    if (isSupabaseConfigured && !synced) {
+      notify('Stock changed on this device, but cloud sync failed. Buyers on other devices may still see the old stock.');
+      return;
+    }
     notify('Stock updated!');
   };
 
@@ -1790,7 +1800,6 @@ export default function App() {
         const product = shop.products?.find((item) => item.id === productId);
         if (
           !product ||
-          product.stockTier === 'out' ||
           Number(product.stock || 0) < qty
         ) {
           notify(`Not enough stock is available for ${items.find((item) => item.id === productId)?.name || 'a cart item'}.`);
