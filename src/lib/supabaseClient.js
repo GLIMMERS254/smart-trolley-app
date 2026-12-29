@@ -284,17 +284,15 @@ export async function upsertCloudShop(shop) {
 
 export async function updateCloudShopProducts(shopId, products) {
   if (!supabase || !shopId || !Array.isArray(products)) return false;
-  const { data, error } = await supabase
+  const { count, error } = await supabase
     .from('st_shops')
-    .update({ products, updated_at: new Date().toISOString() })
-    .eq('id', shopId)
-    .select('id')
-    .maybeSingle();
+    .update({ products, updated_at: new Date().toISOString() }, { count: 'exact' })
+    .eq('id', shopId);
   if (error) {
     console.error('Failed to sync product inventory to cloud:', error.message);
     return false;
   }
-  return Boolean(data?.id);
+  return count === 1;
 }
 
 export async function insertCloudChat(shopId, msg) {
