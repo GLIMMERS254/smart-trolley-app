@@ -1,7 +1,12 @@
 // Smart Trolley Kenya Service Worker — Offline Cache + WhatsApp-Style Lock-Screen Wake Notifications
 
-const CACHE_NAME = 'smart-trolley-ke-v2';
-const CORE_ASSETS = ['/', '/manifest.webmanifest', '/favicon-192x192.png'];
+const CACHE_NAME = 'smart-trolley-ke-v3';
+const CORE_ASSETS = [
+  '/',
+  '/manifest.webmanifest',
+  '/smart-trolley-app-icon-192.png',
+  '/smart-trolley-app-icon-512.png'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

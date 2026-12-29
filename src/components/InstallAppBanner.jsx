@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Download, Smartphone, Share, PlusSquare, CheckCircle2, X } from 'lucide-react';
+import { Download, Share, PlusSquare, CheckCircle2, X } from 'lucide-react';
 import BrandLogo from './BrandLogo.jsx';
 
 export default function InstallAppBanner({ apkUrl = '/smart-trolley.apk' }) {
@@ -65,9 +65,7 @@ export default function InstallAppBanner({ apkUrl = '/smart-trolley.apk' }) {
         <div className="bg-emerald-950 text-white border-b border-emerald-800 px-3 sm:px-6 py-2.5">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-emerald-800/80 flex items-center justify-center shrink-0">
-                <Smartphone className="w-4 h-4 text-emerald-300" />
-              </div>
+              <BrandLogo size="sm" className="!w-8 !h-8" />
               <div className="min-w-0 text-xs">
                 <span className="font-extrabold text-emerald-300">
                   Get the Smart Trolley App
@@ -163,14 +161,20 @@ export default function InstallAppBanner({ apkUrl = '/smart-trolley.apk' }) {
                 </div>
 
                 {apkUrl && (
-                  <a
-                    href={apkUrl}
-                    download="Smart-Trolley-Kenya.apk"
-                    className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-2"
-                  >
-                    <Download className="w-4 h-4" />
-                    Direct Android APK Download (.apk)
-                  </a>
+                  <>
+                    <a
+                      href={apkUrl}
+                      download="Smart-Trolley-Kenya.apk"
+                      className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-2"
+                    >
+                      <Download className="w-4 h-4" />
+                      Direct Android APK Download (.apk)
+                    </a>
+                    <p className="text-[10px] text-slate-500 text-center">
+                      The updated logo appears in browser-installed apps. The direct APK needs a signed
+                      app update before its installed icon can change.
+                    </p>
+                  </>
                 )}
               </div>
             )}
