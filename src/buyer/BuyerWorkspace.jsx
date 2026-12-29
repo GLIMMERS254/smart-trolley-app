@@ -14,6 +14,7 @@ import {
   MapPin,
   Clock,
   Shuffle,
+  Play,
   X,
   Gift,
   Send,
@@ -985,7 +986,7 @@ export default function BuyerWorkspace({
           {[
             ['market', 'Discover Products'],
             ['services', 'Services & Bookings'],
-            ['reels', '▶ Reels'],
+            ['reels', 'Reels'],
             ['cart', `Cart & Bargain (${totalCartCount})`],
             ['inbox', 'Enquiries & Chat'],
             ['orders', `My Orders (${orders.length})`],
@@ -997,12 +998,19 @@ export default function BuyerWorkspace({
               type="button"
               onClick={() => handleSelectTab(id)}
               className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${
-                tab === id
+                tab === id && id !== 'reels'
                   ? 'bg-[#4d8c32] text-white shadow-xs'
+                  : tab === id
+                  ? 'bg-[#edf5e6] text-[#254a1c] shadow-xs'
                   : 'text-[#254a1c] hover:bg-[#edf5e6]'
               }`}
             >
-              {label}
+              {id === 'reels' ? (
+                <span className="flex items-center gap-1.5">
+                  <Play className="w-3.5 h-3.5 text-[#4d8c32]" />
+                  {label}
+                </span>
+              ) : label}
             </button>
           ))}
         </div>
