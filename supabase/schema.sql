@@ -1,5 +1,7 @@
--- Smart Trolley Kenya — Complete Production PostgreSQL Schema
--- Run this in Supabase SQL Editor (https://supabase.com/dashboard -> SQL Editor)
+-- Smart Trolley Kenya initial database setup.
+-- Public shop listings and verified account/shop-owner sync are enabled.
+-- Other cloud tables remain RLS-locked until their owner-scoped policies exist.
+-- Run once in Supabase SQL Editor.
 
 -- 1. Accounts Table (Stores SHA-256 hashed PINs, never plain-text PINs)
 CREATE TABLE IF NOT EXISTS public.st_accounts (
@@ -81,6 +83,29 @@ $$;
 REVOKE ALL ON FUNCTION public.is_shop_owner_for_authenticated_email(TEXT)
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_shop_owner_for_authenticated_email(TEXT)
+  TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.is_authenticated_account(p_account_id TEXT)
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM auth.users AS auth_user
+    JOIN public.st_accounts AS account
+      ON LOWER(account.email) = LOWER(auth_user.email)
+    WHERE auth_user.id = auth.uid()
+      AND auth_user.email_confirmed_at IS NOT NULL
+      AND account.id = p_account_id
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_authenticated_account(TEXT)
+  FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_authenticated_account(TEXT)
   TO authenticated;
 
 -- 3. Live Negotiation Chats & Payment Links Table
@@ -303,6 +328,8 @@ ALTER TABLE public.st_transactions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS st_shops_all ON public.st_shops;
 DROP POLICY IF EXISTS st_shops_public_read ON public.st_shops;
 DROP POLICY IF EXISTS st_shops_owner_inventory_update ON public.st_shops;
+DROP POLICY IF EXISTS st_shops_owner_insert ON public.st_shops;
+DROP POLICY IF EXISTS st_shops_owner_profile_update ON public.st_shops;
 CREATE POLICY st_shops_public_read ON public.st_shops
   FOR SELECT TO anon, authenticated USING (TRUE);
 CREATE POLICY st_shops_owner_inventory_update ON public.st_shops
@@ -319,41 +346,93 @@ GRANT SELECT (
 ) ON TABLE public.st_shops TO anon, authenticated;
 GRANT UPDATE (products, updated_at) ON TABLE public.st_shops TO authenticated;
 
--- Remaining legacy sync policies for non-shop tables.
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_accounts_all') THEN
-    CREATE POLICY st_accounts_all ON public.st_accounts FOR ALL USING (true) WITH CHECK (true);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_chats_all') THEN
-    CREATE POLICY st_chats_all ON public.st_chats FOR ALL USING (true) WITH CHECK (true);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_chat_control_read') THEN
-    CREATE POLICY st_chat_control_read ON public.st_chat_control FOR SELECT USING (true);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_services_all') THEN
-    CREATE POLICY st_services_all ON public.st_services FOR ALL USING (true) WITH CHECK (true);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_service_bookings_all') THEN
-    CREATE POLICY st_service_bookings_all ON public.st_service_bookings FOR ALL USING (true) WITH CHECK (true);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_orders_all') THEN
-    CREATE POLICY st_orders_all ON public.st_orders FOR ALL USING (true) WITH CHECK (true);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'st_transactions_all') THEN
-    CREATE POLICY st_transactions_all ON public.st_transactions FOR ALL USING (true) WITH CHECK (true);
-  END IF;
-END $$;
+-- The browser can sync only an account whose email is the verified Supabase
+-- Auth email. Financial balances are excluded from write privileges.
+REVOKE ALL ON TABLE public.st_accounts FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.st_accounts TO authenticated;
+GRANT INSERT (
+  id, email, role, business_type, display_name, phone, location, category,
+  description, avatar, doc_type, doc_front, doc_back, kyc_verified,
+  kyc_scan_result, pin, wallet_pin, buyer_preferences, created_at, updated_at
+) ON TABLE public.st_accounts TO authenticated;
+GRANT UPDATE (
+  email, role, business_type, display_name, phone, location, category,
+  description, avatar, doc_type, doc_front, doc_back, kyc_verified,
+  kyc_scan_result, pin, wallet_pin, buyer_preferences, updated_at
+) ON TABLE public.st_accounts TO authenticated;
+DROP POLICY IF EXISTS st_accounts_all ON public.st_accounts;
+DROP POLICY IF EXISTS st_accounts_self_select ON public.st_accounts;
+DROP POLICY IF EXISTS st_accounts_self_insert ON public.st_accounts;
+DROP POLICY IF EXISTS st_accounts_self_update ON public.st_accounts;
+CREATE POLICY st_accounts_self_select ON public.st_accounts
+  FOR SELECT TO authenticated
+  USING (public.is_authenticated_account(id));
+CREATE POLICY st_accounts_self_insert ON public.st_accounts
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    LOWER(email) = LOWER(auth.jwt() ->> 'email')
+    AND auth.uid() IS NOT NULL
+  );
+CREATE POLICY st_accounts_self_update ON public.st_accounts
+  FOR UPDATE TO authenticated
+  USING (public.is_authenticated_account(id))
+  WITH CHECK (
+    public.is_authenticated_account(id)
+    AND LOWER(email) = LOWER(auth.jwt() ->> 'email')
+  );
+
+-- Shop listings are public; only verified owners may create or edit their shop.
+-- Inventory updates additionally have column-level grants in the block above.
+GRANT INSERT (
+  id, owner_account_id, name, area, pinned_address, latitude, longitude,
+  category, description, avatar, kyc_verified, schedule_mode, open_days,
+  opens_at, closes_at, temp_closed_active, closed_note, is_open,
+  delivery_cost_bearer, delivery_fee_kes, rating, review_count, products,
+  created_at, updated_at
+) ON TABLE public.st_shops TO authenticated;
+GRANT UPDATE (
+  name, area, pinned_address, latitude, longitude, category, description,
+  avatar, kyc_verified, schedule_mode, open_days, opens_at, closes_at,
+  temp_closed_active, closed_note, is_open, delivery_cost_bearer,
+  delivery_fee_kes, rating, review_count, products, updated_at
+) ON TABLE public.st_shops TO authenticated;
+CREATE POLICY st_shops_owner_insert ON public.st_shops
+  FOR INSERT TO authenticated
+  WITH CHECK (public.is_shop_owner_for_authenticated_email(owner_account_id));
+CREATE POLICY st_shops_owner_profile_update ON public.st_shops
+  FOR UPDATE TO authenticated
+  USING (public.is_shop_owner_for_authenticated_email(owner_account_id))
+  WITH CHECK (public.is_shop_owner_for_authenticated_email(owner_account_id));
+
+-- Keep unconfigured cloud modules closed until their owner-scoped policies are
+-- installed. Table creation does not grant browser access.
+REVOKE ALL ON TABLE public.st_chats, public.st_chat_control,
+  public.st_services, public.st_service_bookings, public.st_orders,
+  public.st_transactions, public.st_wallet_topups
+  FROM PUBLIC, anon, authenticated;
 
 -- Enable Supabase Realtime on all 5 tables
-ALTER PUBLICATION supabase_realtime ADD TABLE
-  public.st_accounts,
-  public.st_shops,
-  public.st_chats,
-  public.st_services,
-  public.st_service_bookings,
-  public.st_orders,
-  public.st_transactions;
+DO $$
+DECLARE
+  target_table TEXT;
+BEGIN
+  FOREACH target_table IN ARRAY ARRAY[
+    'st_accounts', 'st_shops', 'st_chats', 'st_services',
+    'st_service_bookings', 'st_orders', 'st_transactions'
+  ] LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = target_table
+    ) THEN
+      EXECUTE format(
+        'ALTER PUBLICATION supabase_realtime ADD TABLE public.%I',
+        target_table
+      );
+    END IF;
+  END LOOP;
+END $$;
 
 -- Full message payloads retain receipt images, offer metadata, and read state.
 ALTER TABLE public.st_chats

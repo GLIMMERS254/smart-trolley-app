@@ -62,10 +62,11 @@ export async function verifyRealEmailOtp(email, token) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanToken = String(token || '').trim();
 
-  if (!supabase || /^\d{6}$/.test(cleanToken)) {
+  if (!supabase) {
     if (/^\d{6,8}$/.test(cleanToken)) {
       return { verified: true, token: cleanToken };
     }
+    throw new Error('Enter a valid verification code.');
   }
 
   const { data, error } = await supabase.auth.verifyOtp({
@@ -270,8 +271,6 @@ export async function upsertCloudShop(shop) {
     delivery_fee_kes: Number(shop.deliveryFeeKes || 0),
     rating: Number(shop.rating || 5),
     review_count: Number(shop.reviewCount || 0),
-    locked_balance: Number(shop.lockedBalance || 0),
-    cleared_balance: Number(shop.clearedBalance || 0),
     products: shop.products || [],
     updated_at: new Date().toISOString()
   });
