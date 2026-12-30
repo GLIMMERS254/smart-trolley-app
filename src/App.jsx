@@ -1175,6 +1175,22 @@ export default function App() {
       ? shops.find((s) => s.ownerAccountId === currentAccount.id) || null
       : null;
 
+  const saveSellerProducts = async (updatedShop) => {
+    const synced = await updateCloudShopProducts(
+      updatedShop.id,
+      updatedShop.products,
+      currentAccount?.email
+    );
+    if (!synced) {
+      notify(
+        'Product changes were not saved. Sign in with the seller account using a real Supabase email code, and apply the seller inventory migration in Supabase.'
+      );
+      return false;
+    }
+    setShops((prev) => prev.map((s) => (s.id === updatedShop.id ? updatedShop : s)));
+    return true;
+  };
+
   const enrichedShopsForBuyer = shops.map((s) => {
     if (s.ownerPhone) return s;
     const ownerAcc = accounts.find((a) => a.id === s.ownerAccountId);
@@ -1215,18 +1231,18 @@ export default function App() {
     notify('Shop profile saved!');
   };
 
-  const handleAddProduct = (prod) => {
+  const handleAddProduct = async (prod) => {
     if (!ownedSellerShop) return;
     const updatedShop = {
       ...ownedSellerShop,
       products: [{ id: `prod-${Date.now()}`, ...prod }, ...ownedSellerShop.products]
     };
-    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    upsertCloudShop(updatedShop);
+    if (!(await saveSellerProducts(updatedShop))) return;
     triggerSuccessRedirect(`"${prod.name}" published live!`);
+    return true;
   };
 
-  const handleUpdateProduct = (prodId, patch) => {
+  const handleUpdateProduct = async (prodId, patch) => {
     if (!ownedSellerShop) return;
     const updatedShop = {
       ...ownedSellerShop,
@@ -1234,32 +1250,32 @@ export default function App() {
         p.id === prodId ? { ...p, ...patch } : p
       )
     };
-    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    upsertCloudShop(updatedShop);
+    if (!(await saveSellerProducts(updatedShop))) return;
     triggerSuccessRedirect('Product updated!');
+    return true;
   };
 
-  const handleBulkUpdateProducts = (prodIds, transformFn) => {
+  const handleBulkUpdateProducts = async (prodIds, transformFn) => {
     if (!ownedSellerShop || !Array.isArray(prodIds) || prodIds.length === 0) return;
     const idSet = new Set(prodIds);
     const updatedShop = {
       ...ownedSellerShop,
       products: ownedSellerShop.products.map((p) => (idSet.has(p.id) ? transformFn(p) : p))
     };
-    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    upsertCloudShop(updatedShop);
+    if (!(await saveSellerProducts(updatedShop))) return;
     triggerSuccessRedirect(`Discounts applied to ${prodIds.length} products!`);
+    return true;
   };
 
-  const handleDeleteProduct = (prodId) => {
+  const handleDeleteProduct = async (prodId) => {
     if (!ownedSellerShop) return;
     const updatedShop = {
       ...ownedSellerShop,
       products: ownedSellerShop.products.filter((p) => p.id !== prodId)
     };
-    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    upsertCloudShop(updatedShop);
+    if (!(await saveSellerProducts(updatedShop))) return;
     notify('Product removed.');
+    return true;
   };
 
   const handleAdjustStock = async (prodId, delta) => {
@@ -1275,13 +1291,9 @@ export default function App() {
         p.id === prodId ? { ...p, stock: nextStock, stockTier: nextTier } : p
       )
     };
-    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    const synced = await updateCloudShopProducts(updatedShop.id, updatedShop.products);
-    if (isSupabaseConfigured && !synced) {
-      notify('Stock changed on this device, but cloud sync failed. Buyers on other devices may still see the old stock.');
-      return;
-    }
+    if (!(await saveSellerProducts(updatedShop))) return;
     notify('Stock updated!');
+    return true;
   };
 
   const handleSetExactStock = async (prodId, exactQty) => {
@@ -1295,13 +1307,9 @@ export default function App() {
         p.id === prodId ? { ...p, stock: target, stockTier: tier } : p
       )
     };
-    setShops((prev) => prev.map((s) => (s.id === ownedSellerShop.id ? updatedShop : s)));
-    const synced = await updateCloudShopProducts(updatedShop.id, updatedShop.products);
-    if (isSupabaseConfigured && !synced) {
-      notify('Stock changed on this device, but cloud sync failed. Buyers on other devices may still see the old stock.');
-      return;
-    }
+    if (!(await saveSellerProducts(updatedShop))) return;
     notify('Stock updated!');
+    return true;
   };
 
   const handleNotifyTyping = (shopOrThreadId, senderRole) => {
@@ -1918,12 +1926,6 @@ export default function App() {
       setShops((previous) =>
         previous.map((item) => (item.id === shop.id ? updatedShop : item))
       );
-      const inventorySynced = await updateCloudShopProducts(updatedShop.id, updatedShop.products);
-      if (isSupabaseConfigured && !inventorySynced) {
-        notify(
-          'TEST purchase was simulated locally, but online stock sync failed. No real payment was made.'
-        );
-      }
 
       const cartKeys = items.map((item) => [item.cartKey || item.id, item.qty]);
       setCart((previous) => {

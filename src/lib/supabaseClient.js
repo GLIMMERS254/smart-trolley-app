@@ -137,7 +137,7 @@ export async function fetchAllCloudState() {
       .order('created_at', { ascending: true }),
     supabase
       .from('st_shops')
-      .select('id,owner_account_id,name,area,pinned_address,latitude,longitude,category,description,avatar,kyc_verified,schedule_mode,open_days,opens_at,closes_at,temp_closed_active,closed_note,is_open,delivery_cost_bearer,delivery_fee_kes,rating,review_count,locked_balance,cleared_balance,products,updated_at')
+      .select('id,owner_account_id,name,area,pinned_address,latitude,longitude,category,description,avatar,kyc_verified,schedule_mode,open_days,opens_at,closes_at,temp_closed_active,closed_note,is_open,delivery_cost_bearer,delivery_fee_kes,rating,review_count,products,updated_at')
       .order('updated_at', { ascending: false }),
     supabase.from('st_chats').select('*').order('created_at', { ascending: true }).limit(200),
     supabase.from('st_orders').select('*').order('created_at', { ascending: false }).limit(100),
@@ -282,8 +282,22 @@ export async function upsertCloudShop(shop) {
   return true;
 }
 
-export async function updateCloudShopProducts(shopId, products) {
-  if (!supabase || !shopId || !Array.isArray(products)) return false;
+export async function updateCloudShopProducts(shopId, products, expectedOwnerEmail) {
+  if (!supabase || !shopId || !Array.isArray(products) || !expectedOwnerEmail) return false;
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  const authenticatedEmail = String(authData?.user?.email || '').trim().toLowerCase();
+  if (
+    authError ||
+    !authenticatedEmail ||
+    authenticatedEmail !== String(expectedOwnerEmail).trim().toLowerCase()
+  ) {
+    console.error(
+      'Inventory sync requires a verified Supabase email session for the seller account.',
+      authError?.message || ''
+    );
+    return false;
+  }
+
   const { count, error } = await supabase
     .from('st_shops')
     .update({ products, updated_at: new Date().toISOString() }, { count: 'exact' })

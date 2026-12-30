@@ -466,7 +466,7 @@ export default function SellerWorkspace({
       : '');
   };
 
-  const handleSavePriceDiscount = (e) => {
+  const handleSavePriceDiscount = async (e) => {
     e.preventDefault();
     if (!editingPriceProd || !onUpdateProduct) return;
 
@@ -490,7 +490,7 @@ export default function SellerWorkspace({
       : 0;
     const finalBadge = computedPct > 0 ? `SAVE ${computedPct}%` : '';
 
-    onUpdateProduct(editingPriceProd.id, {
+    const saved = await onUpdateProduct(editingPriceProd.id, {
       price: effectiveFirstPrice,
       originalPrice: hasValidDiscount ? origNum : undefined,
       discountPercent: computedPct,
@@ -503,14 +503,11 @@ export default function SellerWorkspace({
           ? updatedTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • ')
           : editingPriceProd.conversionNote
     });
-
-    if (onTriggerSuccessRedirect) {
-      onTriggerSuccessRedirect(`Price updated for "${editingPriceProd.name}"!`);
-    }
+    if (!saved) return;
     setEditingPriceProd(null);
   };
 
-  const handleRemoveSingleDiscount = (prod) => {
+  const handleRemoveSingleDiscount = async (prod) => {
     if (!prod || !onUpdateProduct) return;
     const restoredBase = Number(prod.originalPrice || prod.price || 0);
     const restoredTiers = Array.isArray(prod.sizeTiers)
@@ -521,7 +518,7 @@ export default function SellerWorkspace({
         }))
       : prod.sizeTiers;
 
-    onUpdateProduct(prod.id, {
+    await onUpdateProduct(prod.id, {
       price: restoredBase,
       originalPrice: undefined,
       discountPercent: 0,
@@ -534,12 +531,9 @@ export default function SellerWorkspace({
           ? restoredTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • ')
           : `${formatKES(restoredBase)}`
     });
-    if (onTriggerSuccessRedirect) {
-      onTriggerSuccessRedirect(`Discount removed from "${prod.name}"!`);
-    }
   };
 
-  const handleApplyBulkDiscount = (e) => {
+  const handleApplyBulkDiscount = async (e) => {
     e.preventDefault();
     const pct = Math.max(0, Math.min(95, Number(bulkDiscountPct || 0)));
     const targetIds =
@@ -548,7 +542,7 @@ export default function SellerWorkspace({
         : (shop?.products || []).map((p) => p.id);
     if (targetIds.length === 0 || !onBulkUpdateProducts) return;
 
-    onBulkUpdateProducts(targetIds, (prod) => {
+    await onBulkUpdateProducts(targetIds, (prod) => {
       const baseOrig = Number(prod.originalPrice || prod.price || 0);
       if (pct <= 0) {
         const restoredTiers = Array.isArray(prod.sizeTiers)
@@ -604,7 +598,7 @@ export default function SellerWorkspace({
     });
   };
 
-  const handleSaveExtraSizeOption = (e) => {
+  const handleSaveExtraSizeOption = async (e) => {
     e.preventDefault();
     if (!addingSizeToProd || !extraSizeLabel.trim() || Number(extraSizePrice) <= 0 || !onUpdateProduct) {
       return;
@@ -629,11 +623,12 @@ export default function SellerWorkspace({
       }
     ];
 
-    onUpdateProduct(addingSizeToProd.id, {
+    const saved = await onUpdateProduct(addingSizeToProd.id, {
       sizeTiers: updatedTiers,
       image: addingSizeToProd.image || extraSizeImage || '',
       conversionNote: updatedTiers.map((t) => `${t.size} @ ${formatKES(t.price)}`).join(' • ')
     });
+    if (!saved) return;
 
     setAddingSizeToProd(null);
     setExtraSizeLabel('');
@@ -1836,7 +1831,7 @@ export default function SellerWorkspace({
           {studioSection === 'add' && (
             <div className="max-w-3xl mx-auto">
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (!prodName.trim() || liveAnalysis.basePrice <= 0) return;
                   const units =
@@ -1889,7 +1884,7 @@ export default function SellerWorkspace({
                         mergedTiers.push(nt);
                       }
                     });
-                    onUpdateProduct(existingSameProduct.id, {
+                    const saved = await onUpdateProduct(existingSameProduct.id, {
                       sizeTiers: mergedTiers,
                       image: existingSameProduct.image || liveAnalysis.primaryImage,
                       videoUrl: prodVideoUrl || existingSameProduct.videoUrl || '',
@@ -1898,15 +1893,10 @@ export default function SellerWorkspace({
                         .map((t) => `${t.size} @ ${formatKES(t.price)}`)
                         .join(' • ')
                     });
-                    if (onTriggerSuccessRedirect) {
-                      onTriggerSuccessRedirect(
-                        `Added new size options to "${existingSameProduct.name}"!`,
-                        () => setStudioSection('catalogue')
-                      );
-                    }
+                    if (!saved) return;
                   } else {
                     const hasFirstDiscount = liveAnalysis.discountPct > 0;
-                    onAddProduct({
+                    const saved = await onAddProduct({
                       name: prodName.trim(),
                       productCategory: resolvedCategory,
                       price: liveAnalysis.basePrice,
@@ -1924,12 +1914,7 @@ export default function SellerWorkspace({
                       videoUrl: prodVideoUrl || '',
                       videoCaption: prodVideoCaption.trim() || ''
                     });
-                    if (onTriggerSuccessRedirect) {
-                      onTriggerSuccessRedirect(
-                        `Product "${prodName.trim()}" Published!`,
-                        () => setStudioSection('catalogue')
-                      );
-                    }
+                    if (!saved) return;
                   }
 
                   setProdName('');
@@ -2835,20 +2820,14 @@ export default function SellerWorkspace({
           {videoModalProd && (
             <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (!onUpdateProduct) return;
-                  onUpdateProduct(videoModalProd.id, {
+                  const saved = await onUpdateProduct(videoModalProd.id, {
                     videoUrl: modalVideoUrl,
                     videoCaption: modalVideoCaption.trim()
                   });
-                  if (onTriggerSuccessRedirect) {
-                    onTriggerSuccessRedirect(
-                      modalVideoUrl
-                        ? `Video reel saved for "${videoModalProd.name}"!`
-                        : `Video removed from "${videoModalProd.name}"!`
-                    );
-                  }
+                  if (!saved) return;
                   setVideoModalProd(null);
                 }}
                 className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3.5 text-xs"
