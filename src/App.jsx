@@ -2183,6 +2183,7 @@ export default function App() {
             );
           }}
           onTriggerSuccessRedirect={triggerSuccessRedirect}
+          notify={notify}
         />
       ) : (
         <BuyerWorkspace

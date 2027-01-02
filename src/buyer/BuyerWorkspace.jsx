@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   PhoneCall,
   CheckCircle2,
@@ -178,6 +178,9 @@ export default function BuyerWorkspace({
   const [selectedTierByProd, setSelectedTierByProd] = useState({});
   const [activeShopId, setActiveShopId] = useState(shops[0]?.id || '');
   const [viewingShopProfileId, setViewingShopProfileId] = useState(null);
+  const [sharedCategory, setSharedCategory] = useState('');
+  const [sharedProductId, setSharedProductId] = useState('');
+  const handledShareTargetRef = useRef('');
   const [enquiringProduct, setEnquiringProduct] = useState(null);
   const [reelsSearch, setReelsSearch] = useState('');
   const [reelsSeed, setReelsSeed] = useState(() =>
@@ -218,6 +221,38 @@ export default function BuyerWorkspace({
       setTab(navigationTarget.tab);
     }
   }, [navigationTarget]);
+
+  const shareTarget = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { shopId: '', category: '', productId: '' };
+    }
+    const params = new URLSearchParams(window.location.search);
+    return {
+      shopId: params.get('shareShop') || '',
+      category: params.get('shareCategory') || '',
+      productId: params.get('shareProduct') || ''
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!shareTarget.shopId || !shops.length) return;
+    const targetKey = `${shareTarget.shopId}:${shareTarget.category}:${shareTarget.productId}`;
+    if (handledShareTargetRef.current === targetKey) return;
+    const targetShop = shops.find((item) => item.id === shareTarget.shopId);
+    if (!targetShop) return;
+    if (
+      shareTarget.productId &&
+      !(targetShop.products || []).some((product) => product.id === shareTarget.productId)
+    ) {
+      return;
+    }
+    setActiveShopId(targetShop.id);
+    setViewingShopProfileId(targetShop.id);
+    setSharedCategory(shareTarget.category);
+    setSharedProductId(shareTarget.productId);
+    setTab('market');
+    handledShareTargetRef.current = targetKey;
+  }, [shops, shareTarget]);
 
   const currentShop = shops.find((s) => s.id === activeShopId) || shops[0] || null;
   const activeThreadId = currentShop
@@ -605,6 +640,8 @@ export default function BuyerWorkspace({
   };
 
   const openShopProfile = (shopId) => {
+    setSharedCategory('');
+    setSharedProductId('');
     setViewingShopProfileId(shopId);
     onViewShop?.(shopId);
   };
@@ -728,6 +765,13 @@ export default function BuyerWorkspace({
   };
 
   const profiledShop = shops.find((s) => s.id === viewingShopProfileId) || null;
+  const profiledProducts = (profiledShop?.products || []).filter((product) => {
+    if (sharedProductId) return product.id === sharedProductId;
+    if (sharedCategory) {
+      return resolveBuyerProductGroup(product).toLowerCase() === sharedCategory.toLowerCase();
+    }
+    return true;
+  });
 
   const renderProductCard = (
     shop,
@@ -1421,7 +1465,11 @@ export default function BuyerWorkspace({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t">
                 <h3 className="text-sm font-extrabold text-[#254a1c]">
-                  Full Shop Catalogue ({profiledShop.products?.length || 0} Items)
+                  {sharedProductId
+                    ? `Shared Product (${profiledProducts.length})`
+                    : sharedCategory
+                    ? `${sharedCategory} Category (${profiledProducts.length} Items)`
+                    : `Full Shop Catalogue (${profiledProducts.length} Items)`}
                 </h3>
                 <button
                   type="button"
@@ -1447,7 +1495,7 @@ export default function BuyerWorkspace({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {(profiledShop.products || []).map((p) =>
+                {profiledProducts.map((p) =>
                   renderProductCard(profiledShop, p, resolveBuyerProductGroup(p), {
                     showShopHeader: false
                   })
